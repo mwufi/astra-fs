@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -78,21 +77,15 @@ def parser():
     q.add_argument(
         "--spool", help="new private directory for writes. Publish once on clean unmount"
     )
-    cmd("recover", "retry a pending unmount on a branch at the original base", "spool", "branch")
+    cmd("recover", "publish a local checkpoint on a branch at the original base", "spool", "branch")
     return p
 
 
 def recover(repo, spool, branch):
-    path = Path(spool).resolve(strict=True)
-    if path.stat().st_uid != os.geteuid() or path.stat().st_mode & 0o077:
-        raise ValueError("expected a private spool owned by this user")
-    pending = json.loads((path / "pending.json").read_bytes())
-    dirty = {}
-    for name, fname in pending["dirty"].items():
-        if not re.fullmatch("inode-[1-9][0-9]*", fname):
-            raise ValueError("invalid dirty inode")
-        dirty[name] = path / fname
-    return repo.publish(branch, pending["base"], pending["entries"], dirty, "recovered workspace")
+    from .journal import recovery
+
+    with recovery(Path(spool).resolve(strict=True)) as (base, entries, dirty):
+        return repo.publish(branch, base, entries, dirty, "recovered workspace")
 
 
 def run(repo, a):

@@ -1,0 +1,234 @@
+"""Exercise the pinned Blood reader and its Python adapter without a FUSE device."""
+
+import concurrent.futures
+import errno
+import hashlib
+import json
+import os
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from bridges import mount
+from reference.driftfs.layout import key
+
+BINARY = Path(os.getenv("DRIFT_BIN", ROOT / "drift")).resolve()
+FRAME = 128 << 10
+MAX = 1 << 20
+REQUEST = struct.Struct("<QQQ")
+
+
+class StreamTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.src = self.root / "src"
+        self.src.mkdir()
+        self.store = self.root / "store"
+        self.engine = mount.Engine(BINARY, self.store)
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("DRIFT_CACHE", None)
+
+    def push(self, **files):
+        for name, data in files.items():
+            (self.src / name).write_bytes(data)
+        self.base = self.engine.run("push", self.src).decode().strip()
+        self.index = json.loads(self.engine.run("index", self.base))
+        self.names = list(self.index)
+
+    def view(self, **options):
+        view = mount.Snapshot(self.engine, "main", **options)
+        self.addCleanup(view.close)
+        return view
+
+    def raw(self, requests, *, dense=False, status=0):
+        cmd = [*self.engine.command(True), "serve", "main"]
+        if dense:
+            cmd.append("--prefetch-packs")
+        p = subprocess.run(cmd, check=False, input=requests, capture_output=True, timeout=10)
+        self.assertEqual(p.returncode, status, p.stderr)
+        header = p.stdout[:80]
+        magic, commit, size = struct.unpack("<8s64sQ", header)
+        self.assertEqual((magic, commit), (b"DRIFT/1\n", self.base.encode()))
+        entries = json.loads(p.stdout[80 : 80 + size])
+        self.assertEqual(entries, self.index)
+        self.assertEqual(list(entries), self.names)
+        stats = json.loads(p.stderr.splitlines()[-1]) if not status else None
+        return p.stdout[80 + size :], stats
+
+    def test_pinned_ranges_across_frames_chunks_and_requests(self):
+        name = "--help\n\t子"
+        data = hashlib.shake_256(b"stream").digest(3 * MAX)
+        self.push(**{name: data, "empty": b"", "a": b"0123", "z": b"xyz"})
+        boundary = self.index[name]["chunks"][0][1]
+        self.assertLess(boundary, len(data))
+        view = self.view()
+        child = view.reader.process
+        (self.src / name).write_bytes(b"new branch data")
+        self.engine.run("push", self.src, "--base", self.base)
+        self.assertEqual(self.engine.run("cat", "--", "main", name), b"new branch data")
+        self.assertEqual(view.read("empty", 0, 1), b"")
+        ranges = [
+            (0, 0),
+            (0, 1),
+            (FRAME - 3, 11),
+            (boundary - 1, 4),
+            (7, 2 * MAX + 20),
+            (len(data) - 7, 16),
+            (len(data), 1),
+            (2**64, 100),
+        ]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            tasks = [pool.submit(view.read, name, start, n) for start, n in ranges]
+            for (start, n), task in zip(ranges, tasks):
+                self.assertEqual(task.result(), data[start : start + n])
+        for offset, length in [(-1, 1), (1, -1)]:
+            with self.assertRaises(OSError) as error:
+                view.read(name, offset, length)
+            self.assertEqual(error.exception.errno, errno.EINVAL)
+        self.assertIs(view.reader.process, child)
+        view.close()
+        self.assertEqual(child.returncode, 0)
+        self.assertTrue(child.stdin.closed and child.stdout.closed)
+        with self.assertRaises(OSError) as error:
+            view.read(name, 0, 1)
+        self.assertEqual(error.exception.errno, errno.EBADF)
+
+    def test_dense_pack_reuse_and_sparse_large_asset(self):
+        files = {f"h{i:03}.h": bytes([i]) * 128 for i in range(32)}
+        self.push(**files, large=bytes(5 * MAX))
+        _, startup = self.raw(b"")
+        requests = b"".join(REQUEST.pack(self.names.index(k), 0, 128) for k in files)
+        expected = b"".join(struct.pack("<Q", 128) + data for data in files.values())
+        for dense in (False, True):
+            body, stats = self.raw(requests, dense=dense)
+            self.assertEqual(body, expected)
+            self.assertEqual(stats["gets"] - startup["gets"], 1 if dense else len(files))
+            self.assertEqual(stats["get_bytes"] - startup["get_bytes"], 128 * len(files))
+            body, sparse = self.raw(REQUEST.pack(self.names.index("large"), 17, 8), dense=dense)
+            self.assertEqual(body, struct.pack("<Q", 8) + bytes(8))
+            self.assertEqual(sparse["get_bytes"] - startup["get_bytes"], FRAME)
+
+    def test_corrupt_second_frame_discards_entire_reply_then_resumes(self):
+        data = hashlib.shake_256(b"stream").digest(700000)
+        self.push(asset=data, tail=b"tail")
+        loc = self.index["asset"]["chunks"][0]
+        pack = self.store / key("packs", loc[2])
+        original = pack.read_bytes()
+        corrupt = bytearray(original)
+        corrupt[loc[3] + FRAME] ^= 1
+        pack.write_bytes(corrupt)
+        row = self.names.index("asset")
+        failed = REQUEST.pack(row, FRAME - 4, 8)
+        good = REQUEST.pack(row, 0, 7)
+        body, _ = self.raw(failed + good)
+        self.assertEqual(body, struct.pack("<QQ", 0, 7) + data[:7])
+        view = self.view(prefetch_packs=True)
+        child = view.reader.process
+        with self.assertRaises(OSError) as error:
+            view.read("asset", 0, 3)
+        self.assertEqual(error.exception.errno, errno.EIO)
+        pack.write_bytes(original)
+        self.assertEqual(view.read("asset", 0, 3), data[:3])
+        self.assertIs(view.reader.process, child)
+
+    def test_invalid_and_partial_requests_exit_without_data(self):
+        self.push(file=bytes(MAX + 5))
+        for request in [
+            b"bad",
+            REQUEST.pack(0, 0, 1),
+            REQUEST.pack(2**64 - 1, 0, 1),
+            REQUEST.pack(1, 0, 0),
+            REQUEST.pack(1, 0, MAX + 1),
+            REQUEST.pack(1, MAX, 6),
+            REQUEST.pack(1, 2**64 - 1, 2),
+        ]:
+            with self.subTest(request=request):
+                self.assertEqual(self.raw(request, status=1)[0], b"")
+
+    def test_stalled_reader_is_reaped_then_reopens_the_exact_id(self):
+        self.push(file=b"old")
+        view = self.view()
+        child = view.reader.process
+        (self.src / "file").write_bytes(b"new")
+        self.engine.run("push", self.src, "--base", self.base)
+        child.send_signal(signal.SIGSTOP)
+        view.reader.timeout = 0.2
+        with self.assertRaises(OSError) as error:
+            view.read("file", 0, 3)
+        self.assertEqual(error.exception.errno, errno.EIO)
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+        self.assertTrue(child.stdin.closed and child.stdout.closed)
+        self.assertEqual(view.read("file", 0, 3), b"old")
+        self.assertEqual(view.reader.id, self.base)
+        self.assertIsNot(view.reader.process, child)
+
+    def test_broken_and_oversized_response_never_reach_the_caller(self):
+        self.push(file=b"abc")
+        encoded = json.dumps(self.index).encode()
+        hello = struct.pack("<8s64sQ", b"DRIFT/1\n", self.base.encode(), len(encoded)) + encoded
+        script = self.root / "faulty-reader"
+        for data in [struct.pack("<Q", 3) + b"ab", struct.pack("<Q", 2**64 - 1)]:
+            script.write_text(
+                "#!/usr/bin/env python3\nimport os\n"
+                f"os.write(1, {hello!r})\n"
+                "os.read(0, 24)\n"
+                f"os.write(1, {data!r})\n"
+            )
+            script.chmod(0o700)
+            self.engine = mount.Engine(script, self.store)
+            view = self.view(timeout=5)
+            with self.assertRaises(OSError) as error:
+                view.read("file", 0, 3)
+            self.assertEqual(error.exception.errno, errno.EIO)
+            self.assertIsNone(view.reader.process)
+
+    def s3_worker(self):
+        # Use the real S3 worker framing with a directory in place of the SDK.
+        self.push(one=b"alpha", two=b"beta")
+        bridge = self.root / "worker.py"
+        pids = self.root / "pids"
+        bridge.write_text(
+            "import os, sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'store')!r})\n"
+            "import s3_bridge\n"
+            "from driftfs.store import LocalStore\n"
+            f"with open({str(pids)!r}, 'a') as f: print(os.getpid(), file=f)\n"
+            f"s3_bridge.open_store = lambda uri: LocalStore({str(self.store)!r})\n"
+            "s3_bridge.serve(sys.argv[1], sys.stdin.buffer, sys.stdout.buffer)\n"
+        )
+        os.environ["DRIFT_S3_BRIDGE"] = str(bridge)
+        self.engine = mount.Engine(BINARY, "s3://drift-test/stream")
+        return pids
+
+    def test_one_s3_worker_for_metadata_and_all_reads(self):
+        pids = self.s3_worker()
+        view = self.view()
+        self.assertEqual(view.read("one", 0, 5), b"alpha")
+        self.assertEqual(view.read("two", 0, 4), b"beta")
+        view.close()
+        self.assertEqual(len(pids.read_text().splitlines()), 1)
+
+    def test_dead_worker_fails_one_read_and_reconnects(self):
+        pids = self.s3_worker()
+        view = self.view(timeout=5)
+        os.kill(int(pids.read_text().strip()), signal.SIGKILL)
+        with self.assertRaises(OSError) as error:
+            view.read("two", 0, 4)
+        self.assertEqual(error.exception.errno, errno.EIO)
+        self.assertEqual(view.read("two", 0, 4), b"beta")
+        self.assertEqual(len(pids.read_text().splitlines()), 2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

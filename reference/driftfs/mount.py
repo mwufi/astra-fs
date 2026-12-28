@@ -1,21 +1,21 @@
 """Foreground, single-threaded Linux mount of a pinned snapshot.
 
-Only the first mutation of a file copies its bytes to the private local spool.
-O_TRUNC avoids this download. fsync covers local file data only. The namespace
-is held in RAM until unmount; a crash before then can lose work. The pending
-manifest is useful if the final publish fails, not a journal for live writes.
+File and directory fsync checkpoint the namespace and all linked local data.
+A later write copies a frozen inode before changing it. Only clean unmount
+publishes to the branch. A crash can lose changes since the last checkpoint.
 """
 
 import errno
 import itertools
-import json
 import os
 import stat
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+from .journal import Checkpoints, copy_prefix, exclusive, local_file, recovery as recovery
 from .layout import check_target
 
 
@@ -23,16 +23,28 @@ def _fail(code):
     raise OSError(code, os.strerror(code))
 
 
-def _local_file(path, mode):
-    def opener(name, flags):
-        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            os.close(fd)
-            _fail(errno.EIO)
-        return fd
+def _check_path_size(relative):
+    # Repeated openat calls can exceed PATH_MAX even though each call succeeds.
+    # Never acknowledge a writable tree that Blood cannot seal.
+    try:
+        raw = relative.encode("utf-8")
+    except UnicodeEncodeError:
+        _fail(errno.EILSEQ)
+    if len(raw) > 4095 or any(len(part) > 255 for part in raw.split(b"/")):
+        _fail(errno.ENAMETOOLONG)
 
-    return open(path, mode, opener=opener)
+
+def _check_move(node, destination):
+    if node.children:
+        todo = [(node, len(destination[1:].encode("utf-8")))]
+        while todo:
+            current, prefix = todo.pop()
+            for name, child in current.children.items():
+                length = prefix + 1 + len(name.encode("utf-8"))
+                if length > 4095:
+                    _fail(errno.ENAMETOOLONG)
+                if child.children:
+                    todo.append((child, length))
 
 
 @dataclass(slots=True)
@@ -58,15 +70,15 @@ class _Node:
             _fail(errno.ELOOP)
         return self
 
-    def discard_if_unused(self):
-        if not self.linked and not self.opens and self.local:
-            self.local.unlink(missing_ok=True)
-
 
 class Overlay:
     """The FUSE operations can also be exercised without the kernel module."""
 
     use_ns = True
+    # Use handles for open files even after unlink. Otherwise libfuse moves
+    # them to .fuse_hidden* names that would leak into a checkpoint.
+    flag_nopath = True
+    flag_nullpath_ok = True
 
     def __init__(self, snapshot, spool: Path | None = None):
         self.snapshot = snapshot
@@ -77,24 +89,34 @@ class Overlay:
         self.root = nodes[""]
         for key, node in nodes.items():
             if key:
+                if spool is not None:
+                    _check_path_size(key)
                 parent, _, name = key.rpartition("/")
                 nodes[parent].as_dir()[name] = node
                 nodes[parent].subdirs += node.children is not None
-        if spool is not None:
-            spool.mkdir(mode=0o700, exist_ok=False)
+        self.checkpoints = Checkpoints(spool) if spool is not None else None
+        self.needs_checkpoint = True
+
+    def _discard_if_unused(self, node):
+        if not node.linked and not node.opens and node.local:
+            if node.local not in self.checkpoints.frozen:
+                node.local.unlink(missing_ok=True)
 
     def _node(self, attrs, source=None):
         if attrs["kind"] == "link":
             try:
                 check_target(attrs["target"])
+                if self.spool is not None and len(attrs["target"].encode("utf-8")) > 4095:
+                    _fail(errno.ENAMETOOLONG)
             except ValueError:
                 _fail(errno.EINVAL)
         children = {} if attrs["kind"] == "dir" else None
         return _Node(next(self.ids), attrs, source, children)
 
-    def _writable(self):
+    def _mutating(self):
         if self.spool is None:
             _fail(errno.EROFS)
+        self.needs_checkpoint = True
 
     def _lookup(self, path, fh=None):
         if fh:
@@ -110,12 +132,11 @@ class Overlay:
         return node
 
     def _parent(self, path):
-        self._writable()
+        self._mutating()
         parent, _, name = path.rpartition("/")
         if not path.startswith("/") or name in ("", ".", "..") or "\0" in name:
             _fail(errno.EINVAL)
-        if len(os.fsencode(name)) > 255:
-            _fail(errno.ENAMETOOLONG)
+        _check_path_size(path[1:])
         node = self._lookup(parent or "/")
         node.as_dir()
         return node, name
@@ -184,22 +205,22 @@ class Overlay:
 
     def _copy_up(self, node, keep=None):
         """Attach a local inode only after the required prefix is complete."""
-        self._writable()
-        if node.local is not None:
+        self._mutating()
+        if node.local is not None and node.local not in self.checkpoints.frozen:
             if keep is not None:
-                with _local_file(node.local, "r+b") as stream:
+                with local_file(node.local, "r+b") as stream:
                     stream.truncate(keep)
             return
         size = node.attrs["size"]
         wanted = size if keep is None else min(keep, size)
-        local = self.spool / f"inode-{node.ino}"
-        stream = _local_file(local, "xb")
+        local = self.spool / f"inode-{next(self.ids)}"
+        stream = local_file(local, "xb")
         try:
             with stream:
-                pos = 0
+                pos = copy_prefix(node.local, stream, wanted) if node.local else 0
                 while pos < wanted:
-                    data = self.snapshot.read(node.source, pos, min(1 << 20, wanted - pos))
-                    if not data:
+                    data = self._read_node(node, pos, min(1 << 20, wanted - pos))
+                    if not data or len(data) > wanted - pos:
                         _fail(errno.EIO)
                     stream.write(data)
                     pos += len(data)
@@ -239,21 +260,23 @@ class Overlay:
 
     def open(self, path, flags):
         if flags & (os.O_ACCMODE | os.O_TRUNC):
-            self._writable()
+            self._mutating()
         node = self._lookup(path).as_file()
         if flags & os.O_TRUNC:
             self.truncate(path, 0)
         return self._handle(node, flags)
 
     def read(self, path, size, offset, fh):
-        node = self._lookup(path, fh).as_file()
+        return self._read_node(self._lookup(path, fh).as_file(), offset, size)
+
+    def _read_node(self, node, offset, size):
         if node.local is None:
             return self.snapshot.read(node.source, offset, size)
-        with _local_file(node.local, "rb") as stream:
+        with local_file(node.local, "rb") as stream:
             return os.pread(stream.fileno(), size, offset)
 
     def write(self, path, data, offset, fh):
-        self._writable()
+        self._mutating()
         node = self._lookup(path, fh).as_file()
         flags = self.handles[fh][1]
         if flags & os.O_ACCMODE == os.O_RDONLY:
@@ -263,13 +286,13 @@ class Overlay:
         if not data:
             return 0
         self._copy_up(node)
-        with _local_file(node.local, "r+b") as stream:
+        with local_file(node.local, "r+b") as stream:
             count = os.pwrite(stream.fileno(), data, offset)
         node.attrs.update(size=max(node.attrs["size"], offset + count), mtime=time.time_ns())
         return count
 
     def truncate(self, path, length, fh=None):
-        self._writable()
+        self._mutating()
         if length < 0:
             _fail(errno.EINVAL)
         node = self._lookup(path, fh).as_file()
@@ -277,35 +300,35 @@ class Overlay:
         node.attrs.update(size=length, mtime=time.time_ns())
         return 0
 
-    def chmod(self, path, mode):
-        self._writable()
-        self._lookup(path).attrs["mode"] = mode & 0o777
+    def chmod(self, path, mode, fh=None):
+        self._mutating()
+        self._lookup(path, fh).attrs["mode"] = mode & 0o777
         return 0
 
-    def utimens(self, path, times=None):
-        self._writable()
-        node = self._lookup(path)
-        mtime = times[1] if times else None
-        if mtime != (1 << 30) - 2:  # Linux UTIME_OMIT
-            if mtime is None or mtime == (1 << 30) - 1:  # UTIME_NOW
-                mtime = time.time_ns()
-            node.attrs["mtime"] = mtime
+    def utimens(self, path, times=None, fh=None):
+        self._mutating()
+        node = self._lookup(path, fh)
+        mtime = times[1] if times else time.time_ns()
+        if not -(1 << 63) <= mtime < (1 << 63):
+            _fail(errno.EOVERFLOW)
+        node.attrs["mtime"] = mtime
         return 0
 
     def release(self, path, fh):
         node, _ = self.handles.pop(fh)
         node.opens -= 1
-        node.discard_if_unused()
+        self._discard_if_unused(node)
         return 0
 
     releasedir = release
 
     def fsync(self, path, datasync, fh):
-        node = self._lookup(path, fh)
-        if node.local:
-            with _local_file(node.local, "rb") as stream:
-                os.fsync(stream.fileno())
+        self._lookup(path, fh)
+        if self.checkpoints is not None and self.needs_checkpoint:
+            self._checkpoint()
         return 0
+
+    fsyncdir = fsync
 
     def _remove(self, path, directory):
         parent, name = self._parent(path)
@@ -318,7 +341,7 @@ class Overlay:
         parent.subdirs -= directory
         parent.attrs["mtime"] = time.time_ns()
         node.linked = False
-        node.discard_if_unused()
+        self._discard_if_unused(node)
         return 0
 
     def unlink(self, path):
@@ -328,15 +351,26 @@ class Overlay:
         return self._remove(path, True)
 
     def rename(self, old, new, flags=0):
-        # Linux RENAME_NOREPLACE=1. Never silently perform EXCHANGE or WHITEOUT.
-        if flags not in (0, 1):
+        # Linux RENAME_NOREPLACE=1, RENAME_EXCHANGE=2. No whiteouts.
+        if flags not in (0, 1, 2):
             _fail(errno.EINVAL)
         src, name = self._parent(old)
         node = self._lookup(old)
-        if new.startswith(old + "/"):
+        if new.startswith(old + "/") or (flags == 2 and old.startswith(new + "/")):
             _fail(errno.EINVAL)
         dst, other = self._parent(new)
         victim = dst.children.get(other)
+        _check_move(node, new)
+        if flags == 2:
+            if victim is None:
+                _fail(errno.ENOENT)
+            _check_move(victim, old)
+            src.children[name], dst.children[other] = victim, node
+            delta = int(victim.children is not None) - int(node.children is not None)
+            src.subdirs += delta
+            dst.subdirs -= delta
+            src.attrs["mtime"] = dst.attrs["mtime"] = time.time_ns()
+            return 0
         if victim is not None:
             if flags:
                 _fail(errno.EEXIST)
@@ -350,8 +384,8 @@ class Overlay:
         src.attrs["mtime"] = dst.attrs["mtime"] = time.time_ns()
         return 0
 
-    def finish(self, publish):
-        """Prepare a recoverable publication after a successful unmount."""
+    def _checkpoint(self, *, final=False):
+        """The single-threaded event loop cannot mutate a tree mid-checkpoint."""
         entries, dirty = {}, {}
         todo = [("", self.root)]
         while todo:
@@ -362,42 +396,63 @@ class Overlay:
             if node.children:
                 prefix = key + "/" if key else ""
                 todo.extend((prefix + child, item) for child, item in node.children.items())
-        pending = {
-            "base": self.snapshot.id,
-            "entries": entries,
-            "dirty": {key: path.name for key, path in dirty.items()},
-        }
-        tmp = self.spool / "pending.tmp"
-        with tmp.open("x", encoding="utf-8") as f:
-            json.dump(pending, f, separators=(",", ":"))
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.rename(self.spool / "pending.json")
+        opened = {node.local for node, _ in self.handles.values() if node.local is not None}
+        self.checkpoints.save(self.snapshot.id, entries, dirty, opened, final=final)
+        self.needs_checkpoint = False
+        return entries, dirty
+
+    def finish(self, publish):
+        entries, dirty = self._checkpoint(final=True)
         publish(entries, dirty)
-        # Do not recursively delete unexpected files in the supplied directory.
-        for path in dirty.values():
-            path.unlink(missing_ok=True)
-        (self.spool / "pending.json").unlink()
-        try:
-            self.spool.rmdir()
-        except OSError as exc:
-            if exc.errno != errno.ENOTEMPTY:
-                raise
+        self.checkpoints.published()
 
 
 def _serve(ops, mountpoint):
+    # On hosts with both ABIs mfusepy otherwise prefers FUSE 2, whose rename
+    # callback cannot preserve the kernel's renameat2 flags.
+    os.environ.setdefault("FUSE_LIBRARY_NAME", "fuse3")
     try:
         from mfusepy import FUSE
     except (ImportError, OSError) as exc:
         raise RuntimeError("mount needs Linux FUSE3 and mfusepy>=3.2,<4") from exc
 
     class LinuxFUSE(FUSE):
-        # mfusepy 3.2 drops renameat2 flags and ftruncate handles by default.
+        # mfusepy 3.2 drops renameat2 flags and some open-file handles.
         def rename_fuse_3(self, old, new, flags):
             return ops.rename(os.fsdecode(old), os.fsdecode(new), flags)
 
+        def write(self, path, buf, size, offset, fip):
+            # F_SETFL can change O_APPEND without reopening the handle.
+            # Keep the access mode from open and use this request's append flag.
+            fh = fip.contents.fh
+            if fh in ops.handles:
+                node, flags = ops.handles[fh]
+                flags = (flags & ~os.O_APPEND) | (fip.contents.flags & os.O_APPEND)
+                ops.handles[fh] = node, flags
+            return super().write(path, buf, size, offset, fip)
+
         def truncate_fuse_3(self, path, length, fip):
             return self.ftruncate(path, length, fip)
+
+        def chmod_fuse_3(self, path, mode, fip):
+            if fip:
+                return ops.chmod(None, mode, fip.contents.fh)
+            return super().chmod_fuse_3(path, mode, fip)
+
+        def utimens_fuse_3(self, path, buf, fip=None):
+            # Compare the Linux sentinels before combining seconds and
+            # nanoseconds. Both constants are also valid full timestamps.
+            times = None
+            if buf:
+                ns = buf[1].tv_nsec
+                if ns == (1 << 30) - 2:  # UTIME_OMIT
+                    return 0
+                if ns != (1 << 30) - 1:  # UTIME_NOW
+                    times = (None, buf[1].tv_sec * 10**9 + ns)
+            name = None if path is None else os.fsdecode(path)
+            return ops.utimens(name, times, fip.contents.fh if fip else None)
+
+        utimens_fuse_2 = utimens_fuse_3
 
     LinuxFUSE(
         ops,
@@ -405,6 +460,7 @@ def _serve(ops, mountpoint):
         foreground=True,
         nothreads=True,
         default_permissions=True,
+        hard_remove=True,
         use_ino=True,
         ro=ops.spool is None,
         fsname="driftfs",
@@ -426,10 +482,11 @@ def mount(snapshot, mountpoint: str, spool: str, publish: Callable | None) -> No
             raise ValueError("spool must be outside the mountpoint")
     ops = Overlay(snapshot, local)
     try:
-        _serve(ops, destination)
+        with exclusive(local) if local is not None else nullcontext():
+            _serve(ops, destination)
+            if publish is not None:
+                ops.finish(publish)
     except BaseException:
-        if local is not None and not any(local.iterdir()):
+        if local is not None and local.is_dir() and not any(local.iterdir()):
             local.rmdir()
         raise
-    if publish is not None:
-        ops.finish(publish)

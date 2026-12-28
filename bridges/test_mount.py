@@ -45,7 +45,7 @@ class BridgeTests(unittest.TestCase):
                 self.assertNotIn("shell", kwargs)
                 cmd, *rest = args[3:]
                 if cmd == "head":
-                    self.assertEqual(rest, ["main"])
+                    self.assertEqual(rest, ["--", "main"])
                     result = self.initial.id.encode() + b"\n"
                 elif cmd == "index":
                     self.assertEqual(rest, [self.initial.id])
@@ -59,7 +59,7 @@ class BridgeTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, result)
 
             run.side_effect = command
-            view = bridge.Snapshot(bridge.Engine(__file__, self.store), "main")
+            view = bridge.Snapshot(bridge.Engine(__file__, self.store), "main", legacy_reader=True)
             name = "hello world.bin"
             self.assertEqual(view.read(name, 0, 17), self.content[:17])
             self.assertEqual(view.read(name, 22, 100), self.content[22:122])
@@ -73,7 +73,7 @@ class BridgeTests(unittest.TestCase):
     def test_invalid_ranges_and_short_response(self):
         engine = bridge.Engine(__file__, self.store)
         with patch.object(engine, "run", side_effect=[json.dumps(self.initial.entries), b"x"]):
-            view = bridge.Snapshot(engine, self.initial.id)
+            view = bridge.Snapshot(engine, self.initial.id, legacy_reader=True)
             with self.assertRaises(OSError):
                 view.read("keep", -1, 3)
             with self.assertRaises(OSError):

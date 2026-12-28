@@ -7,20 +7,26 @@ From the checkout root, after building the native binary, run:
     python3 bridges/mount.py --bin ./drift --store ./bucket recover ./pending rescue
 
 The host only maps syscalls onto an overlay. Blood handles the object format,
-range reads and conditional publication through its head/index/cat/seal commands.
-Namespace changes are volatile until clean unmount. A failed seal retains the
-spool and pending.json so the writer can retry against its original base.
+range reads and conditional publication through its serve and seal commands.
+A file or directory fsync checkpoints local data and names. Only clean unmount
+publishes remotely. A failed seal retains the spool and pending.json for recovery.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import json
 import os
 import re
+import select
+import signal
+import struct
 import subprocess
 import sys
+import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -30,6 +36,11 @@ from reference.driftfs.layout import check_tree
 
 ID = re.compile(r"[0-9a-f]{64}")
 FRAME = 128 * 1024
+MAX_READ = 1 << 20
+MAX_INDEX = 512 << 20
+HELLO = struct.Struct("<8s64sQ")
+REQUEST = struct.Struct("<QQQ")
+LENGTH = struct.Struct("<Q")
 
 
 def revision_id(raw: bytes) -> str:
@@ -44,9 +55,15 @@ class Engine:
         self.binary = Path(binary).expanduser().resolve(strict=True)
         self.store = str(store)
 
-    def run(self, *args):
+    def command(self, stats=False):
+        cmd = [str(self.binary), "--store", self.store]
+        if stats:
+            cmd.append("--stats")
+        return cmd
+
+    def run(self, *args, stats=False):
         result = subprocess.run(
-            [str(self.binary), "--store", self.store, *args],
+            [*self.command(stats), *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             check=True,
@@ -59,19 +76,155 @@ class Engine:
         return revision_id(self.run("seal", "--", branch, str(spool)))
 
 
+class _Stream:
+    """One serial request in flight. A broken pipe invalidates the entire session."""
+
+    def __init__(self, engine, revision, prefetch_packs, stats, timeout):
+        self.timeout = timeout
+        cmd = [*engine.command(stats), "serve"]
+        if prefetch_packs:
+            cmd.append("--prefetch-packs")
+        # A private process group lets us terminate a stalled SDK child as well.
+        self.process = subprocess.Popen(
+            [*cmd, "--", revision],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+            start_new_session=True,
+        )
+        try:
+            self.poll = select.poll()
+            self.poll.register(self.process.stdout, select.POLLIN)
+            deadline = time.monotonic() + timeout
+            magic, raw, size = HELLO.unpack(self._receive(HELLO.size, deadline))
+            if magic != b"DRIFT/1\n" or not 0 < size <= MAX_INDEX:
+                raise ValueError("invalid reader handshake or oversized index")
+            self.id = revision_id(raw)
+            if ID.fullmatch(revision) and revision != self.id:
+                raise ValueError("reader opened the wrong commit")
+            self.entries = json.loads(self._receive(size, deadline))
+            if not isinstance(self.entries, dict):
+                raise OSError(errno.EIO, "invalid reader index")
+            check_tree(self.entries)
+            # JSON preserves the native encoder's sorted row order. No path
+            # delimiters, escaping rules or repeated string lookups on the wire.
+            self.rows = {name: i for i, name in enumerate(self.entries)}
+        except BaseException:
+            self.abort()
+            raise
+
+    def _receive(self, count, deadline):
+        data = bytearray()
+        while len(data) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not self.poll.poll(max(1, int(remaining * 1000))):
+                raise TimeoutError("Blood reader stalled")
+            chunk = self.process.stdout.read(min(count - len(data), MAX_READ))
+            if not chunk:
+                raise OSError(errno.EIO, "unexpected EOF from Blood reader")
+            data.extend(chunk)
+        return data
+
+    def read(self, path, offset, length):
+        request = REQUEST.pack(self.rows[path], offset, length)
+        try:
+            deadline = time.monotonic() + self.timeout
+            if self.process.stdin.write(request) != len(request):
+                raise OSError(errno.EIO, "incomplete Blood request")
+            (size,) = LENGTH.unpack(self._receive(LENGTH.size, deadline))
+            if size:
+                if size != length:
+                    raise OSError(errno.EIO, "invalid Blood response size")
+                return bytes(self._receive(size, deadline))
+        except OSError as exc:
+            self.abort()
+            raise OSError(errno.EIO, f"Blood range reader failed: {exc}") from exc
+        # Integrity failure. The framing remains intact, so later requests
+        # can still use this process.
+        raise OSError(errno.EIO, "Blood could not verify the requested range")
+
+    def abort(self):
+        child, self.process = self.process, None
+        if child is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.stdin.close()
+            child.stdout.close()
+            child.wait(timeout=5)
+
+    def close(self):
+        child = self.process
+        if child is None:
+            return
+        child.stdin.close()
+        try:
+            status = child.wait(timeout=5)
+        except subprocess.TimeoutExpired as exc:
+            self.abort()
+            raise OSError(errno.EIO, "Blood reader did not stop") from exc
+        child.stdout.close()
+        self.process = None
+        if status:
+            raise OSError(errno.EIO, f"Blood reader exited with status {status}")
+
+
 class Snapshot:
-    def __init__(self, engine, revision):
+    def __init__(
+        self,
+        engine,
+        revision,
+        *,
+        prefetch_packs=False,
+        stats=False,
+        legacy_reader=False,
+        timeout=120,
+    ):
+        if prefetch_packs and legacy_reader:
+            raise ValueError("pack prefetch requires the persistent reader")
         self.engine = engine
-        self.id = revision if ID.fullmatch(revision) else revision_id(engine.run("head", revision))
-        self.entries = json.loads(engine.run("index", self.id))
-        check_tree(self.entries)
-        # Each view is immutable. Cache up to 512 128 KiB frames per mount.
+        self.stats = stats
+        self._lock = threading.Lock()
+        self._closed = False
+        self._options = (prefetch_packs, stats, timeout)
+        if legacy_reader:
+            self.reader = None
+            self.id = (
+                revision
+                if ID.fullmatch(revision)
+                else revision_id(engine.run("head", "--", revision, stats=stats))
+            )
+            self.entries = json.loads(engine.run("index", self.id, stats=stats))
+            check_tree(self.entries)
+        else:
+            self.reader = _Stream(engine, revision, *self._options)
+            self.id, self.entries = self.reader.id, self.reader.entries
         self._cached = lru_cache(maxsize=512)(self._fetch)
 
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._cached.cache_clear()
+            if self.reader is not None:
+                self.reader.close()
+
     def _fetch(self, path, offset, length):
+        if self.reader is not None:
+            if self.reader.process is None:
+                # A previous transport error was reported to the caller. Reopen
+                # only the pinned ID, even if someone has advanced this branch.
+                self.reader = _Stream(self.engine, self.id, *self._options)
+            return self.reader.read(path, offset, length)
         try:
             block = self.engine.run(
-                "cat", "--offset", str(offset), "--length", str(length), "--", self.id, path
+                "cat",
+                "--offset",
+                str(offset),
+                "--length",
+                str(length),
+                "--",
+                self.id,
+                path,
+                stats=self.stats,
             )
         except subprocess.CalledProcessError as exc:
             raise OSError(errno.EIO, "Blood range read failed") from exc
@@ -84,19 +237,25 @@ class Snapshot:
         if offset < 0 or length < 0:
             raise OSError(errno.EINVAL, "negative file range")
         end = min(size, offset + length)
-        if offset >= end:
-            return b""
-        if end - offset > FRAME:
-            return self._fetch(path, offset, end - offset)
-        start = offset // FRAME * FRAME
-        result = bytearray()
-        for pos in range(start, end, FRAME):
-            frame = self._cached(path, pos, min(FRAME, size - pos))
-            result.extend(frame[max(0, offset - pos) : end - pos])
-        return bytes(result)
+        with self._lock:
+            if self._closed:
+                raise OSError(errno.EBADF, "snapshot is closed")
+            if offset >= end:
+                return b""
+            if end - offset > FRAME:
+                return b"".join(
+                    self._fetch(path, pos, min(end - pos, MAX_READ))
+                    for pos in range(offset, end, MAX_READ)
+                )
+            start = offset // FRAME * FRAME
+            result = bytearray()
+            for pos in range(start, end, FRAME):
+                frame = self._cached(path, pos, min(FRAME, size - pos))
+                result.extend(frame[max(0, offset - pos) : end - pos])
+            return bytes(result)
 
 
-def mount(engine, revision, mountpoint, spool=None):
+def mount(engine, revision, mountpoint, spool=None, **reader_options):
     if spool and ID.fullmatch(revision):
         raise ValueError("a writable mount needs a branch")
     target = Path(mountpoint).resolve(strict=True)
@@ -111,14 +270,14 @@ def mount(engine, revision, mountpoint, spool=None):
             raise ValueError("the mount and the store must be separate")
         if spool and Path(spool).resolve().is_relative_to(root):
             raise ValueError("keep the spool outside the store")
-    view = Snapshot(engine, revision)
-    print(f"pinned {view.id}", file=sys.stderr, flush=True)
+    with contextlib.closing(Snapshot(engine, revision, **reader_options)) as view:
+        print(f"pinned {view.id}", file=sys.stderr, flush=True)
 
-    def publish(_entries, _dirty):
-        # Overlay.finish has closed pending.json before calling this function.
-        print(engine.seal(spool, revision), flush=True)
+        def publish(_entries, _dirty):
+            view.close()
+            print(engine.seal(spool, revision), flush=True)
 
-    fuse.mount(view, str(target), spool, publish if spool else None)
+        fuse.mount(view, str(target), spool, publish if spool else None)
 
 
 def main(argv=None):
@@ -132,6 +291,20 @@ def main(argv=None):
     serve.add_argument("revision")
     serve.add_argument("mountpoint")
     serve.add_argument("--spool", help="enable writes, using a new private directory")
+    mode = serve.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--prefetch-packs",
+        action="store_true",
+        help="retain one shared pack up to 4 MiB for dense reads",
+    )
+    mode.add_argument(
+        "--legacy-reader",
+        action="store_true",
+        help="run a separate cat for each miss for comparison",
+    )
+    serve.add_argument(
+        "--stats", action="store_true", help="emit native reader I/O counters on stderr at exit"
+    )
     rescue = sub.add_parser("recover", help="retry a failed seal from a trusted spool")
     rescue.add_argument("spool")
     rescue.add_argument("branch")
@@ -143,9 +316,18 @@ def main(argv=None):
             info = spool.stat()
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise ValueError("expected a private spool owned by this user")
-            print(engine.seal(spool, options.branch))
+            with fuse.recovery(spool):
+                print(engine.seal(spool, options.branch))
         else:
-            mount(engine, options.revision, options.mountpoint, options.spool)
+            mount(
+                engine,
+                options.revision,
+                options.mountpoint,
+                options.spool,
+                prefetch_packs=options.prefetch_packs,
+                legacy_reader=options.legacy_reader,
+                stats=options.stats,
+            )
     except subprocess.CalledProcessError as exc:
         print(f"Blood command {exc.cmd[3]!r} failed", file=sys.stderr)
         return exc.returncode if exc.returncode > 0 else 1
