@@ -94,8 +94,22 @@ struct DriveStatus: Decodable, Sendable, Equatable {
     let ejecting: Bool?
     let draining: Bool?
     let received: Int64
+    let favorite: String?
 
     var disconnecting: Bool { busy || ejecting == true || draining == true }
+
+    var favoriteWarning: String? {
+        guard !disconnecting else { return nil }
+        switch favorite {
+        case nil, "clear": return nil  // Older helpers omit this field.
+        case "outside":
+            return writable
+                ? "Items beside the disk in your Astra FS Favorite stay on this Mac. Save inside the “Astra FS” or “Files” disk to sync."
+                : "Items beside the disk in your Astra FS Favorite stay on this Mac. This drive is read-only."
+        default:
+            return "Astra FS can’t check for items beside the disk. Only items inside the disk belong to this workspace."
+        }
+    }
 
     var summary: String {
         if busy { return "Close files to eject" }
@@ -104,6 +118,7 @@ struct DriveStatus: Decodable, Sendable, Equatable {
         if retrying { return pending > 0 ? "Retrying · \(pending) saved locally" : "Reconnecting…" }
         if pending > 0 { return "Syncing \(pending) \(pending == 1 ? "file" : "files")" }
         if conflicts > 0 { return "\(conflicts) conflict \(conflicts == 1 ? "copy" : "copies")" }
+        if favoriteWarning != nil { return favorite == "outside" ? "Outside drive" : "Check Favorite" }
         if !writable { return "Read only" }
         return "Synced"
     }
@@ -359,7 +374,7 @@ final class Companion: DriveConnection, @unchecked Sendable {
             guard folder.path == expected.path else { throw AstraError("Unexpected Finder folder.") }
             return expected
         } catch {
-            throw AstraError("Astra FS could not prepare the Finder drive. Wait for any earlier drive to eject. Keep only the Files folder in the Astra FS Favorite and move any unsynced files to a safe location.")
+            throw AstraError("Astra FS could not prepare the Finder drive. Wait for any earlier drive to eject. In the Astra FS Favorite, move any local items beside the disk or offline Files folder to a safe location.")
         }
     }
 

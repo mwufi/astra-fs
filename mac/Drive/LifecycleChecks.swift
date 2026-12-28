@@ -28,6 +28,29 @@ private final class FakeDrive: DriveConnection, @unchecked Sendable {
 }
 
 @main struct LifecycleChecks {
+    static func favoriteStates() throws {
+        func state(_ favorite: String? = nil, writable: Bool = true, ejecting: Bool = false) throws -> DriveStatus {
+            var wire: [String: Any] = [
+                "path": "fixture", "ref": "main", "commit": String(repeating: "a", count: 64),
+                "writable": writable, "pending": 0, "conflicts": 0, "retrying": false,
+                "busy": false, "ejecting": ejecting, "received": 0
+            ]
+            if let favorite { wire["favorite"] = favorite }
+            return try JSONDecoder().decode(DriveStatus.self, from: JSONSerialization.data(withJSONObject: wire))
+        }
+        let old = try state()
+        let clean = try state("clear")
+        let outside = try state("outside")
+        try require(old.favoriteWarning == nil && old.summary == clean.summary)
+        try require(clean.favoriteWarning == nil && clean.summary == "Synced")
+        try require(outside.favoriteWarning?.contains("Astra FS") == true)
+        try require(outside.favoriteWarning?.contains("Files") == true && outside.summary != "Synced")
+        try require(try state("outside", writable: false).favoriteWarning?.contains("read-only") == true)
+        try require(try state("unavailable").favoriteWarning != nil)
+        let eject = try state("outside", ejecting: true)
+        try require(eject.favoriteWarning == nil && eject.disconnecting)
+    }
+
     @MainActor
     static func outcomes(_ root: URL) async throws {
         try require(DriveExit(status: 0, reason: .exit) == .clean)
@@ -157,6 +180,7 @@ private final class FakeDrive: DriveConnection, @unchecked Sendable {
             try require(CommandLine.arguments.count == 2)
             let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
             try require(root.lastPathComponent.hasPrefix("astra-lifecycle-"))
+            try favoriteStates()
             try await outcomes(root)
             try await shortcut(root)
             print("PASS drive lifecycle")

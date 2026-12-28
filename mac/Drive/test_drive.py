@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -54,6 +55,67 @@ def receive(proc):
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")
 class Desktop(unittest.TestCase):
+    def test_favorite_names_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            favorite = root / "Astra FS"
+            favorite.mkdir(mode=0o700)
+            (favorite / ".DS_Store").touch()
+            (favorite / "Files").symlink_to(root / "never-open")
+            sibling = favorite / "a private name"
+            with drive._open_private_dir(favorite) as fd:
+                self.assertEqual(drive.favorite_state(fd), "clear")
+                sibling.symlink_to(root / "unrelated")
+                # After taking the local descriptor, no file or directory lookup.
+                with patch.object(os, "open", side_effect=AssertionError), \
+                     patch.object(os, "stat", side_effect=AssertionError), \
+                     patch.object(os, "lstat", side_effect=AssertionError):
+                    for _ in range(3):
+                        self.assertEqual(drive.favorite_state(fd), "outside")
+                self.assertTrue(sibling.is_symlink())
+                sibling.unlink()
+                self.assertEqual(drive.favorite_state(fd), "clear")
+                with patch.object(os, "scandir", side_effect=OSError):
+                    self.assertEqual(drive.favorite_state(fd), "unavailable")
+                # Replacing the path cannot redirect a scan to another directory.
+                favorite.rename(root / "renamed")
+                favorite.symlink_to(root)
+                self.assertEqual(drive.favorite_state(fd), "clear")
+
+    def test_favorite_status_without_mount(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            point = root / "Files"
+            point.mkdir(mode=0o700)
+            extra = root / "private draft"
+            states = []
+
+            def report(state):
+                states.append(state)
+                if len(states) == 1:
+                    extra.write_bytes(b"untouched")
+                elif len(states) == 2:
+                    self.assertEqual(extra.read_bytes(), b"untouched")
+                    extra.unlink()
+
+            times = [10.0, 10.4, 12.8, 13.2, 13.6, 16.4]
+            stop = Mock()
+            stop.is_set.return_value = False
+            with patch.object(drive, "sidebar", return_value=contextlib.nullcontext(point)), \
+                 patch.object(drive, "journal_folder"), patch.object(drive, "FileSystem") as fs, \
+                 patch.object(drive, "Volume") as volume, patch.object(drive, "Sync") as sync, \
+                 patch.object(os, "getppid", return_value=42), \
+                 patch.object(time, "monotonic", side_effect=times), \
+                 patch.object(drive, "favorite_state", wraps=drive.favorite_state) as inspect:
+                fs.return_value.status.return_value = {}
+                volume.return_value.detached.side_effect = [False] * len(times) + [True]
+                sync.return_value.retrying = False
+                drive.serve(root, None, "main", False, stop, report, 42)
+                self.assertEqual(inspect.call_count, 3)
+            self.assertEqual([s["favorite"] for s in states if not s.get("draining")],
+                             ["clear", "outside", "clear"])
+            self.assertNotIn(extra.name, json.dumps(states))
+
     def test_headless_lifecycle(self):
         # Guard the UI's exit handling and shortcut lookup without opening
         # Finder, a real workspace, a helper process or a network volume.
@@ -158,6 +220,14 @@ class Desktop(unittest.TestCase):
                         self.assertEqual(nfs._mountinfo(point).fstype, b"nfs")
                         self.assertNotEqual(nfs._mountinfo(point).flags & 0x100000, 0)
                         self.assertIsNone(nfs._mountinfo(point.parent))
+                        self.assertEqual(list(point.iterdir()), [])
+                        sibling = point.parent / "Draft outside the disk"
+                        sibling.write_bytes(b"private local draft")
+                        self.assertEqual(receive(process), b"outside")
+                        self.assertEqual(sibling.read_bytes(), b"private local draft")
+                        self.assertEqual(list(point.iterdir()), [])
+                        sibling.rename(folder / "Returned draft")
+                        self.assertEqual(receive(process), b"clear")
                         self.assertEqual(list(point.iterdir()), [])
                         self.cross_machine(folder, point, address)
                         self.assertEqual(receive(process), b"updated")

@@ -72,6 +72,16 @@ struct DriveChecks {
         }
         let initial = try JSONSerialization.data(withJSONObject: ["point": point.path])
         try FileHandle.standardOutput.write(contentsOf: initial + Data([10]))
+        try await waitFor(workspace, "Items beside the disk should raise a local-only warning.") {
+            workspace.drive?.favorite == "outside" && workspace.drive?.favoriteWarning != nil &&
+                workspace.driveSummary != "Synced" && workspace.drive?.commit == before
+        }
+        try FileHandle.standardOutput.write(contentsOf: Data("outside\n".utf8))
+        try await waitFor(workspace, "The warning should clear after moving the local item away.") {
+            workspace.drive?.favorite == "clear" && workspace.drive?.favoriteWarning == nil &&
+                workspace.driveSummary == "Synced" && workspace.drive?.commit == before
+        }
+        try FileHandle.standardOutput.write(contentsOf: Data("clear\n".utf8))
         try await waitFor(workspace, "Desktop did not receive a Finder save.") {
             workspace.entries.contains { $0.path == "Scenes/story.txt" } &&
             workspace.drive?.commit == workspace.tree?.commit &&

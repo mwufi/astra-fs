@@ -255,6 +255,14 @@ struct Browser: View {
                 }
                 .padding(.horizontal, 16).frame(height: 52)
                 Divider()
+                if let warning = model.drive?.favoriteWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .background(Color.orange.opacity(0.12))
+                    Divider()
+                }
                 HStack(spacing: 0) {
                     Files(model: model).frame(minWidth: 242, idealWidth: 288, maxWidth: 314)
                     Divider()
@@ -385,7 +393,8 @@ struct Sidebar: View {
             }
             if Companion.finder != nil {
                 Button { model.sheet = .drive } label: {
-                    Label(model.driveSummary, systemImage: model.driveRecovery == nil ? "externaldrive" : "exclamationmark.triangle")
+                    Label(model.driveSummary, systemImage: model.driveRecovery == nil && model.drive?.favoriteWarning == nil
+                          ? "externaldrive" : "exclamationmark.triangle")
                         .lineLimit(1)
                         .foregroundStyle(model.mounted == nil ? Color.primary : Color.accentColor)
                 }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16)
@@ -464,7 +473,7 @@ struct FinderDriveForm: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Label("Keep Astra FS in Favorites", systemImage: "sidebar.left").font(.headline)
-                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T). Open Astra FS → Files in Favorites. Save inside Files to sync.")
+                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T). In the Astra FS Favorite, open the “Astra FS” or “Files” disk. Items beside the disk stay on this Mac.")
                     .fixedSize(horizontal: false, vertical: true)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))

@@ -31,6 +31,8 @@ The [folder client](SYNC.md) binds the copy and its private state to this locati
 
 The [Favorite](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) points at the local directory `~/.astra-fs/Sidebar/Astra FS`. The drive mounts on the `Files` child. Keeping the parent on the Mac’s disk preserves its bookmark across reconnects. The mount uses `nobrowse` to suppress a duplicate server entry under Locations. No administrator permission, kernel extension or system-wide NFS service is required.
 
+If the app shows **Outside drive**, a local item is sitting beside the disk. Open the Favorite and move the item somewhere safe. To share it, copy it inside the connected disk and wait for **Synced**. This warning checks the parent’s directory entries every few seconds and reports only a status. It never moves an item or sends its name to the gateway. **Check Favorite** means the helper could not check this location.
+
 If you pinned an earlier build while its volume was online and the Favorite stops resolving, remove the old Favorite from the sidebar and repeat step 2. Do this after the old volume finishes ejecting. Removing a sidebar item leaves the files in place.
 
 A separate [Astra Locations prototype](FINDER-LOCATIONS.md) targets a direct entry in the Locations section. It requires a signed File Provider extension and is outside the desktop installer.
@@ -41,7 +43,7 @@ A separate [Astra Locations prototype](FINDER-LOCATIONS.md) targets a direct ent
 | --- | --- |
 | Read | A 128 KiB page cache serves reads from pinned ranges. The foreground cache holds up to 32 MiB. A separate 8 MiB cache serves the writer. Directory listing requests metadata. Finder, Quick Look, Spotlight and other applications can independently request content. |
 | Edit | Writes commit to a private SQLite journal with full synchronization. File data publishes after an idle interval. A local `fsync` protects the local edit. Check **Synced** for a gateway acknowledgement. |
-| Small random save | The client can send only the changed portion of a cached page. The gateway checks the branch head and rebuilds affected storage chunks. Larger updates, unsupported gateways and saves outside [patch limits](GATEWAY.md) can stream the whole file. |
+| Small random save | For in-place edits the client [records written byte ranges](LIVE-MOUNT.md#recovering-small-edits) in the same transaction as the pages. The gateway checks the branch head and rebuilds affected storage chunks. Larger updates, unsupported gateways and saves outside [patch limits](GATEWAY.md) can stream the whole file. |
 | Create, move, delete | Directories, metadata changes and changes to published names use conditional operations. An editor's temporary file can replace its target in one upload. Deletions affect everyone on the branch. Windows into history stay read-only. |
 | Concurrent changes | A file changed on both machines can result in a sibling named with `(conflict …)`. Check both copies. A racing namespace operation can return a retryable error. The gateway enforces the write branch and subtree. |
 | Connection lost | Previously cached bytes and local edits can remain usable. New reads of uncached pages and directory operations can fail. Pending pages are in `~/.astra-fs/Changes`. Reconnect to the same workspace, branch and credential to retry. Keep that directory intact across interrupted saves. |
@@ -69,6 +71,7 @@ These tests use synthetic files and isolated temporary directories. The mount te
 
 ```sh
 python3 -IB mac/Local/test_offline.py
+python3 -IB mac/Local/test_restart.py
 python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_rename_recovery.py
 python3 -IB mac/Drive/test_nfs.py --mount

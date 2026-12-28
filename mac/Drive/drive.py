@@ -25,7 +25,7 @@ if not (HERE / "astra.py").is_file() and HERE.parent.name == "mac":
 import astra
 from filesystem import FileSystem
 from journal import private_folder
-from nfs import Volume, _mountinfo, _private_dir
+from nfs import Volume, _mountinfo, _open_private_dir, _private_dir
 
 NAME = "Astra FS"
 SHORTCUT = "Connect to Astra FS.astradrive"
@@ -70,6 +70,23 @@ def sidebar(root):
         yield point
     finally:
         os.close(fd)
+
+
+def favorite_state(directory):
+    """Inspect only names beside the mount from a pre-mount local directory fd."""
+    try:
+        found = False
+        with os.scandir(directory) as items:
+            for item in items:
+                # No stat, child path resolution or symlink traversal.
+                if item.name == "Files":
+                    found = True
+                elif item.name != ".DS_Store":
+                    return "outside"
+        return "clear" if found else "unavailable"
+    except OSError:
+        # A local Finder warning must never interrupt servicing the drive.
+        return "unavailable"
 
 
 def journal_folder(root, api, ref, personal):
@@ -133,12 +150,14 @@ class Sync:
 
 
 def serve(root, api, ref, personal, stop, report, parent):
-    with sidebar(root) as point:
+    with sidebar(root) as point, _open_private_dir(point.parent) as favorite_fd:
         fs = FileSystem(api, ref, journal_folder(root, api, ref, personal))
         volume = Volume(fs, fs.writable, browse=False)
         sync = Sync(fs)
         busy = False
         retry_at = 0.0
+        check_at = 0.0
+        favorite = None
         last = None
         try:
             volume.mount(point)
@@ -158,8 +177,11 @@ def serve(root, api, ref, personal, stop, report, parent):
                         busy = True
                         retry_at = now + 2
                 ejecting = not busy and (stop.is_set() or not volume.mounted())
+                if not busy and not ejecting and now >= check_at:
+                    favorite = favorite_state(favorite_fd)
+                    check_at = now + 3
                 state = dict(fs.status(), path=str(point), ref=ref,
-                             retrying=sync.retrying, busy=busy, ejecting=ejecting)
+                             retrying=sync.retrying, busy=busy, ejecting=ejecting, favorite=favorite)
                 if state != last:
                     try:
                         report(state)
