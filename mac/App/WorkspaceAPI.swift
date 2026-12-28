@@ -1,0 +1,373 @@
+import CryptoKit
+import Foundation
+
+struct AstraError: LocalizedError {
+    let errorDescription: String?
+    init(_ description: String) { errorDescription = description }
+}
+
+func validID(_ value: String, count: Int = 64) -> Bool {
+    value.utf8.count == count && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+func validBranch(_ value: String) -> Bool {
+    value.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\z"#, options: .regularExpression) != nil && !validID(value)
+}
+
+func validPath(_ path: String) -> Bool {
+    !path.isEmpty && path.utf8.count <= 4095 && !path.contains("\0")
+        && path.split(separator: "/", omittingEmptySubsequences: false)
+            .allSatisfy { (1...255).contains($0.utf8.count) && $0 != "." && $0 != ".." }
+}
+
+func digestString(_ digest: SHA256.Digest) -> String {
+    digest.map { String(format: "%02x", $0) }.joined()
+}
+
+struct RemoteFile: Decodable, Identifiable, Hashable, Sendable {
+    let path: String
+    let kind: String
+    let mtime: Int64
+    let mode: Int
+    let size: Int64?
+    var id: String { path }
+    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+    var parent: String { path.lastIndex(of: "/").map { String(path[..<$0]) } ?? "" }
+    var ext: String { (name as NSString).pathExtension.lowercased() }
+    var isFolder: Bool { kind == "dir" }
+    var isFile: Bool { kind == "file" }
+    var isVideo: Bool { isFile && ["mov", "mp4", "m4v"].contains(ext) }
+    var isImage: Bool { isFile && ["png", "jpg", "jpeg", "heic", "webp", "gif", "tiff"].contains(ext) }
+    var isText: Bool {
+        isFile && ["md", "markdown", "txt", "json", "csv", "toml", "ini", "py", "swift", "rs", "blood",
+                   "srt", "vtt", "js", "ts", "css", "html", "xml", "log", "sh", "yaml", "yml"].contains(ext)
+    }
+    var modified: Date { Date(timeIntervalSince1970: Double(mtime) / 1e9) }
+}
+
+struct FileTree: Decodable, Sendable {
+    let commit: String
+    let entries: [RemoteFile]
+
+    func validated(ref: String) throws -> Self {
+        guard validID(commit), !validID(ref) || ref == commit else { throw AstraError("Unexpected workspace revision.") }
+        var dirs: Set<String> = [""]
+        var paths: Set<String> = []
+        for entry in entries {
+            guard validPath(entry.path), paths.insert(entry.path).inserted,
+                  ["file", "dir", "link"].contains(entry.kind),
+                  !entry.isFile || (entry.size ?? -1) >= 0 else {
+                throw AstraError("The snapshot contains an invalid or duplicate path.")
+            }
+            if entry.isFolder { dirs.insert(entry.path) }
+        }
+        guard entries.allSatisfy({ dirs.contains($0.parent) }) else {
+            throw AstraError("This snapshot is missing a parent folder.")
+        }
+        return self
+    }
+}
+
+struct Access: Decodable, Sendable {
+    let branch: String?
+    let subtree: String?
+    let fork: Bool
+    let max_upload: Int64
+
+    func writable(_ name: String) -> Bool { branch == "*" || branch == name }
+}
+
+struct Revision: Decodable, Identifiable, Sendable {
+    let id: String
+    let message: String
+    let time_ns: Int64
+    var title: String { message.components(separatedBy: "\n").first ?? "" }
+    var date: Date { Date(timeIntervalSince1970: Double(time_ns) / 1e9) }
+}
+
+struct SessionOrigin: Sendable {
+    let url: URL
+    let token: String
+
+    static func validated(_ raw: String) throws -> URL {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.utf8.allSatisfy({ (33...126).contains($0) }), !text.contains("%"), !text.contains("\\"),
+              var parts = URLComponents(string: text),
+              let host = parts.percentEncodedHost?.lowercased(), !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/", (1...65535).contains(parts.port ?? 443),
+              parts.scheme?.lowercased() == "https" ||
+                (parts.scheme?.lowercased() == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
+        else { throw AstraError("Enter an HTTPS server address, or use HTTP on localhost for a private tunnel.") }
+        parts.path = ""
+        parts.host = host
+        guard let url = parts.url else { throw AstraError("Invalid server address.") }
+        return url
+    }
+
+    init(address: String, token: String) throws {
+        url = try Self.validated(address)
+        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.hasPrefix("astra_v1_"), validID(String(cleaned.dropFirst(9))) else {
+            throw AstraError("Use an Astra workspace token. It begins with astra_v1_.")
+        }
+        self.token = cleaned
+    }
+
+    func endpoint(_ route: String, _ query: [String: String] = [:]) -> URL {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        parts.path = "/v1/" + route
+        if !query.isEmpty {
+            parts.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        return parts.url!
+    }
+    func file(_ path: String, commit: String) -> URL {
+        endpoint("file", ["path": path, "ref": commit])
+    }
+}
+
+// Each operation has a single serialized callback stream. Inspect headers before
+// accepting data, even when a proxy ignores Range and offers the whole movie.
+private final class Response: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let limit: Int
+    private let expected: Int
+    private let span: String?
+    private var buffer = Data()
+    private var failure: Error?
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var received: HTTPURLResponse?
+
+    init(limit: Int, expected: Int, span: String?) {
+        self.limit = limit
+        self.expected = expected
+        self.span = span
+    }
+
+    func receive(_ request: URLRequest) async throws -> Data {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForResource = request.timeoutInterval + 10
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { result in
+                continuation = result
+                if Task.isCancelled {
+                    continuation = nil
+                    result.resume(throwing: CancellationError())
+                } else {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, http.statusCode == expected else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            switch code {
+            case 401: failure = AstraError("The token is invalid, expired or revoked. Reconnect with a new token.")
+            case 403: failure = AstraError("This token cannot write to the selected branch or folder.")
+            case 404: failure = AstraError("This branch, file or upload is no longer available.")
+            case 409: failure = AstraError("The branch changed. Refresh and review the latest version before publishing.")
+            case 413: failure = AstraError("The gateway declined a transfer that exceeds its size limit.")
+            case 422: failure = AstraError("The received data failed its integrity check.")
+            case 507: failure = AstraError("The gateway has insufficient space to stage this file.")
+            default: failure = AstraError("The server returned an unexpected response (HTTP \(code)).")
+            }
+            return completionHandler(.cancel)
+        }
+        guard http.expectedContentLength <= Int64(limit),
+              (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity",
+              span == nil || (http.value(forHTTPHeaderField: "Content-Range") == span
+                             && http.expectedContentLength == Int64(limit)) else {
+            failure = AstraError("The response does not match the requested bytes.")
+            return completionHandler(.cancel)
+        }
+        received = http
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard buffer.count <= limit - data.count else {
+            failure = AstraError("The gateway sent too many bytes.")
+            return dataTask.cancel()
+        }
+        buffer.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let continuation else { return }
+        self.continuation = nil
+        if let failure = failure ?? error {
+            continuation.resume(throwing: failure)
+        } else if received == nil {
+            continuation.resume(throwing: AstraError("No gateway response."))
+        } else if span != nil && (buffer.count != limit ||
+                    received?.value(forHTTPHeaderField: "X-Astra-SHA256") != digestString(SHA256.hash(data: buffer))) {
+            continuation.resume(throwing: AstraError("The downloaded range failed verification."))
+        } else {
+            continuation.resume(returning: buffer)
+        }
+    }
+}
+
+struct WorkspaceAPI: Sendable {
+    let origin: SessionOrigin
+    private static let block = 8 << 20
+    private struct Branches: Decodable { let branches: [String] }
+    private struct Log: Decodable { let commits: [Revision] }
+    private struct Head: Decodable { let commit: String }
+    private struct Stage: Decodable {
+        let id: String
+        let offset: Int64
+        let chunk_size: Int
+        let commit: String?
+    }
+
+    private func request(_ url: URL, method: String = "GET", timeout: TimeInterval = 35) -> URLRequest {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = method
+        req.setValue("Bearer " + origin.token, forHTTPHeaderField: "Authorization")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        return req
+    }
+
+    private func json<T: Decodable>(_ route: String, _ query: [String:String] = [:],
+                                    post: [String:Any]? = nil, timeout: TimeInterval = 45) async throws -> T {
+        var req = request(origin.endpoint(route, query), method: post == nil ? "GET" : "POST", timeout: timeout)
+        if let post {
+            req.httpBody = try JSONSerialization.data(withJSONObject: post)
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let bytes = try await Response(limit: 32 << 20, expected: 200, span: nil).receive(req)
+        return try JSONDecoder().decode(T.self, from: bytes)
+    }
+
+    func tree(_ ref: String) async throws -> FileTree {
+        guard validBranch(ref) || validID(ref) else { throw AstraError("Enter a branch name or commit ID.") }
+        let tree: FileTree = try await json("tree", ["ref": ref])
+        return try tree.validated(ref: ref)
+    }
+
+    func branches() async throws -> [String] {
+        let result: Branches = try await json("branches")
+        guard result.branches.allSatisfy(validBranch) else { throw AstraError("Invalid branch list.") }
+        return result.branches
+    }
+
+    func access() async throws -> Access { try await json("access") }
+
+    func history(_ commit: String) async throws -> [Revision] {
+        let result: Log = try await json("log", ["ref": commit, "limit": "40"])
+        guard result.commits.allSatisfy({ validID($0.id) }) else { throw AstraError("Invalid history.") }
+        return result.commits
+    }
+
+    func fork(commit: String, name: String) async throws {
+        guard validBranch(name) else { throw AstraError("Use a short branch name with letters, numbers, dots, dashes or underscores.") }
+        let result: Head = try await json("fork", post: ["base": commit, "branch": name])
+        guard result.commit == commit else { throw AstraError("Unexpected branch revision.") }
+    }
+
+    func read(_ entry: RemoteFile, commit: String, range: Range<Int64>) async throws -> Data {
+        guard let size = entry.size, validID(commit), 0 <= range.lowerBound, range.upperBound <= size,
+              range.count <= Self.block else { throw AstraError("Invalid read range.") }
+        if range.isEmpty { return Data() }
+        let span = "\(range.lowerBound)-\(range.upperBound - 1)"
+        var req = request(origin.file(entry.path, commit: commit))
+        req.setValue("bytes=" + span, forHTTPHeaderField: "Range")
+        return try await Response(limit: range.count, expected: 206, span: "bytes \(span)/\(size)").receive(req)
+    }
+
+    // Use a private adjacent temporary file. A final link publishes completed
+    // bytes, and atomically refuses any replacement or race at the destination.
+    func save(_ item: RemoteFile, commit: String, destination: URL,
+              progress: @escaping @Sendable (Int64) -> Void) async throws {
+        guard let size = item.size else { throw AstraError("Choose a regular file.") }
+        let temp = destination.deletingLastPathComponent().appendingPathComponent(".astra-" + UUID().uuidString)
+        let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0o600)
+        guard fd >= 0 else { throw AstraError("Cannot write in the selected folder.") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close(); try? FileManager.default.removeItem(at: temp) }
+        var offset: Int64 = 0
+        while offset < size {
+            try Task.checkCancellation()
+            let count = min(Int64(Self.block), size - offset)
+            let bytes = try await read(item, commit: commit, range: offset..<(offset + count))
+            try handle.write(contentsOf: bytes)
+            offset += count
+            progress(offset)
+        }
+        try handle.synchronize()
+        try Task.checkCancellation()
+        guard Darwin.link(temp.path, destination.path) == 0 else {
+            throw AstraError("Could not save the file. Choose a new name on a local disk.")
+        }
+    }
+
+    func upload(_ local: URL, remote: String, branch: String, base: String, limit: Int64,
+                progress: @escaping @Sendable (Int64, Int64, Bool) -> Void) async throws -> String {
+        guard validPath(remote), validBranch(branch), validID(base) else { throw AstraError("Invalid upload target.") }
+        let fd = Darwin.open(local.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw AstraError("Could not open the selected file.") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit else {
+            throw AstraError("Choose a regular file within the gateway upload limit.")
+        }
+        let size = Int64(info.st_size)
+        var hash = SHA256()
+        var read: Int64 = 0
+        repeat {
+            try Task.checkCancellation()
+            guard let block = try file.read(upToCount: 1 << 20), !block.isEmpty else { break }
+            hash.update(data: block)
+            read += Int64(block.count)
+            if read & ((16 << 20) - 1) == 0 { progress(read, size, true) }
+            guard read <= size else { throw AstraError("The source file changed.") }
+        } while read < size
+        guard read == size else { throw AstraError("The source file changed.") }
+        let spec: [String: Any] = ["branch": branch, "base": base, "path": remote, "size": size,
+                                   "sha256": digestString(hash.finalize()), "message": "Upload " + local.lastPathComponent]
+        let start: Stage = try await json("uploads", post: spec)
+        guard validID(start.id, count: 32), (1...Self.block).contains(start.chunk_size),
+              (0...size).contains(start.offset) else { throw AstraError("Invalid upload session.") }
+        let route = "uploads/" + start.id
+        try file.seek(toOffset: UInt64(start.offset))
+        var offset = start.offset
+        progress(offset, size, false)
+        while offset < size {
+            try Task.checkCancellation()
+            let n = Int(min(size - offset, Int64(start.chunk_size)))
+            guard let block = try file.read(upToCount: n), block.count == n else { throw AstraError("The source file changed.") }
+            var req = request(origin.endpoint(route, ["offset": String(offset)]), method: "PUT", timeout: 90)
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.setValue(digestString(SHA256.hash(data: block)), forHTTPHeaderField: "X-Astra-SHA256")
+            req.httpBody = block
+            let reply = try await Response(limit: 4096, expected: 200, span: nil).receive(req)
+            let next = try JSONDecoder().decode(Stage.self, from: reply)
+            offset += Int64(n)
+            guard next.id == start.id && next.offset == offset else { throw AstraError("Upload offset changed.") }
+            progress(offset, size, false)
+        }
+        try Task.checkCancellation()
+        let result: Stage = try await json(route + "/commit", post: [:], timeout: 1230)
+        guard result.id == start.id, let id = result.commit, validID(id) else { throw AstraError("Check the branch for the result of this upload.") }
+        return id
+    }
+}

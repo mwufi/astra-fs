@@ -1,0 +1,341 @@
+import SwiftUI
+import AppKit
+
+@main
+struct AstraDesktopApp: App {
+    @StateObject private var model = Workspace()
+    @NSApplicationDelegateAdaptor(AstraDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("Astra FS", id: "workspace") {
+            Desktop(model: model)
+                .onOpenURL { url in Task { await model.openDocument(url) } }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    model.disconnect()
+                }
+        }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 1120, height: 710)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Upload File…") { model.chooseUpload() }.keyboardShortcut("u")
+                    .disabled(!model.canUpload || model.locked)
+                Button("Download Copy…") { if let item = model.selected { model.save(item) } }
+                    .keyboardShortcut("s").disabled(model.selected?.isFile != true || model.locked)
+                Divider()
+                Button("Refresh Branch") { Task { await model.changeBranch() } }
+                    .keyboardShortcut("r").disabled(!model.connected || model.locked)
+                Button("Version History") { Task { await model.history() } }
+                    .keyboardShortcut("h", modifiers: [.command, .shift]).disabled(!model.connected || model.locked)
+            }
+        }
+    }
+}
+
+final class AstraDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+struct Desktop: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        Group {
+            if model.connected {
+                Browser(model: model)
+            } else {
+                Welcome(model: model)
+            }
+        }
+        .tint(Color(red: 0.26, green: 0.36, blue: 0.91))
+        .frame(minWidth: 940, minHeight: 610)
+        .alert("Astra FS", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
+        .sheet(item: $model.sheet) { dialog in
+            switch dialog {
+            case .fork: BranchForm(model: model)
+            case .history: History(model: model)
+            case .endpoint: ConnectionInfo(model: model)
+            }
+        }
+    }
+}
+
+struct OrbitalArt: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            let middle = CGPoint(x: w / 2, y: h * 0.52)
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [Color(red: 0.055, green: 0.082, blue: 0.20), Color(red: 0.12, green: 0.15, blue: 0.38),
+                                  Color(red: 0.21, green: 0.24, blue: 0.56)]),
+                startPoint: CGPoint(x: w * 0.45, y: 0), endPoint: CGPoint(x: w, y: h)))
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
+                Gradient(colors: [Color.indigo.opacity(0.85), Color.blue.opacity(0)]),
+                center: middle, startRadius: 0, endRadius: w * 0.8))
+            for i in 0..<85 {
+                let x = (sin(Double(i * 127 + 1)) + 1) * w * 0.5
+                let y = (sin(Double(i * 251)) + 1) * h * 0.5
+                let s = CGFloat(i % 4 == 0 ? 2.4 : 1.1)
+                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: s, height: s)),
+                             with: .color(.white.opacity(i % 3 == 0 ? 0.7 : 0.35)))
+            }
+            context.translateBy(x: middle.x, y: middle.y)
+            context.rotate(by: Angle(degrees: -24))
+            for i in 0..<6 {
+                let a = w * (0.50 + CGFloat(i) * 0.11)
+                let b = a * 0.38
+                let ring = Path(ellipseIn: CGRect(x: -a, y: -b, width: 2*a, height: 2*b))
+                context.stroke(ring, with: .color(.white.opacity(0.18 - Double(i)*0.021)), lineWidth: 0.85)
+                let angle = Double(i)*2.4 + 1.1
+                let center = CGPoint(x: a*cos(angle), y: b*sin(angle))
+                if i < 3 {
+                    let r: CGFloat = i == 1 ? 3.9 : 2.7
+                    context.fill(Path(ellipseIn: CGRect(x: center.x-r, y: center.y-r, width: r*2, height: r*2)),
+                                 with: .color(i == 1 ? Color.mint : .white))
+                }
+            }
+        }
+    }
+}
+
+struct Welcome: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                OrbitalArt()
+                VStack(spacing: 0) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable().interpolation(.high).frame(width: 130, height: 130)
+                        .shadow(color: .black.opacity(0.28), radius: 20, y: 12)
+                    Text("Astra FS").font(.system(size: 38, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white).padding(.top, 10)
+                    Text("Browse your agents’ files.\nStream the parts you need.")
+                        .font(.system(size: 16)).lineSpacing(4).multilineTextAlignment(.center)
+                        .foregroundStyle(.white.opacity(0.83)).padding(.top, 14)
+                }
+            }.frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Open a workspace").font(.system(size: 26, weight: .semibold))
+                    Text("Connect to a private Astra gateway.").foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Server address").fontWeight(.medium)
+                    TextField("https://astra.example.com", text: $model.address)
+                        .onChange(of: model.address) { model.token = ""; model.remember = false }
+                        .accessibilityLabel("Server address")
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("Access token").fontWeight(.medium)
+                        Spacer()
+                        Button("Choose file…") { model.chooseToken() }.buttonStyle(.link)
+                    }
+                    SecureField("Paste a token or choose a token file", text: $model.token)
+                        .accessibilityLabel("Access token")
+                    if model.hasKey {
+                        HStack {
+                            Button("Use saved token") { Task { await model.connect(useKeychain: true) } }.buttonStyle(.link)
+                            Spacer()
+                            Button("Forget") { model.forget() }.buttonStyle(.link)
+                        }
+                    } else if model.address.lowercased().hasPrefix("https://") {
+                        Toggle("Remember in Keychain", isOn: $model.remember).controlSize(.regular)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Branch").fontWeight(.medium)
+                    TextField("main", text: $model.branch).accessibilityLabel("Branch")
+                }
+                Button { Task { await model.connect() } } label: {
+                    Text("Connect").fontWeight(.medium).frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(model.address.isEmpty || model.token.isEmpty || !validBranch(model.branch))
+                if Companion.workspace != nil {
+                    Divider()
+                    Button {
+                        model.branch = "main"
+                        Task { await model.connect(localMode: true) }
+                    } label: {
+                        Label("Open local workspace", systemImage: "internaldrive").frame(maxWidth: .infinity)
+                    }
+                    Text("Try the sample movie or add files on this Mac. Local files use Mac storage.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if let busy = model.busy {
+                    HStack { ProgressView().controlSize(.small); Text(busy).foregroundStyle(.secondary) }
+                }
+            }
+            .disabled(model.locked)
+            .textFieldStyle(.roundedBorder).controlSize(.large)
+            .frame(width: 364).padding(.horizontal, 62).frame(maxWidth: .infinity)
+        }
+    }
+}
+
+struct Browser: View {
+    @ObservedObject var model: Workspace
+    @State private var finderNotice = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(model: model).frame(width: 184)
+            Divider()
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Label(model.branch, systemImage: "arrow.triangle.branch").lineLimit(1).font(.headline)
+                    Button { clipboard(model.tree?.commit ?? ""); model.notify("Copied commit ID") } label: {
+                        Text(model.revision).font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).help("Copy the full commit ID")
+                    if model.isPast {
+                        Button("Return to latest") { Task { await model.changeBranch() } }.disabled(model.locked)
+                    }
+                    Spacer()
+                    if let busy = model.busy {
+                        ProgressView().controlSize(.small)
+                        Text(busy).font(.callout).foregroundStyle(.secondary)
+                    }
+                    controls
+                }
+                .padding(.horizontal, 16).frame(height: 52)
+                Divider()
+                HStack(spacing: 0) {
+                    Files(model: model).frame(minWidth: 242, idealWidth: 288, maxWidth: 314)
+                    Divider()
+                    Group {
+                        if let item = model.selected, let tree = model.tree, let api = model.api {
+                            Preview(model: model, item: item, commit: tree.commit, api: api)
+                                .id(tree.commit + item.path)
+                        } else {
+                            Summary(model: model)
+                        }
+                    }.frame(minWidth: 405, maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Divider()
+                status
+            }
+        }
+        .confirmationDialog("Open a read-only volume in Finder?", isPresented: $finderNotice) {
+            Button("Open in Finder") { Task { await model.showInFinder() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Movies and files over 8 MiB open in Astra through small links. Finder may download smaller files for previews. This read-only volume stays on the current version.")
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 14) {
+            Button { Task { await model.changeBranch() } } label: { Image(systemName: "arrow.clockwise") }
+                .help("Refresh branch (⌘R)").accessibilityLabel("Refresh branch")
+            Button { Task { await model.history() } } label: { Image(systemName: "clock.arrow.circlepath") }
+                .help("Version history").accessibilityLabel("Version history")
+            if Companion.finder != nil {
+                Button {
+                    if model.mounted == nil { finderNotice = true } else { Task { await model.showInFinder() } }
+                } label: { Image(systemName: "folder.badge.gearshape") }
+                    .help("Open read-only volume in Finder").accessibilityLabel("Open in Finder")
+                if model.mounted != nil {
+                    Button { model.unmount() } label: { Image(systemName: "eject") }.help("Eject volume")
+                }
+            }
+            if model.canUpload {
+                Button { model.chooseUpload() } label: {
+                    Label("Upload", systemImage: "arrow.up").font(.callout.weight(.medium))
+                }.buttonStyle(.borderedProminent)
+            }
+        }.buttonStyle(.plain).font(.title3).disabled(model.locked)
+    }
+
+    private var status: some View {
+        HStack(spacing: 9) {
+            if let task = model.transfer {
+                Text(task.phase).fontWeight(.medium)
+                Text(task.label).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if task.size > 0 {
+                    ProgressView(value: Double(task.bytes), total: Double(task.size)).frame(width: 120)
+                    Text(fileBytes(task.bytes) + " of " + fileBytes(task.size)).monospacedDigit()
+                }
+                Button("Stop") { model.cancelTransfer() }.buttonStyle(.link)
+            } else if let notice = model.notice {
+                Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                Text(notice).lineLimit(1)
+                Spacer()
+            } else {
+                Text(model.selected?.path ?? model.title).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Image(systemName: model.isPast || model.access?.writable(model.branch) != true ? "lock" : "pencil")
+                Text(model.isPast ? "Past version" : (model.access?.writable(model.branch) == true ? "Can publish" : "Read only"))
+            }
+        }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 34)
+    }
+}
+
+struct Sidebar: View {
+    @ObservedObject var model: Workspace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { model.sheet = .endpoint } label: {
+                HStack(spacing: 9) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 37, height: 37)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.title).lineLimit(1).font(.headline)
+                        Label(model.localMode ? "Local" : "Connected", systemImage: model.localMode ? "internaldrive" : "cloud")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Workspace details").padding(.horizontal, 12).frame(height: 70)
+            Divider().padding(.horizontal, 12)
+            title("Library")
+            ForEach(Library.allCases) { category in
+                Button { model.navigate(section: category) } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: category.icon).font(.system(size: 15)).frame(width: 20)
+                            .foregroundStyle(Color.accentColor)
+                        Text(category.rawValue)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10).frame(height: 33).contentShape(Rectangle())
+                    .background(model.library == category ? Color.accentColor.opacity(0.13) : .clear,
+                                in: RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain).padding(.horizontal, 8)
+            }
+            title("Branch")
+            Menu {
+                ForEach(model.branches, id: \.self) { branch in
+                    Button { Task { await model.changeBranch(branch) } } label: {
+                        if model.branch == branch { Label(branch, systemImage: "checkmark") } else { Text(branch) }
+                    }
+                }
+                if model.access?.fork == true {
+                    Divider()
+                    Button("New branch…") { model.sheet = .fork }
+                }
+            } label: {
+                Text(model.branch).lineLimit(1)
+            }
+            .disabled(model.locked).padding(.horizontal, 14)
+            Spacer()
+            Button { model.sheet = .endpoint } label: { Label("Workspace details", systemImage: "info.circle") }
+                .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
+            Button { model.disconnect() } label: {
+                Label(model.localMode ? "Close workspace" : "Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
+            }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16).padding(.bottom, 18)
+        }.background(.regularMaterial)
+    }
+
+    private func title(_ value: String) -> some View {
+        Text(value).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.horizontal, 18).padding(.top, 22).padding(.bottom, 7)
+    }
+}

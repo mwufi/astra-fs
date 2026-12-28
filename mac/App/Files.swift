@@ -1,0 +1,233 @@
+import SwiftUI
+
+extension RemoteFile {
+    var icon: String {
+        if isFolder { return "folder.fill" }
+        if isVideo { return "play.rectangle.fill" }
+        if isImage { return "photo.fill" }
+        if isText { return "doc.text.fill" }
+        if kind == "link" { return "link" }
+        if ["blend", "usd", "usda", "usdz", "obj", "glb"].contains(ext) { return "cube.fill" }
+        return "doc.fill"
+    }
+    var color: Color {
+        if isFolder { return Color(red: 0.18, green: 0.60, blue: 0.95) }
+        if isVideo { return .indigo }
+        if isImage { return .teal }
+        if isText { return .secondary }
+        return .orange
+    }
+}
+
+struct Files: View {
+    @ObservedObject var model: Workspace
+    private var title: String { model.folder.split(separator: "/").last.map(String.init) ?? model.library.rawValue }
+    var body: some View {
+        let files = model.visible
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                if !model.folder.isEmpty {
+                    Button {
+                        model.navigate(model.folder.split(separator: "/").dropLast().joined(separator: "/"))
+                    } label: { Image(systemName: "chevron.left") }.buttonStyle(.plain).help("Enclosing folder")
+                }
+                Text(title).font(.title3.weight(.semibold)).lineLimit(1).help(model.folder)
+                Spacer()
+                Text("\(files.count)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }.padding(.horizontal, 16).padding(.vertical, 15)
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search files", text: $model.search).textFieldStyle(.plain)
+                    .accessibilityLabel("Search files")
+                if !model.search.isEmpty {
+                    Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
+                }
+            }.padding(7).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, 12).padding(.bottom, 12)
+            if files.isEmpty {
+                ContentUnavailableView(model.search.isEmpty ? "No files" : "No matches",
+                                       systemImage: model.search.isEmpty ? "folder" : "magnifyingglass")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(files) { file in
+                            Button { model.open(file) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: file.icon).font(.system(size: 21))
+                                        .foregroundStyle(file.color).frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(file.name).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                                        if !file.parent.isEmpty && (model.library != .files || !model.search.isEmpty) {
+                                            Text(file.parent).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        } else if let size = file.size {
+                                            Text(fileBytes(size)).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 3)
+                                    if file.isFolder {
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .padding(.horizontal, 9).frame(height: 51, alignment: .leading)
+                                .background(model.selection == file.path ? Color.accentColor.opacity(0.14) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help(file.path)
+                            .contextMenu {
+                                Button(file.isFolder ? "Open Folder" : "Preview") { model.open(file) }
+                                Button("Copy Path") { clipboard(file.path) }
+                                if file.isFile {
+                                    Button("Download Copy…") { model.save(file) }.disabled(model.locked)
+                                }
+                            }
+                        }
+                    }.padding(.horizontal, 8).padding(.bottom, 8)
+                }.id(model.folder + model.library.id)
+            }
+        }.onChange(of: model.search) { model.selection = nil }
+    }
+}
+
+struct Summary: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        let files = model.entries.filter(\.isFile)
+        let recent = files.sorted { $0.mtime > $1.mtime }.prefix(4)
+        let size = files.reduce(Int64(0)) { partial, item in
+            let sum = partial.addingReportingOverflow(item.size ?? 0)
+            return sum.overflow ? Int64.max : sum.partialValue
+        }
+        VStack(alignment: .leading, spacing: 16) {
+            Image(systemName: model.localMode ? "internaldrive" : "icloud")
+                .font(.system(size: 36, weight: .light)).foregroundStyle(Color.accentColor)
+            Text(model.isPast ? "Past version" : model.title).font(.system(size: 25, weight: .semibold))
+            Text("\(files.count) \(files.count == 1 ? "file" : "files")  ·  \(fileBytes(size)) in this version")
+                .foregroundStyle(.secondary)
+            Divider()
+            if !files.isEmpty {
+                Text("Recently modified").font(.headline)
+                ForEach(recent) { file in
+                    Button { model.selection = file.path } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: file.icon).foregroundStyle(file.color).frame(width: 22)
+                            Text(file.path).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text(fileBytes(file.size ?? 0)).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            } else if model.canUpload {
+                Text("Upload a file or publish one from an agent.").foregroundStyle(.secondary)
+                Button("Upload File…") { model.chooseUpload() }
+            }
+            Spacer()
+            Label("Select a video to jump to a timestamp. The player tracks bytes received as you watch.",
+                  systemImage: "play.rectangle")
+                .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        }.frame(maxWidth: 610, maxHeight: .infinity, alignment: .topLeading).padding(30)
+    }
+}
+
+struct BranchForm: View {
+    @ObservedObject var model: Workspace
+    @State private var name = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("New branch").font(.title2.weight(.semibold))
+            Text("Start at \(model.revision) without copying the files.").foregroundStyle(.secondary)
+            TextField("Branch name", text: $name).textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.sheet = nil }.keyboardShortcut(.cancelAction)
+                Button("Create") {
+                    model.sheet = nil
+                    Task { await model.fork(name) }
+                }.keyboardShortcut(.defaultAction).disabled(!validBranch(name) || model.branches.contains(name))
+            }
+        }.padding(22).frame(width: 390)
+    }
+}
+
+struct History: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Version history").font(.title2.weight(.semibold))
+            Text("Open a previous version of \(model.branch) in read-only mode.").foregroundStyle(.secondary)
+            List(model.changes) { revision in
+                Button {
+                    model.sheet = nil
+                    Task { await model.changeBranch(commit: revision.id) }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(revision.title.isEmpty ? "Snapshot" : revision.title).lineLimit(1)
+                            HStack {
+                                Text(String(revision.id.prefix(10))).monospaced()
+                                Text(revision.date.formatted())
+                            }.font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if revision.id == model.tree?.commit { Image(systemName: "checkmark") }
+                        else { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
+                    }.padding(.vertical, 4).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }.listStyle(.inset)
+            HStack {
+                Text("Up to 40 recent versions").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Done") { model.sheet = nil }.keyboardShortcut(.cancelAction)
+            }
+        }.padding(22).frame(width: 500, height: 430)
+    }
+}
+
+struct ConnectionInfo: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Workspace details").font(.title2.weight(.semibold))
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
+                GridRow {
+                    Text("Server").foregroundStyle(.secondary)
+                    Text(model.api?.origin.url.absoluteString ?? "").lineLimit(2).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Branch").foregroundStyle(.secondary)
+                    Text(model.branch).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Version").foregroundStyle(.secondary)
+                    Text(model.tree?.commit ?? "").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Publishing").foregroundStyle(.secondary)
+                    Text(model.access?.branch == "*" ? "All branches" : model.access?.branch ?? "Read only")
+                }
+                if let prefix = model.access?.subtree {
+                    GridRow {
+                        Text("Write path").foregroundStyle(.secondary)
+                        Text(prefix)
+                    }
+                }
+            }
+            Divider()
+            if model.localMode {
+                Text("This workspace uses local storage. Agents on this Mac can connect while the workspace is open.")
+            } else {
+                Text("Give each cloud agent its own scoped token file. Copied commands contain the address and branch only.")
+            }
+            HStack {
+                Button("Copy agent setup") { model.copyAgent(); model.sheet = nil }
+                Spacer()
+                Button("Done") { model.sheet = nil }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(22).frame(width: 450)
+    }
+}

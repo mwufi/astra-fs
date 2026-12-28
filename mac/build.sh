@@ -1,0 +1,170 @@
+#!/bin/bash
+# Local builds use an ad hoc signature. No Apple account, install or upload.
+set -euo pipefail
+
+usage() {
+    echo 'Usage: mac/build.sh [--output DIR] [--universal] [--with-finder] [--with-workspace] [--app-only | --zip]'
+    echo 'The default build produces an app, a read-only disk image and a SHA-256 file.'
+    echo 'Use --with-finder to bundle the optional read-only Finder helper.'
+    echo 'Use --with-workspace to include a local workspace and the generated sample video.'
+    echo 'Use --zip to add an app archive or --app-only to skip all packaging.'
+}
+
+fail() {
+    printf 'Build failed: %s\n' "$*" >&2
+    exit 1
+}
+
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+output="$root/test-results/mac"
+mode=dmg
+finder=no
+workspace=no
+arch="$(uname -m)"
+while (($#)); do
+    case "$1" in
+        --help|-h) usage; exit 0 ;;
+        --output)
+            [[ -n "${2:-}" && "$2" != -* ]] || fail 'Expected a directory after --output'
+            output="$2"
+            shift ;;
+        --universal) arch=universal ;;
+        --with-finder) finder=yes ;;
+        --with-workspace) workspace=yes ;;
+        --app-only|--zip)
+            [[ "$mode" == dmg ]] || fail 'Choose either --app-only or --zip'
+            mode="${1#--}" ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+case "$arch" in
+    arm64|x86_64) targets=("$arch") ;;
+    universal) targets=(arm64 x86_64) ;;
+    *) fail "Unsupported build host $arch" ;;
+esac
+[[ "$(uname -s)" == Darwin ]] || fail 'A macOS build host is required'
+[[ "$output" == /* ]] || output="$PWD/$output"
+mkdir -p "$output"
+output="$(cd "$output" && pwd -P)"
+cd "$root"
+shopt -s nullglob
+sources=(mac/App/*.swift)
+playback=(mac/Playback/Sources/*.swift)
+((${#sources[@]})) || fail 'Missing mac/App/*.swift'
+((${#playback[@]})) || fail 'Missing mac/Playback/Sources/*.swift'
+if [[ "$finder" == yes ]]; then
+    helper_sources=(mac/Finder/Sources/*.swift)
+    ((${#helper_sources[@]})) && [[ -f mac/Finder/Finder.swift ]] ||
+        fail 'Missing mac/Finder helper sources'
+fi
+if [[ "$workspace" == yes ]]; then
+    [[ -f mac/Local/package.sh && -f scripts/media_lab/sample.py ]] ||
+        fail 'Missing workspace packaging script or sample video generator'
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' ||
+        fail 'Building the local workspace requires Python 3.10 or newer'
+fi
+
+info=mac/Packaging/Info.plist
+plutil -lint "$info"
+version="$(plutil -extract CFBundleShortVersionString raw "$info")"
+minimum="$(plutil -extract LSMinimumSystemVersion raw "$info")"
+binary="$(plutil -extract CFBundleExecutable raw "$info")"
+bundle="$(plutil -extract CFBundleIdentifier raw "$info")"
+name="$(plutil -extract CFBundleName raw "$info").app"
+[[ "$name" == 'Astra FS.app' && "$binary" == AstraFS && "$version" =~ ^[0-9]+(\.[0-9]+){2}$ ]] ||
+    fail 'Unexpected package metadata'
+dest="$output/$name"
+if [[ -e "$dest" || -L "$dest" ]]; then
+    [[ ! -L "$dest" && -d "$dest" &&
+        "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist" 2>/dev/null)" == "$bundle" ]] ||
+        fail "Refusing to replace an unrelated item at $dest"
+fi
+
+# File Provider can put Finder metadata on a new .app inside a synced checkout.
+# Assemble and sign in the local temporary directory before copying the result.
+work="$(mktemp -d "${TMPDIR:-/tmp}/astra-build.XXXXXXXX")"
+cleanup() {
+    if [[ -d "$work/previous.app" && ! -e "$dest" ]]; then
+        mv "$work/previous.app" "$dest" || return
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+app="$work/volume/$name"
+resources="$app/Contents/Resources"
+exe="$app/Contents/MacOS/$binary"
+mkdir -p "$resources" "$app/Contents/MacOS"
+cat "$info" > "$app/Contents/Info.plist"
+cat LICENSE > "$resources/LICENSE.txt"
+xcrun --sdk macosx swift -swift-version 5 mac/Packaging/Icon.swift "$work/Astra.iconset"
+iconutil -c icns "$work/Astra.iconset" -o "$resources/Astra.icns"
+if [[ "$workspace" == yes ]]; then
+    bash mac/Local/package.sh "$resources/Workspace"
+    [[ -d "$resources/Workspace" && ! -L "$resources/Workspace" ]] ||
+        fail 'Missing workspace directory'
+    python3 scripts/media_lab/sample.py "$resources/Workspace/Tide.mp4"
+    [[ -s "$resources/Workspace/Tide.mp4" ]] || fail 'Missing sample video'
+fi
+
+sdk="$(xcrun --sdk macosx --show-sdk-path)"
+compile_target() {
+    local module="$1" language="$2" executable="$3" cpu
+    local -a slices=()
+    shift 3
+    for cpu in "${targets[@]}"; do
+        echo "Compiling $module $version for $cpu on macOS $minimum or newer"
+        xcrun --sdk macosx swiftc -swift-version "$language" -parse-as-library -O \
+            -module-name "$module" -sdk "$sdk" -target "$cpu-apple-macosx$minimum" \
+            -file-prefix-map "$root=." "$@" -o "$work/$module-$cpu"
+        slices+=("$work/$module-$cpu")
+    done
+    if [[ "$arch" == universal ]]; then
+        xcrun lipo -create "${slices[@]}" -output "$executable"
+    else
+        mv "${slices[0]}" "$executable"
+    fi
+    for cpu in "${targets[@]}"; do
+        xcrun lipo -verify_arch "$cpu" "$executable"
+    done
+}
+
+compile_target AstraDesktop 5 "$exe" "${sources[@]}" "${playback[@]}"
+if [[ "$finder" == yes ]]; then
+    helper="$app/Contents/Helpers/astra-finder"
+    mkdir -p "$app/Contents/Helpers"
+    compile_target AstraFinder 6 "$helper" "${helper_sources[@]}" mac/Finder/Finder.swift
+    codesign --force --sign - --options runtime --timestamp=none --identifier "$bundle.finder" "$helper"
+    codesign --verify --strict --all-architectures "$helper"
+fi
+codesign --force --sign - --options runtime --timestamp=none "$app"
+codesign --verify --deep --strict --all-architectures "$app"
+
+if [[ "$mode" != app-only ]]; then
+    stem="Astra-FS-$version-$arch"
+    ln -s /Applications "$work/volume/Applications"
+    hdiutil create -quiet -volname 'Astra FS' -srcfolder "$work/volume" \
+        -fs HFS+ -format UDZO "$work/$stem.dmg"
+    hdiutil verify -quiet "$work/$stem.dmg"
+    files=("$stem.dmg")
+    if [[ "$mode" == zip ]]; then
+        ditto -c -k --keepParent "$app" "$work/$stem.zip"
+        unzip -tq "$work/$stem.zip"
+        files+=("$stem.zip")
+    fi
+    for file in "${files[@]}"; do
+        (cd "$work" && shasum -a 256 "$file" > "$file.sha256")
+        for part in "$file" "$file.sha256"; do
+            [[ ! -d "$output/$part" && ! -L "$output/$part" ]] ||
+                fail "Unsafe output path $output/$part"
+        done
+    done
+    for file in "${files[@]}"; do
+        mv -f "$work/$file" "$work/$file.sha256" "$output/"
+        echo "$output/$file"
+    done
+fi
+if [[ -e "$dest" ]]; then mv "$dest" "$work/previous.app"; fi
+mv "$app" "$dest"
+echo "$dest"
