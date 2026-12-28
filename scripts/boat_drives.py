@@ -1,0 +1,176 @@
+"""Private, disposable three-machine test for the Boat controller."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import contextlib
+import errno
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "mac/Drive"), str(ROOT / "scripts")]
+import astra
+from drive import Sync
+from filesystem import FileSystem
+from nfs import Volume, _mountinfo
+
+
+def expect(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def wait_for(check, workers):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        for task in workers:
+            if task.done():
+                task.result()
+        try:
+            if check():
+                return
+        except OSError as error:
+            if error.errno not in (errno.ESTALE, errno.ENOENT, errno.EAGAIN):
+                raise
+        time.sleep(0.25)
+    raise TimeoutError("timed out waiting for cross-machine visibility")
+
+
+@contextlib.contextmanager
+def mac_drive(origin, token):
+    scratch = Path(tempfile.mkdtemp(prefix="astra-peers-", dir="/private/tmp")).resolve()
+    point = scratch / "Astra FS"
+    point.mkdir(mode=0o700)
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="astra-state-") as folder,
+            contextlib.closing(astra.Gateway.session(origin, token)) as api,
+        ):
+            fs = FileSystem(api, "main", Path(folder).resolve() / "journal")
+            sync = Sync(fs)
+            try:
+                expect(fs.writable and fs.scope == "Shared", "unexpected desktop grant")
+                with contextlib.closing(Volume(fs, True, browse=False)) as volume:
+                    volume.mount(point)
+                    sync.thread.start()
+                    yield fs, point / "Shared"
+            finally:
+                expect(sync.finish(), "Mac drive did not finish publication")
+    finally:
+        expect(_mountinfo(point) is None, "drive remains mounted")
+        point.rmdir()
+        scratch.rmdir()
+
+
+def exercise(lab, guests, boat, stop_process):
+    """Each guest runs one live mount. No credential goes to command arguments or logs."""
+    a, b = guests
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    private = lab.envfile + "-drives"
+    print("Connecting two Linux FUSE mounts and one Mac volume to the same branch", flush=True)
+    with contextlib.ExitStack() as stack:
+        for vm in guests:
+            lab.shell(vm, f"mkdir -m 700 {private}")
+            stack.callback(lab.cleanup, "ssh", vm,
+                           f"rm -f {private}/*.token {private}/clients; "
+                           f"rmdir {private}")
+        lab.shell(a, f"""
+            auth() {{ python3 -IB scripts/astra_auth.py "$@" --expires-in 1800 \\
+                --auth-file {private}/clients --output-dir {private}; }}
+            auth init
+            for role in worker desktop agent-a; do auth add --name "$role" --branch main --subtree Shared; done
+            python3 -IB scripts/astra_auth.py revoke --name agent --auth-file {private}/clients
+        """, log="drives-grants.log")
+
+        def token(role):
+            data = lab.shell(a, f"cat {private}/{role}.token")
+            expect(re.fullmatch(rb"astra_v1_[0-9a-f]{64}\n?", data), "invalid lab grant")
+            return data
+
+        lab.shell(b, f"set -C; cat > {private}/worker.token", data=token("worker"))
+        job = json.loads(lab.call(
+            "exec", "--detach", a, f"cd {lab.work} && umask 077 && exec timeout -k 10s 12m "
+            f".venv/bin/python3 -IB scripts/astra_gateway.py --bin {lab.work}/drift "
+            f"--store live-objects --state live-staging --auth-file {private}/clients "
+            f"--port {port} --init --trace >test-results/drives.json 2>test-results/drives.log",
+        ))
+        expect(int(job["pid"]) > 1, "unexpected gateway process ID")
+        for vm in guests:
+            log = stack.enter_context((lab.output / f"drives-{'a' if vm == a else 'b'}.tunnel").open("wb"))
+            tunnel = subprocess.Popen([
+                *boat, "forward", vm, "--remote", str(port), "--local", str(port), "--bind",
+                "127.0.0.1", *(["--reverse"] if vm == b else []),
+            ], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            stack.callback(stop_process, tunnel)
+
+        for vm in guests:
+            lab.shell(vm, f"curl -fsS --retry 12 --retry-delay 1 --retry-connrefused "
+                          f"--max-time 5 {url}/healthz >/dev/null")
+        lab.shell(a, f"""
+            export ASTRA_URL={url} ASTRA_BRANCH=main ASTRA_TOKEN_FILE={private}/agent-a.token
+            python3 -c 'from pathlib import Path; Path("seed").write_bytes(b"B" * (16 << 20))'
+            python3 -IB scripts/astra.py push seed Shared/scene.bin
+        """, timeout=85, log="drives-seed.log")
+
+        def run_peer(vm, role, actor):
+            env = f"ASTRA_TOKEN_FILE={private}/{actor}.token ASTRA_BRANCH=main ASTRA_URL={url}"
+            report = json.loads(lab.result(
+                vm, f"{env} timeout -k 15s 7m .venv/bin/python3 -IB scripts/drive_peer.py {role}",
+                log=f"drive-peer-{role}.log", timeout=460,
+            ))
+            expect(report["success"] is True and report["role"] == role, "invalid peer result")
+            return report
+
+        desktop = token("desktop").decode().strip()
+        with mac_drive(url, desktop) as (fs, shared):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                workers = [
+                    pool.submit(run_peer, a, "a", "agent-a"),
+                    pool.submit(run_peer, b, "b", "worker"),
+                ]
+                request = shared / "request.txt"
+                scene = shared / "scene.bin"
+                answer = shared / "answer.txt"
+                done = shared / "done.txt"
+
+                def linux_edit():
+                    if request.read_bytes() != b"agent A\n":
+                        return False
+                    with scene.open("rb", buffering=0) as file:
+                        return os.pread(file.fileno(), 10, (16 << 20) - 128) == b"From-Linux"
+
+                wait_for(linux_edit, workers)
+                print("Mac read the Linux request and the edited tail of the asset", flush=True)
+                stage = shared / ".review"
+                stage.write_bytes(b"accepted\n")
+                stage.replace(answer)
+                wait_for(lambda: done.read_bytes() == b"agent A\n" and not request.exists()
+                         and not answer.exists() and fs.status()["pending"] == 0, workers)
+                results = [task.result(timeout=70) for task in workers]
+            status = fs.status()
+            expect(status["conflicts"] == status["pending"] == 0, "unresolved peer edits")
+        with contextlib.closing(astra.Gateway.session(url, desktop)) as check:
+            tree = check.tree("main")
+            paths = {row["path"] for row in tree["entries"]}
+            meter = check.json("meter")
+            expect(paths == {"Shared", "Shared/scene.bin", "Shared/done.txt"}
+                   and tree["commit"] == status["commit"], "incorrect final branch")
+            expect(meter["whole_files"] == 0 and 0 < meter["file_bytes"] < 4 << 20
+                   and meter["patches"] == 1 and 0 < meter["patch_bytes"] <= 128 << 10,
+                   "unexpected reads or sparse edit traffic")
+        lab.shell(a, f"env -i ./drift --store live-objects verify {tree['commit']} --history",
+                  timeout=90, log="drives-verify.log")
+        print("Verified three mounted clients and the final native history", flush=True)
+        return {"linux": results, "mac": status, "meter": meter,
+                "history_verified": True, "asset_bytes": 16 << 20}

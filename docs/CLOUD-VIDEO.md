@@ -59,7 +59,7 @@ The [offline restore](BACKUPS.md) recovered two branches and three commits into 
 From a clean trusted checkout on a Mac with the [Boat prerequisites](TEST-LAB.md), Xcode command-line tools and Python 3.10+, run the following. **This starts one billable disposable guest** with a one-hour lifetime, no inherited controller credentials, no public listener and no snapshots. The lab stops its guest on exit. Check `boat list` after interruptions.
 
 ```sh
-python3 scripts/boat-media-lab.py --revision "$(git rev-parse HEAD)" --new 1 --recovery
+python3 scripts/boat-media-lab.py --revision "$(git rev-parse HEAD)" --new 1 --recovery --drive
 ```
 
 The controller checks the Git archive, builds Blood, installs FFmpeg in the guest, and compares source, stored and restored data. It asks the worker to publish both files, then seeks in each from macOS. With `--recovery` it also [backs up both branches](BACKUPS.md), restores to a fresh directory without storage credentials, audits with Blood and hashes the full movie from that local copy. The extra verification needs space for two more copies in the disposable guest.

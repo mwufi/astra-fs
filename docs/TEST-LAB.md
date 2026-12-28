@@ -18,6 +18,16 @@ Add `--extended` to the two-guest command for release qualification. It uses the
 
 The [self-host exercise](../scripts/boat-selfhost.sh) uses its own prefix on the private gateway. A publishes a clean Git archive. B compares the mount with its own archive, runs the native tests and rebuilds Astra on the mount. A reviews the binary and checksum in a staging commit, compares them with its independent build and promotes the tested ID. A restored executable must verify its local mirror with an empty credential environment. B reads the released build back by ID. Look for `selfhost.json`, stage logs and a digest-matched `drift-linux-x86_64` in the local result directory. The downloaded copy remains non-executable until packaged.
 
+### Three live mounts
+
+On a Mac controller, add `--live-mounts` to the two-guest command. The controller uses an isolated native volume and gives each of the two Linux FUSE clients a separate short-lived token scoped to `Shared`. The first agent writes a request, the second edits the tail of a 16 MiB asset and the Mac responds via a temporary file and rename. The agents then rename the original request and remove the response. The lab requires convergence, a verified final history, constrained range traffic and a sparse patch. The mount uses its own private temporary directory. It leaves the desktop workspace and Finder Favorite alone.
+
+```sh
+python3 -IB scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --new 2 --extended --live-mounts
+```
+
+The separate [cloud movie test](CLOUD-VIDEO.md#reproduce) uses `--drive` for a direct AVFoundation seek on a regular mounted file, followed by a sparse write and two-way folder sync.
+
 ### Package a verified Linux build
 
 On the trusted controller, supply the exact local result directory from a successful extended run. Keep the corresponding Git commit available locally. This step uses no guest, network or credentials. It checks the recorded source archive and executable hashes, both peers and the self-host result, then packages the tested revision with the executable, source, notices, quick start and a SHA-256 manifest. It excludes lab logs and refuses to overwrite an existing package. The lab records are trusted inputs and the checksums are unsigned.

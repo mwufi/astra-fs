@@ -16,6 +16,7 @@ import secrets
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -225,7 +226,7 @@ class Lab:
         approved = stage(a, "accept", base, proposed)
         if stage(b, "verify", base, approved) != approved:
             raise RuntimeError("peer verified a different self-host commit")
-        return dict(source=base, candidate=proposed, published=approved)
+        return {"source": base, "candidate": proposed, "published": approved}
 
     def storage_check(self, vm, port):
         print("Checking storage through the private peer tunnel", flush=True)
@@ -400,12 +401,16 @@ def main():
     owner.add_argument("--new", type=int, choices=[1, 2], help="create and stop billable guests")
     owner.add_argument("--guests", nargs="+", type=guest_id, help="existing disposable guests")
     parser.add_argument("--revision", required=True, help="full trusted local Git commit ID")
+    parser.add_argument("--live-mounts", action="store_true",
+                        help="exercise two Linux FUSE mounts and the controller's native Mac drive")
     parser.add_argument(
         "--extended",
         action="store_true",
         help="with two guests, add native, sparse, large-file, S3 preflight and cross-build tests",
     )
     args = parser.parse_args()
+    if args.live_mounts and (args.new != 2 or sys.platform != "darwin"):
+        parser.error("--live-mounts requires a Mac controller and --new 2")
     if args.extended and (args.new or len(args.guests)) != 2:
         parser.error("--extended requires exactly two guests")
     if args.guests and not (
@@ -426,7 +431,7 @@ def main():
         if archive.stat().st_size > 16 << 20:
             raise RuntimeError("source export exceeds the 16 MiB lab limit")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        result = dict(revision=args.revision, archive_sha256=digest, passed=False)
+        result = {"revision": args.revision, "archive_sha256": digest, "passed": False}
         try:
             vms = args.guests or lab.launch(args.new)
             hashes = parallel(
@@ -447,6 +452,10 @@ def main():
                     result["selfhost"] = json.loads((lab.output / "selfhost.json").read_text())
                 if result["peers"][0]["binary_sha256"] != hashes[0]:
                     raise RuntimeError("peer binary differs from verified build")
+                if args.live_mounts:
+                    sys.path.insert(0, str(ROOT / "scripts"))
+                    from boat_drives import exercise
+                    result["live_mounts"] = exercise(lab, vms, BOAT, stop_process)
             result["passed"] = True
         finally:
             try:
