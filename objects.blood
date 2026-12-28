@@ -20,6 +20,9 @@ pub struct Session {
     client: store.Client
     root: str
     cache: str
+    budget: Option<u64> = .None
+    cache_ready: bool = false
+    allowance: CacheAllowance = CacheAllowance {}
     gets: u64 = 0
     read_bytes: u64 = 0
     puts: u64 = 0
@@ -65,10 +68,13 @@ pub fn Session.put(mut s: Session, kind: str, id: str, bytes: [u8]) needs { std.
 pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(id)?
-    let path = "${s.cache}/$id"
-    if !s.cache.is_empty() && std.sys.Fs.exists(path)? {
-        let saved = std.sys.Fs.read(path)?
-        if digest(saved) == id && (length == 0 || saved.len() == length) {
+    if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
+        if !s.cache_ready && !s.budget.is_none() {
+            // Trim even if this command only reads existing cache entries.
+            s.cache_ready = true
+            if (try trim_cache(s.cache,s.budget)).is_err() { s.budget = .Some(0) }
+        }
+        if (s.budget ?? std.u64.MAX) > 0 && cached(s.cache,id,length) is .Some(saved) {
             s.hits += 1
             return saved
         }
@@ -83,8 +89,10 @@ pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64
     if digest(bytes) != id || (length != 0 && bytes.len() != length) {
         fail bad("corrupt object or unexpected length: $key")
     }
-    if !s.cache.is_empty() {
-        std.sys.Fs.write_atomic(path, bytes)?
+    if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
+        // Caching is an optimization. A full cache disk cannot invalidate
+        // an already verified read or a successful origin write.
+        if (try cache_install(s.cache,id,bytes,s.budget,mut s.allowance)).is_err() { s.budget = .Some(0) }
     }
     bytes
 }
@@ -162,5 +170,7 @@ test "SHA-256 v1 identity" {
 
 
 pub fn Session.has_pack(s:Session,id:str) -> bool needs {std.sys.Fs} fails {std.sys.IoError} {
-    !s.cache.is_empty() && std.sys.Fs.exists(std.path.join(s.cache,id))?
+    if s.cache.is_empty() || (s.budget ?? std.u64.MAX) == 0 { return false }
+    let .Ok(info) = try std.sys.Fs.lstat(std.path.join(s.cache,id)) else { return false }
+    cache_file(info)
 }

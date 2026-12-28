@@ -133,7 +133,30 @@ pub fn Session.checkout(mut s: Session, rows: [format.Entry], root: str, only: [
     }
 }
 
+// Single-shot cat streams directly to stdout. The mount reader stages one
+// bounded response at a time so failures cannot expose a partial range.
+priv struct RangeReader {
+    buffered: bool
+    prefetch: bool = false
+    reply: std.bytes.Bytes
+    pack_id: str = ""
+    pack: Vec<u8> = []
+}
+
+priv fn RangeReader.emit(mut r:RangeReader, bytes:[u8]) needs {std.sys.Stdio}
+    fails {std.sys.IoError} {
+    if r.buffered { r.reply.push_bytes(bytes) }
+    else { std.sys.Stdio.write_out(bytes)? }
+}
+
 pub fn Session.cat(mut s: Session, entry: format.Entry, offset:u64, length:u64) -> u64
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let r = RangeReader {buffered:false,reply:std.bytes.Bytes.new()}
+    s.read_range(entry,offset,length,mut r)?
+}
+
+pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, length:u64, mut r:RangeReader) -> u64
     needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     if entry.kind != "file" { fail bad("expected a regular file") }
@@ -148,23 +171,31 @@ pub fn Session.cat(mut s: Session, entry: format.Entry, offset:u64, length:u64) 
         let lo = std.num.max(offset,start)-start
         let hi = std.num.min(end,pos)-start
         let key = obj_key("packs",loc.pack)?
-        if s.has_pack(loc.pack)? {
-            let pack = s.blob("packs",loc.pack)?
-            if loc.total != pack.len() { fail bad("pack length mismatch") }
-            let bytes = pack[loc.offset..loc.offset + loc.size]
+        // In dense mode, fetch one shared pack on its first demand. A
+        // stand-alone large chunk still benefits from sparse frame reads.
+        let dense = r.prefetch && loc.total <= PACK_BYTES && loc.size < loc.total
+        if r.pack_id == loc.pack || dense || s.has_pack(loc.pack)? {
+            if r.pack_id != loc.pack {
+                let data = s.blob("packs",loc.pack)?
+                if loc.total != data.len() { fail bad("pack length mismatch") }
+                r.pack = move data
+                r.pack_id = loc.pack.clone()
+            }
+            if loc.total != r.pack.len() { fail bad("pack length mismatch") }
+            let bytes = r.pack[loc.offset..loc.offset + loc.size]
             check_data(loc,bytes,false)?
-            std.sys.Stdio.write_out(bytes[lo..hi])?
+            r.emit(bytes[lo..hi])?
         } else if !loc.frames.is_empty() && hi-lo < loc.size/2 {
             for j in (lo/FRAME_BYTES)..=((hi-1)/FRAME_BYTES) {
                 let at = j*FRAME_BYTES
                 let n = std.num.min(FRAME_BYTES, loc.size-at)
                 let bytes = s.fetch(key,loc.frames[j],loc.offset+at,n)?
                 let from_byte = std.num.max(lo,at)-at
-                std.sys.Stdio.write_out(bytes[from_byte..std.num.min(n,hi-at)])?
+                r.emit(bytes[from_byte..std.num.min(n,hi-at)])?
             }
         } else {
             let bytes = s.fetch(key,loc.id,loc.offset,loc.size)?
-            std.sys.Stdio.write_out(bytes[lo..hi])?
+            r.emit(bytes[lo..hi])?
         }
     }
     end-offset

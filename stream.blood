@@ -1,0 +1,60 @@
+namespace drift
+
+// Binary stdin/stdout protocol for a trusted, single-client pipe. All
+// integers are u64 little endian. Paths occur only in the validated index.
+priv const MAX_READ: u64 = 1_048_576
+
+priv fn announce(id:str, rows:[format.Entry]) needs {std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid} {
+    let index = format.encode_index(rows)?
+    let header = std.bytes.Bytes.new()
+    header.push_str("DRIFT/1\n")
+    header.push_str(id)
+    header.push_u64_le(index.len())
+    std.sys.Stdio.write_out_no_sigpipe(header.view_of())?
+    std.sys.Stdio.write_out_no_sigpipe(index)?
+}
+
+pub fn Session.serve(mut s: Session, id:str, prefetch:bool)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let commit = s.commit(id)?
+    let rows = s.tree(commit)?
+    announce(id,rows)?
+    let reader = RangeReader {buffered:true,prefetch,reply:std.bytes.Bytes.new()}
+    let request = std.bytes.Bytes.new()
+    while true {
+        request.clear()
+        while request.len() < 24 {
+            let left = 24 - request.len()
+            if std.sys.Stdio.read_in_max(mut request,left)? == 0 {
+                if request.len() == 0 { return }
+                fail bad("incomplete read request")
+            }
+        }
+        let row = std.bytes.load_u64_le(request.view_of(),0)
+        let offset = std.bytes.load_u64_le(request.view_of(),8)
+        let length = std.bytes.load_u64_le(request.view_of(),16)
+        if row >= rows.len() || rows[row].kind != "file" || length == 0 || length > MAX_READ ||
+           offset > rows[row].size || length > rows[row].size - offset {
+            fail bad("invalid read request")
+        }
+        reader.reply.clear()
+        reader.reply.push_u64_le(length)
+        // A failed digest may follow good frames. Report the whole request
+        // as failed. Transport errors close the stream so a dead SDK worker
+        // is replaced when the adapter reconnects to this same commit.
+        try {
+            let count = s.read_range(rows[row],offset,length,mut reader)?
+            if count != length || reader.reply.len() != 8 + length { fail bad("short read") }
+        } catch {
+            format.Invalid {reason} => {
+                std.sys.Stdio.eprintln("drift serve: $reason")
+                reader.reply.clear()
+            },
+            _ => ?
+        }
+        if reader.reply.len() == 0 { reader.reply.push_u64_le(0) }
+        std.sys.Stdio.write_out_no_sigpipe(reader.reply.view_of())?
+    }
+}

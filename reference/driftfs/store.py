@@ -138,7 +138,8 @@ class LocalStore:
                     except FileExistsError:
                         # A concurrent writer may already have published these bytes.
                         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                        if not stat.S_ISREG(info.st_mode) or info.st_size != len(value):
+                        if (not stat.S_ISREG(info.st_mode) or info.st_size != len(value)
+                                or self.get(key) != value):
                             raise OSError(f"invalid existing object: {key}") from None
             finally:
                 with contextlib.suppress(FileNotFoundError):
@@ -171,7 +172,10 @@ class LocalStore:
 
 def _code(exc: Exception) -> str:
     # Botocore ClientError. Never translate auth or transport errors to a miss.
-    return getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return ""
+    return response.get("Error", {}).get("Code", "")
 
 
 class S3Store:
@@ -184,13 +188,26 @@ class S3Store:
         self.prefix = prefix.strip("/")
         if self.prefix:
             _parts(self.prefix)
+        self._cas_client = client
         if client is None:
             try:
                 import boto3
+                from botocore.config import Config
             except ImportError as exc:
                 raise RuntimeError("S3 support requires boto3>=1.36") from exc
             endpoint = endpoint_url or os.getenv("AWS_ENDPOINT_URL_S3")
-            client = boto3.client("s3", endpoint_url=endpoint)
+            timeout = int(os.getenv("DRIFT_S3_TIMEOUT", "30"))
+            if not 1 <= timeout <= 300:
+                raise ValueError("DRIFT_S3_TIMEOUT must be 1..300 seconds")
+            config = Config(connect_timeout=min(10, timeout), read_timeout=timeout)
+            client = boto3.client("s3", endpoint_url=endpoint, config=config)
+            # SDK retries of a conditional write can turn a lost successful
+            # response into a false conflict. Keep normal retries for reads
+            # and immutable objects. Create the writer only for publishers.
+            self._new_writer = lambda: boto3.client(
+                "s3", endpoint_url=endpoint,
+                config=config.merge(Config(retries={"total_max_attempts": 1})),
+            )
         self.client = client
 
     def _key(self, key: str) -> dict[str, str]:
@@ -230,7 +247,11 @@ class S3Store:
                     raise EOFError(f"incomplete range on {key}")
             else:
                 count = result["ContentLength"]
-            data = stream.read()
+            # Bound the response before buffering it for the Blood worker.
+            limit = 64 if key.startswith("refs/") else 134_217_728
+            if not 0 <= count <= limit or result["ContentLength"] != count:
+                raise OSError(f"invalid response length on {key}")
+            data = stream.read(count + 1)
             if len(data) != count:
                 raise EOFError(f"short read on {key}")
             return data, result["ETag"]
@@ -249,7 +270,9 @@ class S3Store:
                 return
             except Exception as exc:
                 if _code(exc) in ("PreconditionFailed", "412"):
-                    return  # Key already present.
+                    if self.get(key) != value:
+                        raise OSError(f"invalid existing object: {key}") from exc
+                    return
                 if _code(exc) not in ("ConditionalRequestConflict", "409") or attempt == 2:
                     raise
 
@@ -257,8 +280,10 @@ class S3Store:
         if expected is not None and (expected.strip() == "*" or "," in expected):
             raise ValueError("expected a single ETag")
         condition = {"IfNoneMatch": "*"} if expected is None else {"IfMatch": expected}
+        if self._cas_client is None:
+            self._cas_client = self._new_writer()
         try:
-            result = self.client.put_object(**self._key(key), Body=value, **condition)
+            result = self._cas_client.put_object(**self._key(key), Body=value, **condition)
         except Exception as exc:
             if _code(exc) in (
                 "PreconditionFailed",

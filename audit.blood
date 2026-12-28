@@ -1,0 +1,93 @@
+namespace drift
+
+priv struct Reachable {
+    commits:Set<str>
+    pages:Set<str>
+    packs:Set<str>
+    bytes:u64 = 0
+}
+
+// Every distinct descriptor is checked once. Every snapshot's spans and
+// frame hashes are checked even when several revisions share a pack.
+priv fn walk(mut s:Session, move todo:Vec<str>) -> Reachable
+    needs {std.sys.Fs,std.sys.Process}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let live = Reachable {commits:Set.new(),pages:Set.new(),packs:Set.new()}
+    while !todo.is_empty() {
+        let current = todo.pop() ?? ""
+        if !live.commits.insert(current.clone()) { continue }
+        let c = s.commit(current)?
+        for p in c.parents { todo.push(p.clone()) }
+        for page in c.pages { live.pages.insert(page.id.clone()) }
+        let rows = s.tree(c)?
+        for row in rows {
+            for loc in row.chunks { live.packs.insert(loc.pack.clone()) }
+        }
+        live.bytes += s.transfer(rows,"",[])?
+    }
+    live
+}
+
+pub fn Session.verify_history(mut s:Session, id:str)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let live = walk(mut s,[id.clone()])?
+    output("{\"verified\":\"$id\",\"commits\":${live.commits.len()},\"pack_bytes\":${live.bytes}}")?
+}
+
+@derive(std.Json)
+priv struct BranchHead {
+    branch:str
+    id:str
+}
+
+@derive(std.Json,Copy)
+priv struct Counts {
+    commits:u64
+    pages:u64
+    packs:u64
+}
+
+@derive(std.Json)
+priv struct Audit {
+    heads:Vec<BranchHead>
+    pins:Vec<str>
+    reachable:Counts
+    unreferenced:Option<Counts> = .None
+    checked_pack_bytes:u64
+}
+
+pub fn Session.audit(mut s:Session,pins:[str],inventory:bool)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let names = store.branches(mut s.client)?
+    let heads:Vec<BranchHead> = []
+    let todo = std.slice.to_vec(pins)
+    for branch in names {
+        let id = s.resolve(branch)?
+        todo.push(id.clone())
+        heads.push(BranchHead {branch:branch.clone(),id})
+    }
+    if todo.is_empty() { fail bad("no branch heads or pinned commits to audit") }
+    let live = walk(mut s,move todo)?
+    let reachable = Counts {commits:live.commits.len(),pages:live.pages.len(),packs:live.packs.len()}
+    let report = Audit {heads,pins:std.slice.to_vec(pins),reachable,checked_pack_bytes:live.bytes}
+    if inventory {
+        report.unreferenced = .Some(Counts {
+            commits:store.unreferenced(mut s.client,"commits",live.commits)?,
+            pages:store.unreferenced(mut s.client,"pages",live.pages)?,
+            packs:store.unreferenced(mut s.client,"packs",live.packs)?
+        })
+    }
+    // Detect movement during the scan. This is still an advisory sample,
+    // never a lock or a proof that in-flight objects can be deleted.
+    if store.branches(mut s.client)? != names {
+        fail store.Problem {reason:"conflict: branches changed during audit"}
+    }
+    for head in report.heads {
+        if s.head(head.branch)? != head.id {
+            fail store.Problem {reason:"conflict: head changed during audit"}
+        }
+    }
+    output(std.json.encode(report))?
+}

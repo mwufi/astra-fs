@@ -28,11 +28,14 @@ test "one pack for small files, copy-on-write replacement and pinned restoration
         assert next != base
         assert s.head("main")? == base
         assert s.head("worker")? == next
-        let race = s.replace_file("worker", base, "b", edit) catch {
-            store.Problem { reason: "conflict" } => "",
+        let stale = false
+        try {
+            let _ = s.replace_file("worker", base, "b", edit)?
+        } catch {
+            store.Problem { reason: "conflict" } => { stale = true },
             _ => ?
         }
-        assert race.is_empty()
+        assert stale
         let second = s.commit(next)?
         let after = s.tree(second)?
         assert before[1].chunks[0].pack != after[1].chunks[0].pack

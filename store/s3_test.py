@@ -10,6 +10,8 @@ on PATH. This test requires no account or access to an external bucket.
 """
 
 import argparse
+import hashlib
+import json
 import logging
 import os
 import re
@@ -96,6 +98,7 @@ def exercise(binary, endpoint, directory, kernel=False):
     run("fork", "main", "next")
     require(remote_head("next") == base, "fork changed the snapshot")
     run("fork", "main", "next", expect=3)
+    require(json.loads(run("branches")) == ["main", "next"], "unexpected branch listing")
     change = directory / "replacement"
     change.write_bytes(b"bravo\n")
     args = ("replace", "file.txt", str(change), "-b", "next", "--base", base)
@@ -114,6 +117,48 @@ def exercise(binary, endpoint, directory, kernel=False):
     require((dest / "file.txt").read_bytes() == b"bravo\n", "wrong checkout")
     require((dest / "asset.bin").read_bytes() == asset, "binary asset changed")
     run("verify", "next")
+    run("fork", new, "proposal")
+    manifest = directory / "ops.json"
+    manifest.write_text(json.dumps({"v": 1, "ops": [
+        {"op": "mkdir", "path": "agent"},
+        {"op": "create", "path": "agent/proposal", "source": "replacement"},
+    ]}))
+    proposal = commit("apply", manifest, "-b", "proposal", "--base", new)
+    run("apply", manifest, "-b", "proposal", "--base", new, expect=3)
+    require(run("cat", proposal, "agent/proposal") == b"bravo\n", "wrong applied payload")
+    plan = json.loads(run("merge", proposal, "--base", base, "--dry-run"))
+    require(plan["status"] == "clean" and remote_head("main") == base, "mutating preview")
+    require(json.loads(run("verify", proposal, "--history"))["commits"] == 3,
+            "expected full ancestry")
+
+    backup = directory / "backup"
+    require(json.loads(run("mirror", proposal, backup))["commits"] == 3,
+            "unexpected remote-to-local mirror")
+    remote = f"s3://{BUCKET}/mirror"
+    result = subprocess.run(
+        [binary, "--store", backup, "mirror", "main", remote],
+        env=env, capture_output=True, check=True, timeout=90,
+    )
+    require(json.loads(result.stdout)["mirrored"] == proposal, "local-to-remote mirror")
+    result = subprocess.run(
+        [binary, "--store", remote, "verify", "main", "--history"],
+        env=env, capture_output=True, check=True, timeout=90,
+    )
+    require(json.loads(result.stdout)["commits"] == 3, "incomplete remote mirror")
+
+    # An already-present object must agree byte for byte before we publish.
+    payload = b"intact"
+    digest = hashlib.sha256(payload).hexdigest()
+    key = f"{PREFIX}/packs/{digest[:2]}/{digest}"
+    client.put_object(Bucket=BUCKET, Key=key, Body=b"broken")
+    other = directory / "other"
+    other.mkdir()
+    (other / "key").write_bytes(payload)
+    run("push", other, "-b", "invalid", expect=1)
+    require("invalid" not in json.loads(run("branches")), "published a corrupted duplicate")
+    audit = json.loads(run("audit", "--inventory"))
+    require(audit["unreferenced"]["packs"] == 1 and audit["reachable"]["commits"] == 3,
+            "incorrect remote reachability report")
     print(
         "S3 loopback passed (upload, fork, CAS, conflict, ranges, checkout, verification).",
         flush=True,

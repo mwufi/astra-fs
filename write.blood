@@ -69,27 +69,37 @@ pub fn Packer.finish(mut p: Packer, mut s: Session, mut rows: Vec<format.Entry>)
     }
 }
 
-// The source must be quiescent. Map bytes read-only to avoid allocating a
-// second complete copy of a large asset. Never open a final symlink as a file.
+// Read through a single descriptor. Truncation during capture must return an
+// error instead of delivering SIGBUS from a file-backed memory mapping.
 pub fn Packer.capture(mut p: Packer, mut s: Session, path: str, mut row: format.Entry) needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
+    p.capture_fd(mut s, path, fd, mut row)?
+}
+
+pub fn Packer.capture_fd(mut p: Packer, mut s: Session, path: str, fd: std.os.Fd, mut row: format.Entry)
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, format.Invalid, store.Problem } {
     let before = std.sys.Fs.stat_fd(fd)?
     if !(before.kind is .File) || before.len != row.size {
         fail bad("file changed before read: $path")
     }
     row.chunks.clear()
-    if row.size == 0 { return }
-    let mapped = std.sys.Fs.mmap_ro_fd(fd)?
-    defer { let _ = try mapped.close() }
-    let bytes = mapped.view_of()
     let pos: u64 = 0
-    while pos < bytes.len() {
-        let n = chunk.cut(bytes[pos..bytes.len()])
-        if n == 0 || n > bytes.len()-pos { fail bad("bad chunk boundary") }
-        row.chunks.push(p.add(mut s, bytes[pos..pos+n])?)
-        pos += n
+    while pos < row.size {
+        // A short suffix at a window edge is not necessarily the end of a
+        // chunk. Read it again with enough lookahead for the v1 forced cut.
+        let left = row.size - pos
+        let bytes = std.sys.Fs.read_exact_at(fd, pos, std.num.min(left, 2 * chunk.MAX_SIZE))?
+        let at: u64 = 0
+        while at < bytes.len() {
+            if bytes.len() < left && bytes.len() - at < chunk.MAX_SIZE { break }
+            let n = chunk.cut(bytes[at..bytes.len()])
+            if n == 0 || n > bytes.len()-at { fail bad("bad chunk boundary") }
+            row.chunks.push(p.add(mut s, bytes[at..at+n])?)
+            at += n
+        }
+        pos += at
     }
     let after = std.sys.Fs.stat_fd(fd)?
     if before.len != after.len || before.modified.ns != after.modified.ns || before.changed.ns != after.changed.ns {
@@ -192,6 +202,10 @@ pub fn Session.save(mut s: Session, branch: str, base: str, second: str,
     message:str, rows:[format.Entry]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     validate_tree(rows)?
+    for row in rows {
+        format.check_portable(row.path)?
+        if row.kind == "link" { format.check_link_size(row.target)? }
+    }
     let known: Set<str> = Set.new()
     if !base.is_empty() {
         let old = s.commit(base)?

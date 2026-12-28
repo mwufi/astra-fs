@@ -339,3 +339,72 @@ pub fn private_dir(dir:str) needs {std.sys.Fs} fails {std.sys.IoError, Problem} 
         fail Problem {reason:"cache directory must be private (mode 0700)"}
     }
 }
+
+/// List names only. Read each head separately when pinning a revision, since
+/// concurrent publications can happen during a paginated listing.
+pub fn branches(mut c: Client) -> Vec<str> needs { std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError } {
+    let names: Vec<str> = []
+    if c.root.starts_with("s3://") {
+        let raw = remote(mut c, "refs", "list", "", "", [])?
+        let data = std.text.from_utf8(raw) catch {
+            std.Malformed { .. } => fail Problem { reason:"invalid branch listing" }
+        }
+        if data.is_empty() { return names }
+        for name in data.split("\n") {
+            validate_branch(name)?
+            names.push(name.clone())
+        }
+    } else {
+        let dir = std.path.join(c.root,"refs")
+        if !std.sys.Fs.exists(dir)? { return names }
+        directory(dir,false)?
+        let listing = std.sys.Fs.list_lossless(dir)?
+        for item in listing.entries {
+            // Same-directory staging files are never visible as branch names.
+            if (try validate_branch(item.name)).is_err() { continue }
+            if !(item.kind is .File) { fail Problem {reason:"invalid reference file"} }
+            names.push(item.name.clone())
+        }
+    }
+    names.sort()
+    names
+}
+
+// No deletion operation. Inventory is opt-in and only recognizes canonical
+// object keys. Temporary uploads and unrelated files are outside the count.
+pub fn unreferenced(mut c:Client, kind:str, live:Set<str>) -> u64
+    needs {std.sys.Fs,std.sys.Process} fails {std.sys.IoError, Problem} {
+    if kind != "commits" && kind != "pages" && kind != "packs" {
+        fail Problem {reason:"invalid object namespace"}
+    }
+    let count:u64 = 0
+    if c.root.starts_with("s3://") {
+        let raw = remote(mut c,kind,"inventory","","",[])?
+        let data = std.text.from_utf8(raw) catch {
+            std.Malformed {..} => fail Problem {reason:"invalid inventory"}
+        }
+        if data.is_empty() { return 0 }
+        for id in data.split("\n") {
+            if !valid_id(id) { fail Problem {reason:"invalid inventory entry"} }
+            if !live.contains(id) { count += 1 }
+        }
+        return count
+    }
+    let dir = std.path.join(c.root,kind)
+    if !std.sys.Fs.exists(dir)? { return 0 }
+    directory(dir,false)?
+    let prefixes = std.sys.Fs.list_lossless(dir)?
+    for prefix in prefixes.entries {
+        let name = prefix.name
+        if name.len() != 2 || !std.enc.is_lower_hex(name) { continue }
+        let folder = std.path.join(dir,name)
+        directory(folder,false)?
+        let listing = std.sys.Fs.list_lossless(folder)?
+        for file in listing.entries {
+            if !(file.kind is .File) || !valid_id(file.name) || !file.name.starts_with(name) { continue }
+            if !live.contains(file.name) { count += 1 }
+        }
+    }
+    count
+}

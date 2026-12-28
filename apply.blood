@@ -1,0 +1,171 @@
+namespace drift
+
+// A manifest never supplies object addresses. Only rows from the pinned base
+// may retain locators. All other file contents must pass through Packer.
+priv struct Staged {
+    row: format.Entry
+    source: str = ""
+}
+
+priv struct Edits {
+    nodes: Map<str, Staged>
+    now: i64
+}
+
+priv fn Edits.touch_parent(mut edits: Edits, path: str) fails { format.Invalid } {
+    let parent = std.path.parent(path) ?? ""
+    let .Some(node) = edits.nodes.remove(parent) else {
+        fail bad("missing parent for ${std.json.encode(path)}")
+    }
+    if node.row.kind != "dir" { fail bad("parent is not a directory") }
+    node.row.mtime = edits.now
+    edits.nodes.insert(move parent, move node)
+}
+
+priv fn Edits.rename(mut edits: Edits, path: str, to: str, move node: Staged) fails { format.Invalid } {
+    if edits.nodes.contains(to) || to == path { fail bad("rename destination already exists") }
+    let prefix = "$path/"
+    if to.starts_with(prefix) { fail bad("cannot rename a directory into itself") }
+    edits.touch_parent(to)?
+    if node.row.kind == "dir" {
+        let children: Vec<str> = []
+        for key in edits.nodes.keys_view() {
+            if key.starts_with(prefix) { children.push(key.clone()) }
+        }
+        for key in children {
+            let .Some(child) = edits.nodes.remove(key) else { fail bad("missing rename source") }
+            child.row.path = "$to${key[path.len()..key.len()]}"
+            format.check_portable(child.row.path)?
+            edits.nodes.insert(child.row.path.clone(), move child)
+        }
+    }
+    node.row.path = to.clone()
+    edits.nodes.insert(to.clone(), move node)
+}
+
+priv fn Edits.change(mut edits: Edits, edit: format.Change) fails { format.Invalid } {
+    let path = edit.path
+    let exists = edits.nodes.contains(path)
+    if edit.op == "chmod" || edit.op == "rename" || edit.op == "delete" {
+        let .Some(node) = edits.nodes.remove(path) else { fail bad("missing path") }
+        if edit.op == "chmod" {
+            if node.row.kind == "link" { fail bad("cannot chmod a link") }
+            node.row.mode = edit.mode ?? node.row.mode
+            edits.nodes.insert(path.clone(), move node)
+            return
+        }
+        edits.touch_parent(path)?
+        if edit.op == "rename" {
+            edits.rename(path, edit.to, move node)?
+        } else if node.row.kind == "dir" {
+            let prefix = "$path/"
+            for key in edits.nodes.keys_view() {
+                if key.starts_with(prefix) { fail bad("cannot delete a nonempty directory") }
+            }
+        }
+        return
+    }
+    if exists && edit.op != "put" && edit.op != "replace" { fail bad("path already exists") }
+    if !exists && edit.op == "replace" { fail bad("replace requires an existing file") }
+    if !exists { edits.touch_parent(path)? }
+    let row = format.Entry { path: path.clone(), kind: "file", mode: 420, mtime: edits.now }
+    if edit.op == "mkdir" {
+        row.kind = "dir"
+        row.mode = 493
+    } else if edit.op == "symlink" {
+        row.kind = "link"
+        row.mode = 511
+        row.target = edit.target.clone()
+    } else if edits.nodes.get_view(path) is .Some(old) {
+        if old.row.kind != "file" { fail bad("expected a regular file") }
+        row.mode = old.row.mode
+    }
+    row.mode = edit.mode ?? row.mode
+    edits.nodes.insert(path.clone(), Staged { row, source: edit.source.clone() })
+}
+
+// Resolve exactly one user-supplied component per no-follow open. Keep each
+// directory pinned while descending, even if a name is swapped concurrently.
+priv fn open_source(dir: std.os.Fd, parts: [str]) -> std.os.Fd from {}
+    needs { std.sys.Fs } fails { std.sys.IoError, format.Invalid } {
+    let path = "/proc/self/fd/${dir.borrow().raw_fd()}/${parts[0]}"
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    if parts.len() == 1 { return move fd }
+    defer std.sys.Fs.close_quiet(move fd)
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .Dir) { fail bad("expected source directory") }
+    open_source(fd, parts[1..parts.len()])?
+}
+
+priv fn inspect_source(dir: std.os.Fd, name: str) -> std.sys.Stat
+    needs { std.sys.Fs } fails { std.sys.IoError, format.Invalid } {
+    let fd = open_source(dir, name.split("/"))?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if !(info.kind is .File) || info.nlink != 1 {
+        fail bad("expected a regular source with one link: ${std.json.encode(name)}")
+    }
+    info
+}
+
+pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, message: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    format.check_id(base)?
+    let old = s.start(branch, base)?
+    if manifest.ends_with("/") { fail bad("expected a manifest file") }
+    let parent = std.path.parent(manifest) ?? ""
+    let dir = std.sys.Fs.open(if parent.is_empty() { "." } else { parent }, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move dir)
+    let file = std.path.file_name(manifest) catch { _ => fail bad("expected a manifest file") }
+    let path = "/proc/self/fd/${dir.borrow().raw_fd()}/$file"
+    let changes = format.decode_changes(std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576)?)?
+
+    // Validate the whole namespace and every input before uploading any pack.
+    let packer = Packer.start(old)
+    let edits = Edits { nodes: Map.new(), now: std.sys.Clock.wall().ns }
+    while !old.is_empty() {
+        let row = old.pop() catch { _ => fail bad("missing base entry") }
+        edits.nodes.insert(row.path.clone(), Staged { row })
+    }
+    let sources: Map<str, std.sys.Stat> = Map.new()
+    for i in 0..changes.len() {
+        let edit = changes[i]
+        edits.change(edit) catch {
+            format.Invalid { reason } => fail bad("operation ${i+1} (${edit.op} ${std.json.encode(edit.path)}): $reason")
+        }
+        if !edit.source.is_empty() && !sources.contains(edit.source) {
+            let info = inspect_source(dir, edit.source) catch {
+                std.sys.IoError { kind, .. } => fail bad("operation ${i+1} source ${std.json.encode(edit.source)}: $kind")
+                _ => ?
+            }
+            sources.insert(edit.source.clone(), info)
+        }
+    }
+
+    let names = edits.nodes.keys()
+    names.sort()
+    let rows: Vec<format.Entry> = []
+    let captured: Map<str, u64> = Map.new()
+    for name in names {
+        let .Some(node) = edits.nodes.remove(name) else { fail bad("missing staged entry") }
+        if !node.source.is_empty() {
+            let .Some(info) = sources.lookup(node.source) else { fail bad("missing staged source") }
+            node.row.size = info.len
+            node.row.mtime = info.modified.ns
+            // Reuse one read even if several paths take the same input.
+            if captured.lookup(node.source) is .Some(i) {
+                node.row.chunks = rows[i].chunks.clone()
+            } else {
+                let fd = open_source(dir, node.source.split("/"))?
+                defer std.sys.Fs.close_quiet(move fd)
+                if std.sys.Fs.stat_fd(fd)? != info { fail bad("source changed before read") }
+                packer.capture_fd(mut s, node.source, fd, mut node.row)?
+                if std.sys.Fs.stat_fd(fd)? != info { fail bad("source changed during read") }
+                captured.insert(node.source.clone(), rows.len())
+            }
+        }
+        rows.push(move node.row)
+    }
+    packer.finish(mut s, mut rows)?
+    s.save(branch, base, "", message, rows)?
+}

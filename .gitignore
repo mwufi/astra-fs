@@ -1,5 +1,6 @@
 /drift
 .venv/
+.venv-mcp/
 __pycache__/
 *.py[co]
 .ruff_cache/

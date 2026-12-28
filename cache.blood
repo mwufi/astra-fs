@@ -1,0 +1,180 @@
+namespace drift
+
+// One flat, private namespace per store and endpoint. Only single-link
+// regular objects can participate. Keep the same ceiling as the store.
+priv const MAX_CACHED_OBJECT: u64 = 134_217_728
+
+priv fn cache_file(st:std.sys.Stat) -> bool {
+    st.kind is .File && st.nlink == 1 && st.len > 0 && st.len <= MAX_CACHED_OBJECT
+}
+
+priv fn cache_read(dir:str, id:str, length:u64) -> Vec<u8> needs {std.sys.Fs} fails {std.sys.IoError} {
+    let path = std.path.join(dir,id)
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if !cache_file(info) || (length != 0 && info.len != length) {
+        fail std.sys.io(.Invalid,path)
+    }
+    std.sys.Fs.read_exact_at(fd,0,info.len)?
+}
+
+// A concurrent unlink, a corrupt entry or a cache I/O error is a miss.
+// Nothing read from the cache is trusted until its digest matches.
+priv fn cached(dir:str, id:str, length:u64) -> Option<Vec<u8>> needs {std.sys.Fs} {
+    let .Ok(bytes) = try cache_read(dir,id,length) else { return .None }
+    if digest(bytes) != id { return .None }
+    .Some(move bytes)
+}
+
+// A conservative allowance is valid only while this exact directory
+// generation is unchanged. Replacements charge the full new size.
+priv struct CacheAllowance {
+    stamp: Option<std.sys.Stat> = .None
+    remaining: u64 = 0
+}
+
+priv struct CacheEntry {
+    id: str
+    info: std.sys.Stat
+}
+
+@derive(Copy)
+priv struct CacheUsage {
+    bytes: u64 = 0
+    objects: u64 = 0
+    evicted: u64 = 0
+    evicted_bytes: u64 = 0
+    protected: u64 = 0
+}
+
+// Anchor all mutations beneath the open, locked directory, even if its
+// pathname is subsequently renamed or replaced. Fail closed without procfs.
+priv fn pinned_cache(fd:std.os.Fd) -> (str,bool) needs {std.sys.Fs} fails {std.sys.IoError} {
+    let st = std.sys.Fs.stat_fd(fd)?
+    let dir = "/proc/self/fd/${fd.borrow().raw_fd()}/."
+    if !(st.kind is .Dir) || (st.mode.to_u64() & 63) != 0 || st.file_id().is_none() ||
+       std.sys.Fs.lstat(dir)?.file_id() != st.file_id() {
+        fail std.sys.io(.Invalid,"private cache")
+    }
+    let contended = false
+    std.sys.Fs.lock(fd,.ExclusiveNonBlocking) catch {
+        std.sys.IoError {kind:.WouldBlock,..} => {
+            contended = true
+            std.sys.Fs.lock(fd,.Exclusive)?
+        },
+        _ => ?
+    }
+    (dir,contended)
+}
+
+// Caller holds the directory lock. Exclude the replacement target from
+// admission accounting. Never unlink an unverified object, even with limit 0.
+priv fn measure_cache(dir:str, limit:Option<u64>, replacing:str) -> CacheUsage
+    needs {std.sys.Fs} fails {std.sys.IoError} {
+    let files:Vec<CacheEntry> = []
+    let total = CacheUsage {}
+    let listing = std.sys.Fs.list_lossless(dir)?
+    for item in listing.entries {
+        let id = item.name
+        if id.len() != 64 || !std.enc.is_lower_hex(id) || id == replacing { continue }
+        let info = std.sys.Fs.lstat(std.path.join(dir,id)) catch {
+            std.sys.IoError {kind:.NotFound,..} => continue,
+            _ => ?
+        }
+        if !cache_file(info) { continue }
+        total.bytes += info.len
+        total.objects += 1
+        if !limit.is_none() { files.push(CacheEntry {id:id.clone(),info}) }
+    }
+    let .Some(cap) = limit else { return total }
+    if total.bytes <= cap { return total }
+    // Avoid a fresh directory scan on every miss once a busy cache fills.
+    // Manual trims stop exactly at the requested cap.
+    let goal = if !replacing.is_empty() && files.len() >= 64 && cap >= 262_144 {
+        cap - std.num.min(cap / 8,1_048_576)
+    } else { cap }
+    files.sort_by { a,b =>
+        if a.info.modified.ns < b.info.modified.ns { .Less }
+        else if a.info.modified.ns > b.info.modified.ns { .Greater }
+        else { std.text.cmp(a.id,b.id) }
+    }
+    for file in files {
+        if total.bytes <= goal { break }
+        let path = std.path.join(dir,file.id)
+        if cached(dir,file.id,file.info.len).is_none() || std.sys.Fs.lstat(path)? != file.info {
+            total.protected += 1
+            continue
+        }
+        std.sys.Fs.remove(path)?
+        total.bytes -= file.info.len
+        total.objects -= 1
+        total.evicted += 1
+        total.evicted_bytes += file.info.len
+    }
+    total
+}
+
+priv fn trim_cache(cache:str, limit:Option<u64>) -> CacheUsage
+    needs {std.sys.Fs} fails {std.sys.IoError} {
+    let fd = std.sys.Fs.open(cache,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (dir,_) = pinned_cache(fd)?
+    measure_cache(dir,limit,"")?
+}
+
+priv fn cache_report(cache:str, limit:Option<u64>)
+    needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,format.Invalid} {
+    if cache.is_empty() { fail bad("cache requires --cache or DRIFT_CACHE") }
+    let t = trim_cache(cache,limit)?
+    let cap = if limit is .Some(n) { "$n" } else { "null" }
+    let ok = t.bytes <= (limit ?? std.u64.MAX)
+    output("{\"objects\":${t.objects},\"bytes\":${t.bytes},\"evicted\":${t.evicted},\"evicted_bytes\":${t.evicted_bytes},\"protected\":${t.protected},\"limit\":$cap,\"within_limit\":$ok}")?
+}
+
+priv fn cache_install(cache:str, id:str, bytes:[u8], budget:Option<u64>, mut room:CacheAllowance)
+    needs {std.sys.Fs} fails {std.sys.IoError} {
+    if bytes.len() > (budget ?? std.u64.MAX) { return }
+    let fd = std.sys.Fs.open(cache,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (dir,contended) = pinned_cache(fd)?
+    let path = std.path.join(dir,id)
+    // A file truncated to zero is a repairable cache miss. Never replace
+    // symlinks, hard links, special files, or out-of-format oversized files.
+    let install = try {
+        let old = std.sys.Fs.lstat(path)?
+        old.kind is .File && old.nlink == 1 && old.len <= MAX_CACHED_OBJECT
+    } catch {
+        std.sys.IoError {kind:.NotFound,..} => true,
+        _ => ?
+    }
+    if !install { return }
+    let before = std.sys.Fs.stat_fd(fd)?
+    if budget is .Some(cap) {
+        if contended || room.stamp != .Some(before) || room.remaining < bytes.len() {
+            room.stamp = .None
+            let available = cap - bytes.len()
+            let t = measure_cache(dir,.Some(available),id)?
+            if t.bytes > available { return }
+            room.remaining = cap - t.bytes
+        }
+        room.remaining -= bytes.len()
+    }
+    let staged = std.sys.AtomicFile.create(path,384)?
+    staged.write_all(bytes) catch {
+        e => {
+            std.sys.AtomicFile.abort(move staged)
+            fail e
+        }
+    }
+    std.sys.AtomicFile.commit(move staged)?
+    if !budget.is_none() {
+        let after = std.sys.Fs.stat_fd(fd)?
+        // Coarse or backward timestamps cannot support the fast path.
+        if after.changed.ns > before.changed.ns && after.modified.ns > before.modified.ns {
+            room.stamp = .Some(after)
+        } else {
+            room.stamp = .None
+        }
+    }
+}

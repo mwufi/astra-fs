@@ -1,0 +1,67 @@
+namespace drift
+
+// Copy the original immutable bytes, including commits produced by a
+// different codec. The destination ref stays untouched until the complete
+// graph has been checked. Only fast-forward updates are supported.
+priv struct Mirrored {
+    pages:Set<str>
+    packs:Set<str>
+}
+
+priv fn copy_tree(mut source:Session, mut target:Session, c:format.Commit, mut copied:Mirrored)
+    needs {std.sys.Fs,std.sys.Process}
+    fails {format.Invalid,store.Problem,std.sys.IoError} {
+    let rows = source.tree(c)?
+    for g in group_ranges(rows,[])? {
+        let data = source.blob("packs",g.pack)?
+        for part in g.parts {
+            let loc = rows[part.row].chunks[part.chunk]
+            if loc.total != data.len() { fail bad("pack length mismatch") }
+            check_data(loc,data[loc.offset..loc.offset+loc.size],true)?
+        }
+        if copied.packs.insert(g.pack.clone()) {
+            target.put("packs",g.pack,data)?
+        }
+    }
+    for page in c.pages {
+        if copied.pages.insert(page.id.clone()) {
+            let data = source.blob("pages",page.id)?
+            target.put("pages",page.id,data)?
+        }
+    }
+}
+
+pub fn Session.mirror(mut s:Session, id:str, destination:str, branch:str, base:str)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio}
+    fails {format.Invalid,store.Problem,std.sys.IoError} {
+    let root = store_root(destination)?
+    if overlaps(s.root,root) { fail bad("mirror requires separate stores") }
+    let client = store.connect(root)?
+    let target = Session {root, cache:"",client}
+    defer close_session(move target)
+    if target.head(branch)? != base { fail store.Problem {reason:"conflict: destination changed"} }
+    let graph:Map<str,Vec<str>> = Map.new()
+    let commits = s.ancestors(id,mut graph)?
+    if !base.is_empty() && !commits.contains(base) {
+        fail store.Problem {reason:"conflict: destination is not an ancestor"}
+    }
+    let copied = Mirrored {pages:Set.new(),packs:Set.new()}
+    for current in commits.items_view() {
+        let raw = s.blob("commits",current)?
+        let c = format.decode_commit(raw)?
+        copy_tree(mut s,mut target,c,mut copied)?
+        target.put("commits",current,raw)?
+    }
+    target.advance(branch,base,id) catch {
+        store.Problem {reason} => {
+            std.sys.Stdio.eprintln("Check destination branch '$branch'. Candidate commit: $id")
+            fail store.Problem {reason}
+        }
+        _ => ?
+    }
+    s.gets += target.gets
+    s.read_bytes += target.read_bytes
+    s.puts += target.puts
+    s.sent_bytes += target.sent_bytes
+    output("{\"mirrored\":\"$id\",\"branch\":\"$branch\",\"commits\":${commits.len()},\"pages\":${copied.pages.len()},\"packs\":${copied.packs.len()}}")?
+}

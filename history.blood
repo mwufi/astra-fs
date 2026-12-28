@@ -38,22 +38,35 @@ priv fn paths(a:Tree,b:Tree) -> Vec<str> {
     names
 }
 
-priv fn combine(base:Tree, left:Tree, right:Tree) -> Vec<format.Entry> fails {store.Problem} {
-    let rows:Vec<format.Entry> = []
+priv struct Composition {
+    rows:Vec<format.Entry> = []
+    conflicts:Vec<str> = []
+}
+
+priv fn combine(base:Tree, left:Tree, right:Tree) -> Composition {
+    let result = Composition {}
+    let directories:Set<str> = Set.new()
     for path in paths(left,right) {
-        let unchanged = right.same(base,path)
-        if unchanged || left.same(right,path) {
-            if left.positions.lookup(path) is .Some(i) { rows.push(left.rows[i].clone()) }
+        // Walk in namespace order so a surviving child of a removed folder
+        // is a reportable conflict, even if only one side touched that child.
+        let before = result.rows.len()
+        if right.same(base,path) || left.same(right,path) {
+            if left.positions.lookup(path) is .Some(i) { result.rows.push(left.rows[i].clone()) }
         } else if left.same(base,path) {
-            if right.positions.lookup(path) is .Some(i) { rows.push(right.rows[i].clone()) }
+            if right.positions.lookup(path) is .Some(i) { result.rows.push(right.rows[i].clone()) }
         } else {
-            fail store.Problem {reason:"conflict: ${std.json.encode(path)}"}
+            result.conflicts.push(path.clone())
+            continue
+        }
+        if before == result.rows.len() { continue }
+        let end = std.text.rfind(path,"/") ?? 0
+        if !path.is_empty() && !directories.contains(path[0..end]) {
+            result.conflicts.push(path.clone())
+        } else if result.rows[before].kind == "dir" {
+            directories.insert(path.clone())
         }
     }
-    validate_tree(rows) catch {
-        format.Invalid {..} => fail store.Problem {reason:"conflict: incompatible directory changes"}
-    }
-    rows
+    result
 }
 
 pub fn Session.read_tree(mut s:Session, id:str) -> Tree needs { std.sys.Fs, std.sys.Process }
@@ -62,16 +75,30 @@ pub fn Session.read_tree(mut s:Session, id:str) -> Tree needs { std.sys.Fs, std.
     Tree.new(s.tree(c)?)
 }
 
-pub fn Session.diff(mut s:Session, first:str, other:str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+@derive(std.Json)
+priv struct Change {
+    op:str
+    path:str
+}
+
+pub fn Session.diff(mut s:Session, first:str, other:str, json:bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let second = s.resolve(other)?
     let a = s.read_tree(first)?
     let b = s.read_tree(second)?
+    let entries = diff_entries(a,b)
+    if json { output(std.json.encode(entries))? }
+    else { for row in entries { output("${row.op} ${std.json.encode(row.path)}")? } }
+}
+
+priv fn diff_entries(a:Tree, b:Tree) -> Vec<Change> {
+    let changes:Vec<Change> = []
     for path in paths(a,b) {
         if a.same(b,path) { continue }
         let op = if !a.positions.contains(path) { "A" } else if !b.positions.contains(path) { "D" } else { "M" }
-        output("$op ${std.json.encode(path)}")?
+        changes.push(Change {op:op.clone(), path:path.clone()})
     }
+    changes
 }
 
 // Find the unique maximal common ancestor, also for prior merges. Refuse
@@ -96,14 +123,38 @@ pub fn Session.ancestors(mut s:Session, tip:str, mut graph:Map<str,Vec<str>>) ->
     seen
 }
 
-pub fn Session.merge(mut s:Session, branch:str, base:str, other:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+@derive(std.Json)
+priv struct MergePlan {
+    base:str
+    incoming:str
+    ancestor:str = ""
+    status:str = "clean"
+    conflicts:Vec<str> = []
+}
+
+priv fn reject(plan:MergePlan, dry:bool, why:str) needs {std.sys.Stdio}
+    fails {store.Problem,std.sys.IoError} {
+    if dry { output(std.json.encode(plan))? }
+    fail store.Problem {reason:"conflict: $why"}
+}
+
+pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(base)?
-    if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
+    let plan = MergePlan {base:base.clone(),incoming:""}
+    if s.head(branch)? != base {
+        plan.status = "stale"
+        reject(plan,dry,"stale destination")?
+    }
     let right = s.resolve(other)?
+    plan.incoming = right.clone()
     let graph:Map<str,Vec<str>> = Map.new()
     let a = s.ancestors(base,mut graph)?
-    if a.contains(right) { return base.clone() }
+    if a.contains(right) {
+        plan.status = "already-merged"
+        plan.ancestor = right.clone()
+        return if dry { std.json.encode(plan) } else { base.clone() }
+    }
     let b = s.ancestors(right,mut graph)?
     let common:Set<str> = Set.new()
     let older:Set<str> = Set.new()
@@ -118,16 +169,30 @@ pub fn Session.merge(mut s:Session, branch:str, base:str, other:str) -> str need
     let ancestor = ""
     for id in common.items_view() {
         if !older.contains(id) {
-            if !ancestor.is_empty() { fail store.Problem {reason:"conflict: ambiguous merge base"} }
+            if !ancestor.is_empty() {
+                plan.status = "ambiguous"
+                reject(plan,dry,"ambiguous merge base")?
+            }
             ancestor = id.clone()
         }
     }
-    if ancestor.is_empty() { fail store.Problem {reason:"conflict: unrelated histories"} }
+    if ancestor.is_empty() {
+        plan.status = "unrelated"
+        reject(plan,dry,"unrelated histories")?
+    }
+    plan.ancestor = ancestor.clone()
     let old = s.read_tree(ancestor)?
     let left_tree = s.read_tree(base)?
     let right_tree = s.read_tree(right)?
-    let rows = combine(old,left_tree,right_tree)?
-    s.save(branch,base,right,"merge $other",rows)?
+    let result = combine(old,left_tree,right_tree)
+    if !result.conflicts.is_empty() {
+        plan.status = "conflict"
+        plan.conflicts = result.conflicts.clone()
+        reject(plan,dry,std.json.encode(plan.conflicts[0]))?
+    }
+    validate_tree(result.rows)?
+    if dry { return std.json.encode(plan) }
+    s.save(branch,base,right,"merge $other",result.rows)?
 }
 
 test "a deletion and a modification of the same path conflict" {
@@ -136,5 +201,5 @@ test "a deletion and a modification of the same path conflict" {
     let removed = Tree.new([])
     row.mode = 493
     let edited = Tree.new([move row])
-    assert (try combine(base,removed,edited)).is_err()
+    assert combine(base,removed,edited).conflicts == ["file"]
 }

@@ -1,24 +1,32 @@
 namespace drift
 
 priv const USAGE: str = """
-DriftFS 0.2  |  Blood 0.0.25  |  v1 storage
+Astra FS 0.3  |  Blood 0.0.25  |  v1 storage
 drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
 
   push DIR [-b BRANCH] [--base ID] [-m MESSAGE]   Capture a complete tree
+  branches                                       List branch names as JSON
   head BRANCH                                    Print pinned commit ID
   fork REV NEW                                   Create a branch
-  diff REV REV                                   Compare logical paths
-  merge REV --base ID [-b BRANCH]                Three-way merge
+  diff REV REV [--json]                          Compare logical paths
+  merge REV --base ID [-b BRANCH] [--dry-run]    Merge or preview all conflicts
   checkout REV NEWDIR [--only PATH]              Extract to a new directory
   cat REV PATH [--offset N] [--length N]          Read a verified byte range
   ls REV                                         List without reading packs
   stat REV PATH                                  Inspect a locator
   index REV                                      Export directory metadata
-  log REV [-n COUNT]                             First-parent history
+  log REV [-n COUNT] [--json]                    First-parent history
+  changes REV --since ID [-n COUNT]              Poll a first-parent cursor
+  summary REV                                    Inspect logical and stored sizes
+  apply MANIFEST --base ID [-b BRANCH] [-m MSG]  Atomically apply file operations
   replace PATH FILE --base ID [-b BRANCH]        Publish one replacement
   revert REV --base ID [-b BRANCH]               Restore a snapshot
-  prefetch REV --cache DIR [--metadata]          Warm a private cache
-  verify REV                                     Check every referenced byte
+  prefetch REV --cache DIR [--only PATH]         Warm packs, or use --metadata
+  audit [--pin ID] [--inventory]                 Verify all branches and count objects
+  mirror REV DEST [-b BRANCH] [--base ID]       Copy verified history into another store
+  verify REV [--history]                         Check every referenced byte
+  cache [--limit BYTES]                         Inspect or trim the private cache
+  serve REV [--prefetch-packs]                   Serve verified ranges on pipes
   seal BRANCH SPOOL                              Publish a pending overlay
 
 Reads accept a branch name or full ID. Writes default to main.
@@ -37,8 +45,16 @@ priv struct Args {
     offset:u64 = 0
     length:u64 = std.u64.MAX
     count:u64 = 20
+    since:str = ""
+    limit:Option<u64> = .None
     metadata:bool = false
     stats:bool = false
+    json:bool = false
+    dry:bool = false
+    history:bool = false
+    inventory:bool = false
+    pins:Vec<str> = []
+    prefetch_packs:bool = false
 }
 
 priv fn number(value:str) -> u64 fails {format.Invalid} {
@@ -50,11 +66,17 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     let i:u64 = 0
     let literal = false
     let used: Vec<str> = []
+    let has_message = false
     while i < argv.len() {
         let arg = argv[i]
         i += 1
         if !literal && arg == "--" { literal = true; continue }
         if !literal && arg == "--stats" { a.stats = true; continue }
+        if !literal && arg == "--json" { a.json = true; continue }
+        if !literal && arg == "--dry-run" { a.dry = true; continue }
+        if !literal && arg == "--inventory" { a.inventory = true; continue }
+        if !literal && arg == "--history" { a.history = true; continue }
+        if !literal && arg == "--prefetch-packs" { a.prefetch_packs = true; continue }
         if !literal && arg == "--metadata" { a.metadata = true; continue }
         if !literal && (arg == "--help" || arg == "-h") { a.cmd = "help"; return a }
         if !literal && arg.starts_with("-") {
@@ -66,12 +88,15 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
                 "--store" => a.root = value.clone(),
                 "--cache" => a.cache = value.clone(),
                 "-b" | "--branch" => a.branch = value.clone(),
+                "--pin" => { format.check_id(value)?; a.pins.push(value.clone()) },
                 "--base" => { format.check_id(value)?; a.base = value.clone() },
-                "-m" | "--message" => a.message = value.clone(),
+                "-m" | "--message" => { a.message = value.clone(); has_message = true },
+                "--limit" => a.limit = .Some(number(value)?),
                 "--offset" => a.offset = number(value)?,
                 "--length" => a.length = number(value)?,
                 "--only" => { format.check_path(value)?; a.only.push(value.clone()) },
                 "-n" => a.count = number(value)?,
+                "--since" => { format.check_id(value)?; a.since = value.clone() },
                 _ => fail bad("unknown option: $arg")
             }
         } else if a.cmd.is_empty() { a.cmd = arg.clone() }
@@ -80,21 +105,32 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     if a.cmd.is_empty() || a.cmd == "help" { a.cmd = "help"; return a }
     if a.root.is_empty() { fail bad("set DRIFT_STORE or use --store") }
     let n:u64 = match a.cmd {
-        "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
-        "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
+        "branches" | "cache" | "audit" => 0,
+        "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
+        "mirror" | "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
         _ => fail bad("unknown command: ${a.cmd}")
     }
     if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
-    let update = a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
+    if !has_message && a.cmd == "apply" { a.message = "apply changes" }
+    let update = a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
     if update && a.base.is_empty() { fail bad("${a.cmd} requires --base ID") }
+    if a.cmd == "changes" && a.since.is_empty() { fail bad("changes requires --since ID") }
+    if a.json && a.cmd != "log" && a.cmd != "diff" { fail bad("--json requires log or diff") }
+    if a.dry && a.cmd != "merge" { fail bad("--dry-run requires merge") }
+    if a.inventory && a.cmd != "audit" { fail bad("--inventory requires audit") }
+    if a.history && a.cmd != "verify" { fail bad("--history requires verify") }
+    if a.prefetch_packs && a.cmd != "serve" { fail bad("--prefetch-packs requires serve") }
     if a.metadata && a.cmd != "prefetch" { fail bad("--metadata requires prefetch") }
     for flag in used {
         let allowed = match flag {
-            "--branch" | "-b" | "--base" => update || a.cmd == "push",
-            "-m" | "--message" => a.cmd == "push",
-            "--only" => a.cmd == "checkout",
+            "--branch" | "-b" | "--base" => update || a.cmd == "push" || a.cmd == "mirror",
+            "-m" | "--message" => a.cmd == "push" || a.cmd == "apply",
+            "--only" => a.cmd == "checkout" || a.cmd == "prefetch",
             "--length" | "--offset" => a.cmd == "cat",
-            "-n" => a.cmd == "log",
+            "--limit" => a.cmd == "cache",
+            "-n" => a.cmd == "log" || a.cmd == "changes",
+            "--pin" => a.cmd == "audit",
+            "--since" => a.cmd == "changes",
             _ => true
         }
         if !allowed { fail bad("$flag is not valid with ${a.cmd}") }
@@ -113,13 +149,25 @@ priv fn report_stats(s:Session) needs {std.sys.Stdio} {
 priv fn dispatch(mut s:Session, a:Args)
     needs {std.sys.Host, std.os.Libc}
     fails {format.Invalid,store.Problem,std.sys.IoError} {
+    if a.cmd == "audit" { s.audit(a.pins,a.inventory)?; return }
+    if a.cmd == "branches" {
+        let names = store.branches(mut s.client)?
+        output(std.json.encode(names))?
+        return
+    }
     let first = a.items[0]
+    if a.cmd == "apply" { output(s.apply(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "push" { output(s.push_tree(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
-    if a.cmd == "merge" { output(s.merge(a.branch,a.base,first)?)?; return }
+    if a.cmd == "merge" { output(s.merge(a.branch,a.base,first,a.dry)?)?; return }
     let id = s.resolve(first)?
-    if a.cmd == "diff" { s.diff(id, a.items[1])?; return }
+    if a.cmd == "mirror" { s.mirror(id,a.items[1],a.branch,a.base)?; return }
+    if a.cmd == "diff" { s.diff(id,a.items[1],a.json)?; return }
+    if a.cmd == "serve" { s.serve(id,a.prefetch_packs)?; return }
+    if a.cmd == "changes" { s.changes(id,a.since,a.count)?; return }
+    if a.cmd == "log" { s.history(id,a.count,a.json)?; return }
+    if a.history { s.verify_history(id)?; return }
     if a.cmd == "head" { if first == id { fail bad("head expects a branch") }; output(id)?; return }
     if a.cmd == "fork" {
         if first == id { let _ = s.commit(id)? }
@@ -136,18 +184,9 @@ priv fn dispatch(mut s:Session, a:Args)
         else { output(format.encode_index(page[i..i+1])?)? }
         return
     }
-    if a.cmd == "log" {
-        let cursor = id.clone()
-        for _ in 0..a.count {
-            let item = s.commit(cursor)?
-            output("$cursor ${std.json.encode(item.message)}")?
-            if item.parents.is_empty() { break }
-            cursor = item.parents[0].clone()
-        }
-        return
-    }
     let rows = s.tree(c)?
     match a.cmd {
+        "summary" => output(summary(id,c,rows))?,
         "index" => output(format.encode_index(rows)?)?,
         "ls" => {
             for row in rows { output("${row.kind} ${row.size} ${std.json.encode(row.path)}")? }
@@ -166,7 +205,8 @@ priv fn dispatch(mut s:Session, a:Args)
         },
         "prefetch" => {
             if s.cache.is_empty() { fail bad("prefetch requires --cache") }
-            if !a.metadata { let _ = s.transfer(rows,"",[])? }
+            if !a.metadata { let _ = s.transfer(rows,"",a.only)? }
+            else { for path in a.only { let _ = file_index(rows,path)? } }
             output(id)?
         },
         "revert" => {
@@ -183,25 +223,50 @@ priv fn close_session(move s: Session) needs {std.sys.Process} {
     store.close(move client)
 }
 
+priv fn store_root(path:str) -> str needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
+    if path.starts_with("s3://") { return path.clone() }
+    if path.is_empty() || path.contains("://") { fail bad("expected a directory or s3:// URI") }
+    std.sys.Fs.resolve(path)?
+}
+
 priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     let a = parse_args(std.os.args())?
     if a.cmd == "help" { output(USAGE)?; return }
-    let root = a.root.clone()
-    if !root.starts_with("s3://") {
-        if root.contains("://") { fail bad("expected a directory or s3:// URI") }
-        root = std.sys.Fs.resolve(root)?
-    }
+    let root = store_root(a.root)?
     let cache = ""
-    if !a.cache.is_empty() && a.cmd != "verify" && a.cmd != "fork" && a.cmd != "revert" && a.cmd != "merge" {
-        let endpoint = std.sys.Env.var("AWS_ENDPOINT_URL_S3") ?? ""
-        cache = std.path.join(a.cache, digest("$endpoint\n$root"))
-        cache = std.sys.Fs.resolve(cache)?
-        if !root.starts_with("s3://") && overlaps(root,cache) { fail bad("keep store and cache separate") }
-        if a.cmd == "push" && overlaps(std.sys.Fs.resolve(a.items[0])?,cache) { fail bad("keep source and cache separate") }
-        store.private_dir(cache)?
+    let budget:Option<u64> = .None
+    // A warm client must not publish from metadata missing at the origin.
+    // Keep the source/cache exclusion even when writes bypass the cache.
+    if a.cmd == "push" && !a.cache.is_empty() &&
+       overlaps(std.sys.Fs.resolve(a.items[0])?,std.sys.Fs.resolve(a.cache)?) {
+        fail bad("keep source and cache separate")
     }
+    let allow_cache = match a.cmd {
+        "cache" | "prefetch" | "ls" | "stat" | "cat" | "index" | "summary" |
+        "log" | "changes" | "diff" | "serve" | "checkout" => true,
+        _ => false
+    }
+    if !a.cache.is_empty() && allow_cache {
+        let endpoint = std.sys.Env.var("AWS_ENDPOINT_URL_S3") ?? ""
+        let parent = std.sys.Fs.resolve(a.cache)?
+        cache = std.path.join(parent, digest("$endpoint\n$root"))
+        if !root.starts_with("s3://") && overlaps(root,parent) { fail bad("keep store and cache separate") }
+        if a.cmd != "cache" {
+            if std.sys.Env.var("DRIFT_CACHE_BYTES") is .Some(raw) { budget = .Some(number(raw)?) }
+        }
+        if (budget ?? std.u64.MAX) != 0 {
+            store.private_dir(cache) catch {
+                std.sys.IoError {kind:.Other {code}, ..} if code == std.os.ENOSPC && a.cmd != "cache" => {
+                    // Linux ENOSPC creating an optional namespace must not block origin reads.
+                    budget = .Some(0)
+                },
+                _ => ?
+            }
+        }
+    }
+    if a.cmd == "cache" { cache_report(cache,a.limit)?; return }
     let client = store.connect(root)?
-    let s = Session { root, cache, client }
+    let s = Session { root, cache, client, budget }
     defer close_session(move s)
     dispatch(mut s,a)?
     if a.stats { report_stats(s) }

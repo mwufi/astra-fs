@@ -135,3 +135,16 @@ test "restrict paths and link targets" {
         assert (try check_target(target)).is_err()
     }
 }
+
+/// Linux limits the total pathname supplied to one syscall, and each name,
+/// in bytes. Keep the v1 decoder liberal for existing snapshots.
+pub fn check_portable(path:str) fails {Invalid} {
+    if path.len() > 4095 { fail Invalid {reason:"relative path exceeds 4095 bytes"} }
+    for part in path.split("/") {
+        if part.len() > 255 { fail Invalid {reason:"path component exceeds 255 bytes"} }
+    }
+}
+
+pub fn check_link_size(target:str) fails {Invalid} {
+    if target.len() > 4095 { fail Invalid {reason:"symlink target exceeds 4095 bytes"} }
+}

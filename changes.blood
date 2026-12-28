@@ -1,0 +1,45 @@
+namespace drift
+
+@derive(std.Json)
+priv struct Feed {
+    since:str
+    cursor:str
+    tip:str
+    has_more:bool
+    commits:Vec<LogEntry>
+    changes:Vec<Change>
+}
+
+// The tip is resolved once. A branch's first parent is its previous head,
+// including after a merge or a revert. Never guess when a cursor is unrelated.
+pub fn Session.changes(mut s: Session, tip:str, since:str, count:u64)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    if count == 0 { fail bad("changes needs a positive page size") }
+    let path:Vec<str> = []
+    let id = tip.clone()
+    while id != since {
+        let c = s.commit(id)?
+        if c.parents.is_empty() {
+            fail store.Problem {reason:"conflict: cursor is not on the first-parent history"}
+        }
+        path.push(move id)
+        id = c.parents[0].clone()
+    }
+    if path.is_empty() { let _ = s.commit(since)? }
+    let page = Feed {since:since.clone(), cursor:since.clone(), tip:tip.clone(),
+                     has_more:path.len() > count, commits:[], changes:[]}
+    while !path.is_empty() && page.commits.len() < count {
+        let next = path.pop() ?? ""
+        let c = s.commit(next)?
+        page.cursor = next.clone()
+        page.commits.push(LogEntry {id:next,parents:c.parents.clone(),
+                                   message:c.message.clone(),time_ns:c.time_ns})
+    }
+    if page.cursor != since {
+        let before = s.read_tree(since)?
+        let after = s.read_tree(page.cursor)?
+        page.changes = diff_entries(before,after)
+    }
+    output(std.json.encode(page))?
+}

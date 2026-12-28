@@ -1,0 +1,65 @@
+namespace drift
+
+@derive(std.Json)
+priv struct Summary {
+    id: str
+    parents: Vec<str>
+    message: str
+    time_ns: u64
+    files: u64 = 0
+    directories: u64 = 0
+    links: u64 = 0
+    logical_bytes: u64 = 0
+    unique_chunk_bytes: u64 = 0
+    pack_bytes: u64 = 0
+    packs: u64 = 0
+    pages: u64
+}
+
+priv fn summary(id:str, c:format.Commit, rows:[format.Entry]) -> str {
+    let result = Summary {
+        id:id.clone(), parents:c.parents.clone(), message:c.message.clone(),
+        time_ns:c.time_ns, pages:c.pages.len()
+    }
+    let packs:Set<str> = Set.new()
+    let chunks:Set<str> = Set.new()
+    for e in rows {
+        if e.kind == "dir" { result.directories += 1 }
+        else if e.kind == "link" { result.links += 1 }
+        else {
+            result.files += 1
+            result.logical_bytes += e.size
+            for loc in e.chunks {
+                if packs.insert(loc.pack.clone()) { result.pack_bytes += loc.total }
+                if chunks.insert(loc.id.clone()) { result.unique_chunk_bytes += loc.size }
+            }
+        }
+    }
+    result.packs = packs.len()
+    std.json.encode(result)
+}
+
+@derive(std.Json)
+priv struct LogEntry {
+    id: str
+    parents: Vec<str>
+    time_ns: u64
+    message: str
+}
+
+pub fn Session.history(mut s:Session, id:str, count:u64, json:bool)
+    needs {std.sys.Fs, std.sys.Process, std.sys.Stdio}
+    fails {std.sys.IoError, format.Invalid, store.Problem} {
+    let cursor = id.clone()
+    let entries:Vec<LogEntry> = []
+    for _ in 0..count {
+        let item = s.commit(cursor)?
+        if json {
+            entries.push(LogEntry {id:cursor.clone(), parents:item.parents.clone(),
+                                    time_ns:item.time_ns, message:item.message.clone()})
+        } else { output("$cursor ${std.json.encode(item.message)}")? }
+        if item.parents.is_empty() { break }
+        cursor = item.parents[0].clone()
+    }
+    if json { output(std.json.encode(entries))? }
+}
