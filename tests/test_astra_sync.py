@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import plistlib
 import shutil
 import stat
 import subprocess
@@ -538,6 +539,122 @@ sys.exit(astra_sync.main())
         self.assertEqual(old.read_bytes(), b"mine")
         self.assertEqual((self.a / "note.txt").read_bytes(), b"race")
         self.assertEqual((self.b / "note.txt").read_bytes(), b"peer")
+
+    def test_remote_update_and_rename_preserve_local_mode(self):
+        self.seed()
+        target = self.a / "note.txt"
+        target.chmod(0o555)
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.assertEqual(target.read_bytes(), b"peer")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o400)
+        (self.b / "note.txt").rename(self.b / "moved.txt")
+        self.invoke(self.b)
+        self.assertEqual(self.invoke(self.a)["renamed"], 1)
+        self.assertEqual(stat.S_IMODE((self.a / "moved.txt").stat().st_mode), 0o400)
+
+    @staticmethod
+    def put_xattr(path, key, value):
+        if sys.platform == "darwin":
+            subprocess.run(["/usr/bin/xattr", "-wx", key, value.hex(), path], check=True)
+        else:
+            os.setxattr(path, key, value)
+
+    @staticmethod
+    def read_xattr(path, key):
+        if sys.platform == "darwin":
+            proc = subprocess.run(["/usr/bin/xattr", "-px", key, path], check=False, capture_output=True)
+            return bytes.fromhex(proc.stdout.decode()) if not proc.returncode else None
+        return os.getxattr(path, key) if key in os.listxattr(path) else None
+
+    @unittest.skipUnless(sys.platform == "darwin" or hasattr(os, "setxattr"), "needs xattrs")
+    def test_remote_update_and_rename_preserve_private_local_xattr(self):
+        self.seed()
+        target = self.a / "note.txt"
+        key = "user.xdg.tags"
+        tag = b"local-only"
+        if sys.platform == "darwin":
+            key = "com.apple.metadata:_kMDItemUserTags"
+            tag = plistlib.dumps(["local-only\n6"], fmt=plistlib.FMT_BINARY)
+        self.put_xattr(target, key, tag)
+        self.put_xattr(target, "user.astra.untrusted", b"never carry")
+        target.chmod(0o400)
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.assertEqual(self.read_xattr(target, key), tag)
+        self.assertIsNone(self.read_xattr(target, "user.astra.untrusted"))
+        (self.b / "note.txt").rename(self.b / "moved.txt")
+        self.invoke(self.b)
+        self.assertEqual(self.invoke(self.a)["renamed"], 1)
+        self.assertEqual(self.read_xattr(self.a / "moved.txt", key), tag)
+        self.assertIsNone(self.read_xattr(self.b / "moved.txt", key))
+        self.assertEqual(stat.S_IMODE((self.a / "moved.txt").stat().st_mode), 0o400)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS file attributes")
+    def test_local_tag_follows_conflicting_bytes_and_stays_off_the_peer(self):
+        self.seed()
+        target = self.a / "note.txt"
+        self.editor_save(target, b"mine")
+        key = "com.apple.metadata:kMDItemFinderComment"
+        value = plistlib.dumps("private comment", fmt=plistlib.FMT_BINARY)
+        self.put_xattr(target, key, value)
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        sibling, = self.invoke(self.a)["conflicts"]
+        self.invoke(self.b)
+        self.assertEqual(self.read_xattr(self.a / sibling, key), value)
+        self.assertIsNone(self.read_xattr(self.b / sibling, key))
+        for work in (self.a, self.b):
+            self.assertIsNone(self.read_xattr(work / "note.txt", key))
+            self.assertEqual((work / "note.txt").read_bytes(), b"peer")
+            self.assertEqual((work / sibling).read_bytes(), b"mine")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS file attributes")
+    def test_duplicate_content_does_not_attach_an_unrelated_tag(self):
+        self.seed()
+        (self.a / "duplicate").write_bytes(b"base")
+        self.invoke(self.a)
+        self.invoke(self.b)
+        key = "com.apple.metadata:_kMDItemUserTags"
+        for old in self.a.iterdir():
+            self.put_xattr(old, key, plistlib.dumps([old.name], fmt=plistlib.FMT_BINARY))
+        (self.b / "note.txt").rename(self.b / "new")
+        (self.b / "duplicate").unlink()
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.assertEqual((self.a / "new").read_bytes(), b"base")
+        self.assertIsNone(self.read_xattr(self.a / "new", key))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS file attributes")
+    def test_fork_and_quarantine_do_not_disappear_or_follow_other_bytes(self):
+        self.seed()
+        target = self.a / "note.txt"
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        for key, value in (
+            ("com.apple.ResourceFork", b"resource-only local data"),
+            ("com.apple.quarantine", b"0001;00000000;Astra;"),
+        ):
+            self.put_xattr(target, key, value)
+            self.assertIn(key.encode(), self.invoke(self.a, status=1))
+            self.assertEqual(target.read_bytes(), b"base")
+            self.assertEqual(self.read_xattr(target, key), value)
+            self.assertEqual(list(self.a.glob(".astra-sync-*")), [])
+            subprocess.run(["/usr/bin/xattr", "-d", key, target], check=True)
+        self.invoke(self.a)
+        self.assertEqual(target.read_bytes(), b"peer")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS file attributes")
+    def test_remote_delete_cannot_discard_an_unsynced_resource_fork(self):
+        self.seed()
+        target = self.a / "note.txt"
+        self.put_xattr(target, "com.apple.ResourceFork", b"unsynced local fork")
+        (self.b / "note.txt").unlink()
+        self.invoke(self.b)
+        self.assertIn(b"ResourceFork", self.invoke(self.a, status=1))
+        self.assertEqual(self.read_xattr(target, "com.apple.ResourceFork"), b"unsynced local fork")
 
 
 if __name__ == "__main__":

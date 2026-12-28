@@ -56,9 +56,13 @@ A deferred remote file appears in `skipped`. The client leaves its path absent o
 
 Sync covers regular-file contents, paths and empty folders. It does not mirror ownership, modes, timestamps, extended attributes or links. New local files are private. Visible symlinks, hard-linked files, special files, foreign owners, nested devices and ambiguous case or Unicode names stop the pass. Use physical directory paths without symlink components.
 
+Clean replacements keep the local owner's read and write restrictions. A unique content match during a remote move can carry local Finder tags and comments on macOS, or `user.xdg.tags` and `user.xdg.comment` on Linux. Other attributes, executable bits and ACLs are outside this behavior. Tags on a conflicting edit stay with its local conflict copy. A macOS resource fork blocks destructive replacement or deletion. Quarantine also blocks replacement. Preserve a complete independent copy of such files before resolving the issue. No attributes are sent to another machine.
+
 The client skips dot names including `.git`, `.env`, `.DS_Store` and `.astra-previews`. It also skips common key, credential, token, editor backup and Finder metadata names. It rejects recognizable Astra bearer tokens and private-key headers in scanned data. These safeguards cannot identify every secret. Review the folder before binding and never put secrets in it.
 
 A private SQLite database records the folder binding, last common versions and interrupted operations. By default it lives under `$XDG_STATE_HOME/astra-sync` or `~/.local/state/astra-sync`. Override with `--state-dir DIR` or `ASTRA_SYNC_STATE_DIR`. Use a durable, owner-only directory outside the working tree. Preserve it across restarts. Only one sync process may hold a given work folder.
+
+The local ledger records the incoming content identity before a replacement becomes visible. Recovery can complete an interrupted install even if a peer has already reverted the branch. A missing name while a conflict sibling is being linked cannot be treated as an ordinary deletion. The client retains unfamiliar displaced bytes for manual recovery.
 
 Interrupted uploads resume from the gateway's acknowledged offset while the receipt, token and exact upload inputs remain valid. Downloads restart from the pinned source on a fresh comparison. The client uses a private temporary `.astra-sync-*` folder next to each destination during replacement or removal. After an interruption, rerun the same command before touching those folders. If the client reports a retained `old` file, stop other writers and preserve that file and the current visible version before manual recovery. Never clear the database to resolve a conflict.
 

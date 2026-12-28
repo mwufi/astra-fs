@@ -22,6 +22,7 @@ import stat
 import sys
 import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 if __package__:
@@ -112,6 +113,51 @@ def stamp(st):
 
 def same(a, b):
     return a is not None and b is not None and os.path.samestat(a, b)
+
+
+def finder_metadata(source, target, path):
+    """Darwin's Python os module lacks descriptor-based xattr functions."""
+    try:
+        import ctypes
+    except ImportError:
+        raise astra.Error("macOS file metadata requires Python ctypes") from None
+    libc = ctypes.CDLL(None, use_errno=True)
+    read = libc.fgetxattr
+    read.restype = ctypes.c_ssize_t
+    read.argtypes = (
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t,
+        ctypes.c_uint32, ctypes.c_int,
+    )
+    libc.fsetxattr.argtypes = read.argtypes
+    protected = (b"com.apple.ResourceFork", b"com.apple.quarantine")
+    tags = (b"com.apple.metadata:_kMDItemUserTags", b"com.apple.metadata:kMDItemFinderComment")
+    keys = protected + tags if target is not None else protected[:1]
+    for key in keys:
+        size = read(source, key, None, 0, 0, 0)
+        if size < 0:
+            code = ctypes.get_errno()
+            if code in (errno.ENOATTR, errno.ENOTSUP):
+                continue
+            raise OSError(code, os.strerror(code))
+        require(key in tags, f"preserve {path!r} separately, found {key.decode()}")
+        require(size <= 65536, "oversized Finder metadata")
+        buf = ctypes.create_string_buffer(size)
+        if read(source, key, buf, size, 0, 0) != size:
+            raise astra.Conflict("Finder metadata changed during sync")
+        if libc.fsetxattr(target, key, buf, size, 0, 0) != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+
+
+def local_metadata(source, target, path, *, keep_tags=True):
+    """Never grant executable or shared access, or promote a trust decision to new bytes."""
+    if keep_tags and sys.platform == "darwin":
+        finder_metadata(source, target, path)
+    elif keep_tags and target is not None and hasattr(os, "listxattr"):
+        for key in set(os.listxattr(source)) & {"user.xdg.tags", "user.xdg.comment"}:
+            os.setxattr(target, key, os.getxattr(source, key))
+    if target is not None:
+        os.fchmod(target, os.fstat(source).st_mode & 0o600)
 
 
 class Digest:
@@ -406,6 +452,15 @@ class Folder:
         name = path.rpartition("/")[2]
         stage = ".astra-sync-" + secrets.token_hex(16)
         with self.parent(path) as fd:
+            def retain(target):
+                try:
+                    with astra.regular(name, directory=fd) as src:
+                        if stamp(os.fstat(src.fileno())) != local["stamp"]:
+                            raise astra.Conflict("file changed before replacement")
+                        local_metadata(src.fileno(), target, path, keep_tags=not copy)
+                except FileNotFoundError:
+                    raise astra.Conflict("file moved before replacement") from None
+
             os.mkdir(stage, 0o700, dir_fd=fd)
             os.fsync(fd)
             job = {
@@ -420,6 +475,8 @@ class Folder:
                     if remote:
                         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
                         with os.fdopen(os.open("new", flags, 0o600, dir_fd=tmp), "wb") as stream:
+                            if local:
+                                retain(stream.fileno())
                             sink = Digest(stream)
                             download(sink)
                             stream.flush()
@@ -428,6 +485,8 @@ class Folder:
                             digest = sink.sha.hexdigest()
                             incoming = stamp(os.fstat(stream.fileno()))
                         row = {"id": remote["id"], "sha": digest, "stamp": None}
+                    elif local and sys.platform == "darwin":
+                        retain(None)
                     self.unchanged(path, local)
                     if local and row and local["sha"] == row["sha"]:
                         with self.ledger.db:
@@ -566,10 +625,16 @@ class Plan:
         for path in files | self.dirs:
             self.dirs.update(ancestors(path))
         available = {base[p]["id"]: p for p in sorted(self.remove_here)}
+        sources = Counter(base[p]["id"] for p in self.remove_here)
+        destinations = Counter(remote[p]["id"] for p in self.pull - local.keys())
         self.reuse = {}
+        self.carry = set()
         for path in sorted(self.pull - local.keys()):
-            if source := available.pop(remote[path]["id"], None):
+            content = remote[path]["id"]
+            if source := available.pop(content, None):
                 self.reuse[path] = source
+                if sources[content] == destinations[content] == 1:
+                    self.carry.add(path)
 
 
 class Sync:
@@ -677,6 +742,8 @@ class Sync:
                     source.rpartition("/")[2], directory=fd
                 ) as inp:
                     require(stamp(os.fstat(inp.fileno())) == local[source]["stamp"], "changed move")
+                    if path in plan.carry:
+                        local_metadata(inp.fileno(), stream.output.fileno(), source)
                     shutil.copyfileobj(inp, stream, astra.BLOCK)
                 self.folder.unchanged(source, local[source])
             else:
