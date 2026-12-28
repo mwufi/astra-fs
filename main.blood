@@ -10,6 +10,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   fork REV NEW                                   Create a branch
   diff REV REV [--json]                          Compare logical paths
   merge REV --base ID [-b BRANCH] [--dry-run]    Merge or preview all conflicts
+  integrate PLAN --base ID [-b BRANCH] [--dry-run]  Publish reviewed proposals together
   checkout REV NEWDIR [--only PATH]              Extract to a new directory
   cat REV PATH [--offset N] [--length N]          Read a verified byte range
   ls REV                                         List without reading packs
@@ -29,6 +30,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   serve REV [--prefetch-packs]                   Serve verified ranges on pipes
   seal BRANCH SPOOL                              Publish a pending overlay
 
+Restrict a merge proposal with repeated --allow-path PATH (one file or subtree).
 Reads accept a branch name or full ID. Writes default to main.
 Set DRIFT_STORE or pass --store. Disk caching is opt-in via DRIFT_CACHE or --cache.
 """
@@ -54,6 +56,7 @@ priv struct Args {
     history:bool = false
     inventory:bool = false
     pins:Vec<str> = []
+    allowed:Vec<str> = []
     prefetch_packs:bool = false
 }
 
@@ -78,6 +81,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
         if !literal && arg == "--history" { a.history = true; continue }
         if !literal && arg == "--prefetch-packs" { a.prefetch_packs = true; continue }
         if !literal && arg == "--metadata" { a.metadata = true; continue }
+        if !literal && arg == "--version" { a.cmd = "version"; return a }
         if !literal && (arg == "--help" || arg == "-h") { a.cmd = "help"; return a }
         if !literal && arg.starts_with("-") {
             if i == argv.len() { fail bad("missing option value: $arg") }
@@ -95,6 +99,12 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
                 "--offset" => a.offset = number(value)?,
                 "--length" => a.length = number(value)?,
                 "--only" => { format.check_path(value)?; a.only.push(value.clone()) },
+                "--allow-path" => {
+                    format.check_path(value)?
+                    format.check_portable(value)?
+                    if value.is_empty() { fail bad("expected a nonempty allowed path") }
+                    a.allowed.push(value.clone())
+                },
                 "-n" => a.count = number(value)?,
                 "--since" => { format.check_id(value)?; a.since = value.clone() },
                 _ => fail bad("unknown option: $arg")
@@ -106,17 +116,17 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     if a.root.is_empty() { fail bad("set DRIFT_STORE or use --store") }
     let n:u64 = match a.cmd {
         "branches" | "cache" | "audit" => 0,
-        "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
+        "integrate" | "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
         "mirror" | "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
         _ => fail bad("unknown command: ${a.cmd}")
     }
     if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
     if !has_message && a.cmd == "apply" { a.message = "apply changes" }
-    let update = a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
+    let update = a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
     if update && a.base.is_empty() { fail bad("${a.cmd} requires --base ID") }
     if a.cmd == "changes" && a.since.is_empty() { fail bad("changes requires --since ID") }
     if a.json && a.cmd != "log" && a.cmd != "diff" { fail bad("--json requires log or diff") }
-    if a.dry && a.cmd != "merge" { fail bad("--dry-run requires merge") }
+    if a.dry && a.cmd != "merge" && a.cmd != "integrate" { fail bad("--dry-run requires merge or integrate") }
     if a.inventory && a.cmd != "audit" { fail bad("--inventory requires audit") }
     if a.history && a.cmd != "verify" { fail bad("--history requires verify") }
     if a.prefetch_packs && a.cmd != "serve" { fail bad("--prefetch-packs requires serve") }
@@ -125,6 +135,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
         let allowed = match flag {
             "--branch" | "-b" | "--base" => update || a.cmd == "push" || a.cmd == "mirror",
             "-m" | "--message" => a.cmd == "push" || a.cmd == "apply",
+            "--allow-path" => a.cmd == "merge",
             "--only" => a.cmd == "checkout" || a.cmd == "prefetch",
             "--length" | "--offset" => a.cmd == "cat",
             "--limit" => a.cmd == "cache",
@@ -160,7 +171,8 @@ priv fn dispatch(mut s:Session, a:Args)
     if a.cmd == "push" { output(s.push_tree(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
-    if a.cmd == "merge" { output(s.merge(a.branch,a.base,first,a.dry)?)?; return }
+    if a.cmd == "integrate" { output(s.integrate(a.branch,a.base,first,a.dry)?)?; return }
+    if a.cmd == "merge" { output(s.merge(a.branch,a.base,first,a.dry,a.allowed)?)?; return }
     let id = s.resolve(first)?
     if a.cmd == "mirror" { s.mirror(id,a.items[1],a.branch,a.base)?; return }
     if a.cmd == "diff" { s.diff(id,a.items[1],a.json)?; return }
@@ -212,6 +224,7 @@ priv fn dispatch(mut s:Session, a:Args)
         "revert" => {
             format.check_id(a.base)?
             if s.head(a.branch)? != a.base { fail store.Problem {reason:"conflict"} }
+            let _ = s.transfer(rows,"",[])?
             output(s.publish(a.branch,a.base,"","restore $id",c.pages.clone())?)?
         },
         _ => fail bad("unknown operation")
@@ -232,6 +245,7 @@ priv fn store_root(path:str) -> str needs {std.sys.Fs} fails {format.Invalid,std
 priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     let a = parse_args(std.os.args())?
     if a.cmd == "help" { output(USAGE)?; return }
+    if a.cmd == "version" { output("Astra FS 0.3.0 (drift, storage v1)")?; return }
     let root = store_root(a.root)?
     let cache = ""
     let budget:Option<u64> = .None

@@ -2,16 +2,17 @@
 
 import contextlib
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import logging
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
@@ -35,6 +36,11 @@ class Proxy(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         body = self.rfile.read(size)
+        if state.fault == "competing" and is_ref:
+            # Inject a successful competing writer after the adapter obtains
+            # its ETag and immediately before forwarding the final PUT.
+            state.advance()
+            state.seen += 1
         if state.fault == "delay":
             time.sleep(0.04)
             state.seen += 1
@@ -71,17 +77,27 @@ class Proxy(BaseHTTPRequestHandler):
 def exercise(binary, root, proxy):
     endpoint = "http://%s:%d" % proxy.server_address
     project = Path(__file__).resolve().parents[1]
-    env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH") if k in os.environ}
-    env.update(HOME=str(root), AWS_ACCESS_KEY_ID="testing", AWS_SECRET_ACCESS_KEY="testing",
-               AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull,
-               AWS_DEFAULT_REGION="us-east-1", AWS_EC2_METADATA_DISABLED="true",
-               AWS_ENDPOINT_URL_S3=endpoint, AWS_RETRY_MODE="standard", AWS_MAX_ATTEMPTS="2",
-               DRIFT_S3_BRIDGE=str(project / "store/s3_bridge.py"),
-               DRIFT_STORE="s3://astra-faults/fixture", NO_PROXY="127.0.0.1")
-    client = boto3.Session(aws_access_key_id="testing", aws_secret_access_key="testing",
-                           region_name="us-east-1").client(
-        "s3", endpoint_url="http://%s:%d" % proxy.upstream, config=Config(proxies={})
+    env = {
+        k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH") if k in os.environ
+    }
+    env.update(
+        HOME=str(root),
+        AWS_ACCESS_KEY_ID="testing",
+        AWS_SECRET_ACCESS_KEY="testing",
+        AWS_CONFIG_FILE=os.devnull,
+        AWS_SHARED_CREDENTIALS_FILE=os.devnull,
+        AWS_DEFAULT_REGION="us-east-1",
+        AWS_EC2_METADATA_DISABLED="true",
+        AWS_ENDPOINT_URL_S3=endpoint,
+        AWS_RETRY_MODE="standard",
+        AWS_MAX_ATTEMPTS="2",
+        DRIFT_S3_BRIDGE=str(project / "store/s3_bridge.py"),
+        DRIFT_STORE="s3://astra-faults/fixture",
+        NO_PROXY="127.0.0.1",
     )
+    client = boto3.Session(
+        aws_access_key_id="testing", aws_secret_access_key="testing", region_name="us-east-1"
+    ).client("s3", endpoint_url="http://%s:%d" % proxy.upstream, config=Config(proxies={}))
     client.create_bucket(Bucket="astra-faults")
     src = root / "src"
     src.mkdir()
@@ -92,7 +108,9 @@ def exercise(binary, root, proxy):
     def run(*args, status=0):
         result = subprocess.run([binary, *args], env=env, capture_output=True, timeout=25)
         if result.returncode != status:
-            raise AssertionError(f"{args} got {result.returncode}, expected {status}: {result.stderr}")
+            raise AssertionError(
+                f"{args} got {result.returncode}, expected {status}: {result.stderr}"
+            )
         return result
 
     def verify(head, value):
@@ -130,7 +148,63 @@ def exercise(binary, root, proxy):
             if proxy.publications:
                 raise AssertionError("attempted to advance before uploading a pack")
             verify(base, b"good")
-        print(f"passed {fault}, requests affected {proxy.seen}, ref PUTs {proxy.publications}", flush=True)
+        print(
+            f"passed {fault}, requests affected {proxy.seen}, ref PUTs {proxy.publications}",
+            flush=True,
+        )
+
+    base = run("head", "main").stdout.strip()
+    items = []
+    for name in ["first", "second"]:
+        run("fork", base, name)
+        manifest = root / "ops"
+        manifest.write_text(
+            json.dumps({"v": 1, "ops": [{"op": "create", "path": name, "source": "edit"}]})
+        )
+        commit = run("apply", manifest, "--base", base, "-b", name).stdout.strip().decode()
+        items.append({"id": commit, "paths": [name]})
+    plan = root / "plan"
+    plan.write_text(json.dumps({"v": 1, "proposals": items}))
+    args = ("integrate", plan, "--base", base)
+    proxy.publications = 0
+    run(*args, "--dry-run")
+    if proxy.publications:
+        raise AssertionError("preview attempted to change the branch")
+    result = run(*args).stdout.strip()
+    if proxy.publications != 1 or run("head", "main").stdout.strip() != result:
+        raise AssertionError("batch must publish exactly once")
+    run("verify", result, "--history")
+    for name in ["first", "second"]:
+        if run("cat", result, name).stdout != edit.read_bytes():
+            raise AssertionError("incomplete batch")
+    print("passed atomic integration, two proposals and exactly one ref PUT", flush=True)
+
+    # Two existing commits compete with a reviewed integration. The rejected
+    # group must never displace the intervening writer.
+    branches = ["third", "fourth"]
+    for name in branches:
+        run("fork", result, name)
+        manifest.write_text(
+            json.dumps({"v": 1, "ops": [{"op": "create", "path": name, "source": "edit"}]})
+        )
+        commit = run("apply", manifest, "--base", result, "-b", name).stdout.strip().decode()
+        items.append({"id": commit, "paths": [name]})
+    plan.write_text(json.dumps({"v": 1, "proposals": items[-2:]}))
+    winning = items[-2]["id"].encode()
+    proxy.advance = lambda: client.put_object(
+        Bucket="astra-faults", Key="fixture/refs/main", Body=winning
+    )
+    proxy.fault, proxy.publications, proxy.seen = "competing", 0, 0
+    lost = run("integrate", plan, "--base", result, status=3)
+    proxy.fault = "none"
+    if proxy.seen != 1 or proxy.publications != 1 or run("head", "main").stdout.strip() != winning:
+        raise AssertionError("batch overwrote concurrent writer")
+    candidate = re.search(rb"Candidate commit: ([a-f0-9]{64})", lost.stderr)
+    if not candidate or run("cat", candidate[1], "fourth").stdout != edit.read_bytes():
+        raise AssertionError("lost staged batch after late conflict")
+    run("verify", candidate[1], "--history")
+    run("verify", winning, "--history")
+    print("passed intervening writer, rejected batch remains recoverable by ID", flush=True)
 
 
 def main():
@@ -138,7 +212,10 @@ def main():
     server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     server.start()
     try:
-        with ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as proxy, tempfile.TemporaryDirectory() as tmp:
+        with (
+            ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as proxy,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
             proxy.upstream = server.get_host_and_port()
             thread = threading.Thread(target=proxy.serve_forever, daemon=True)
             thread.start()

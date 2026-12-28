@@ -50,9 +50,9 @@ priv fn combine(base:Tree, left:Tree, right:Tree) -> Composition {
         // Walk in namespace order so a surviving child of a removed folder
         // is a reportable conflict, even if only one side touched that child.
         let before = result.rows.len()
-        if right.same(base,path) || left.same(right,path) {
+        if right.same(base,path) {
             if left.positions.lookup(path) is .Some(i) { result.rows.push(left.rows[i].clone()) }
-        } else if left.same(base,path) {
+        } else if left.same(base,path) || left.same(right,path) {
             if right.positions.lookup(path) is .Some(i) { result.rows.push(right.rows[i].clone()) }
         } else {
             result.conflicts.push(path.clone())
@@ -138,7 +138,14 @@ priv fn reject(plan:MergePlan, dry:bool, why:str) needs {std.sys.Stdio}
     fail store.Problem {reason:"conflict: $why"}
 }
 
-pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+priv fn within_scope(path:str, allowed:[str]) -> bool {
+    for root in allowed {
+        if path == root || path.starts_with("$root/") { return true }
+    }
+    false
+}
+
+pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool, allowed:[str]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(base)?
     let plan = MergePlan {base:base.clone(),incoming:""}
@@ -184,15 +191,95 @@ pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool) -
     let old = s.read_tree(ancestor)?
     let left_tree = s.read_tree(base)?
     let right_tree = s.read_tree(right)?
+    let result = s.review(old,left_tree,right_tree,allowed,mut plan,dry)?
+    if dry { return std.json.encode(plan) }
+    s.save(branch,base,right,"merge $other",result)?
+}
+
+priv fn Session.review(mut s:Session, old:Tree,left_tree:Tree,right_tree:Tree,allowed:[str],mut plan:MergePlan,dry:bool)
+    -> Vec<format.Entry> needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    // Review the complete proposal relative to its merge base. Do not
+    // silently omit changes while recording the full incoming ancestry.
+    let changes = diff_entries(old,right_tree)
+    if !allowed.is_empty() {
+        for edit in changes {
+            let scope = edit.path.clone()
+            // A new link at a grant root could redirect the whole subtree
+            // into an unapproved sibling. Require its parent to be in scope.
+            if right_tree.positions.lookup(edit.path) is .Some(i) {
+                if right_tree.rows[i].kind == "link" {
+                    let end = std.text.rfind(edit.path,"/") ?? 0
+                    scope = edit.path[0..end].clone()
+                }
+            }
+            if !within_scope(scope,allowed) { plan.conflicts.push(edit.path.clone()) }
+        }
+        if !plan.conflicts.is_empty() {
+            plan.status = "outside-scope"
+            reject(plan,dry,"proposal outside allowed paths: ${std.json.encode(plan.conflicts[0])}")?
+        }
+    }
     let result = combine(old,left_tree,right_tree)
     if !result.conflicts.is_empty() {
         plan.status = "conflict"
         plan.conflicts = result.conflicts.clone()
         reject(plan,dry,std.json.encode(plan.conflicts[0]))?
     }
-    validate_tree(result.rows)?
-    if dry { return std.json.encode(plan) }
-    s.save(branch,base,right,"merge $other",result.rows)?
+    check_writable(result.rows)?
+    // Check every file introduced or modified by the proposal at the origin.
+    // A successful preview is no guarantee its packs will still exist later.
+    let changed:Vec<format.Entry> = []
+    for edit in changes {
+        if right_tree.positions.lookup(edit.path) is .Some(i) {
+            let entry = right_tree.rows[i]
+            if entry.kind == "file" { changed.push(entry.clone()) }
+        }
+    }
+    let _ = s.transfer(changed,"",[])?
+    result.rows
+}
+
+// A fan-out starts at one pinned commit. Each candidate must be one direct
+// child so the common ancestor is known without scanning history per merge.
+pub fn Session.integrate(mut s:Session, branch:str, base:str, file:str, dry:bool) -> str
+    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Random,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let items = format.decode_integration(std.sys.Fs.read_regular_bounded_nofollow(file,1_048_576)?)?
+    let plan = MergePlan {base:base.clone(),ancestor:base.clone(),incoming:""}
+    if s.head(branch)? != base {
+        plan.status = "stale"
+        reject(plan,dry,"stale destination")?
+    }
+    let start = s.commit(base)?
+    let original = Tree.new(s.tree(start)?)
+    let current = Tree.new(original.rows.clone())
+    let cursor = base.clone()
+    let known:Set<str> = Set.new()
+    for page in start.pages { known.insert(page.id.clone()) }
+    for item in items {
+        plan.incoming = item.id.clone()
+        let c = s.commit(item.id)?
+        if c.parents.len() != 1 || c.parents[0] != base {
+            plan.status = "wrong-base"
+            reject(plan,dry,"proposal must be a direct child of the base")?
+        }
+        let proposed = Tree.new(s.tree(c)?)
+        let rows = s.review(original,current,proposed,item.paths,mut plan,dry)?
+        if !dry {
+            for page in c.pages { known.insert(page.id.clone()) }
+            let pages = s.write_pages(rows,known)?
+            for page in pages { known.insert(page.id.clone()) }
+            cursor = s.stage_commit(cursor,item.id,"integrate ${item.id}",move pages)?
+        }
+        current = Tree.new(move rows)
+    }
+    if dry {
+        let edits = diff_entries(original,current)
+        return "{\"status\":\"clean\",\"base\":\"$base\",\"proposals\":${items.len()},\"changes\":${std.json.encode(edits)}}"
+    }
+    s.publish_candidate(branch,base,cursor)?
+    cursor
 }
 
 test "a deletion and a modification of the same path conflict" {

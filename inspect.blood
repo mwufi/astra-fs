@@ -50,6 +50,7 @@ priv struct LogEntry {
 pub fn Session.history(mut s:Session, id:str, count:u64, json:bool)
     needs {std.sys.Fs, std.sys.Process, std.sys.Stdio}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
+    if count == 0 { fail bad("log needs a positive page size") }
     let cursor = id.clone()
     let entries:Vec<LogEntry> = []
     for _ in 0..count {

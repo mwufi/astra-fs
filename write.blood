@@ -9,6 +9,7 @@ priv struct Batch {
 
 pub struct Packer {
     known: Map<str, format.Locator>
+    reused: Set<str>
     data: Vec<u8> = []
     batches: Vec<Batch> = []
 }
@@ -18,7 +19,7 @@ pub fn Packer.start(old: [format.Entry]) -> Packer {
     for entry in old {
         for loc in entry.chunks { known.insert(loc.id.clone(), loc.clone()) }
     }
-    Packer { known }
+    Packer { known, reused:Set.new() }
 }
 
 pub fn Packer.flush(mut p: Packer, mut s: Session) needs { std.sys.Fs, std.sys.Process }
@@ -33,7 +34,10 @@ pub fn Packer.flush(mut p: Packer, mut s: Session) needs { std.sys.Fs, std.sys.P
 pub fn Packer.add(mut p: Packer, mut s: Session, bytes: [u8]) -> format.Locator needs { std.sys.Fs, std.sys.Process }
     fails { format.Invalid, store.Problem } {
     let id = digest(bytes)
-    if p.known.get_cloned(id) is .Some(found) { return found }
+    if p.known.get_cloned(id) is .Some(found) {
+        if !found.pack.is_empty() { p.reused.insert(id.clone()) }
+        return found
+    }
     if p.data.len() + bytes.len() > PACK_BYTES { p.flush(mut s)? }
     let frames: Vec<str> = []
     if bytes.len() > FRAME_BYTES {
@@ -55,7 +59,18 @@ pub fn Packer.add(mut p: Packer, mut s: Session, bytes: [u8]) -> format.Locator 
 }
 
 pub fn Packer.finish(mut p: Packer, mut s: Session, mut rows: Vec<format.Entry>) needs { std.sys.Fs, std.sys.Process }
-    fails { format.Invalid, store.Problem } {
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    // Reusing a parent locator must never acknowledge fresh input whose
+    // matching bytes have disappeared. Group spans so we read each pack once.
+    if !p.reused.is_empty() {
+        let reused = format.Entry {path:"reused",kind:"file",mode:0,mtime:0}
+        for id in p.reused.items_view() {
+            let .Some(loc) = p.known.get_cloned(id) else { fail bad("missing parent locator") }
+            reused.size += loc.size
+            reused.chunks.push(move loc)
+        }
+        let _ = s.transfer([move reused],"",[])?
+    }
     p.flush(mut s)?
     for row in mut rows {
         for loc in mut row.chunks {
@@ -71,17 +86,17 @@ pub fn Packer.finish(mut p: Packer, mut s: Session, mut rows: Vec<format.Entry>)
 
 // Read through a single descriptor. Truncation during capture must return an
 // error instead of delivering SIGBUS from a file-backed memory mapping.
-pub fn Packer.capture(mut p: Packer, mut s: Session, path: str, mut row: format.Entry) needs { std.sys.Fs, std.sys.Process }
+pub fn Packer.capture(mut p: Packer, mut s: Session, path: str, mut row: format.Entry, expected:std.sys.Stat) needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
-    p.capture_fd(mut s, path, fd, mut row)?
+    p.capture_fd(mut s, path, fd, mut row, expected)?
 }
 
-pub fn Packer.capture_fd(mut p: Packer, mut s: Session, path: str, fd: std.os.Fd, mut row: format.Entry)
+pub fn Packer.capture_fd(mut p: Packer, mut s: Session, path: str, fd: std.os.Fd, mut row: format.Entry, expected:std.sys.Stat)
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, format.Invalid, store.Problem } {
     let before = std.sys.Fs.stat_fd(fd)?
-    if !(before.kind is .File) || before.len != row.size {
+    if !(before.kind is .File) || before.len != row.size || before != expected {
         fail bad("file changed before read: $path")
     }
     row.chunks.clear()
@@ -102,7 +117,7 @@ pub fn Packer.capture_fd(mut p: Packer, mut s: Session, path: str, fd: std.os.Fd
         pos += at
     }
     let after = std.sys.Fs.stat_fd(fd)?
-    if before.len != after.len || before.modified.ns != after.modified.ns || before.changed.ns != after.changed.ns {
+    if before != after {
         fail bad("file changed during read: $path")
     }
 }
@@ -118,7 +133,7 @@ priv fn order(rows: Vec<format.Entry>) -> Vec<format.Entry> {
     result
 }
 
-priv fn inventory(root: str) -> Vec<format.Entry> needs { std.sys.Fs }
+priv fn inventory(root: str, mut files:Map<str,std.sys.Stat>) -> Vec<format.Entry> needs { std.sys.Fs }
     fails { std.sys.IoError, format.Invalid } {
     let todo: Vec<str> = [""]
     let rows: Vec<format.Entry> = []
@@ -139,6 +154,7 @@ priv fn inventory(root: str) -> Vec<format.Entry> needs { std.sys.Fs }
         } else if st.kind is .File {
             row.kind = "file"
             row.size = st.len
+            files.insert(path.clone(),st)
         } else if st.kind is .Symlink {
             row.kind = "link"
             row.target = std.sys.Fs.read_link(full)?
@@ -173,7 +189,7 @@ pub fn Session.write_pages(mut s: Session, rows: [format.Entry], known: Set<str>
     pages
 }
 
-pub fn Session.publish(mut s: Session, branch: str, base: str, second: str,
+pub fn Session.stage_commit(mut s: Session, base: str, second: str,
     message: str, move pages: Vec<format.Page>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { format.Invalid, store.Problem } {
     let parents: Vec<str> = []
@@ -187,7 +203,22 @@ pub fn Session.publish(mut s: Session, branch: str, base: str, second: str,
     let bytes = format.encode_commit(c)?
     let id = digest(bytes)
     s.put("commits", id, bytes)?
-    // Publication is the only mutable step and comes after all object writes.
+    id
+}
+
+pub fn Session.publish(mut s: Session, branch: str, base: str, second: str,
+    message: str, move pages: Vec<format.Page>) -> str
+    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Random,std.sys.Stdio}
+    fails {format.Invalid,store.Problem} {
+    let id = s.stage_commit(base,second,message,move pages)?
+    s.publish_candidate(branch,base,id)?
+    id
+}
+
+// The single mutable step comes after all immutable writes, even for
+// a chain of reviewed proposals.
+pub fn Session.publish_candidate(mut s:Session, branch:str, base:str, id:str)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio} fails {format.Invalid,store.Problem} {
     s.advance(branch, base, id) catch {
         store.Problem {reason} => {
             std.sys.Stdio.eprintln("Check branch '$branch'. Candidate commit: $id")
@@ -195,17 +226,20 @@ pub fn Session.publish(mut s: Session, branch: str, base: str, second: str,
         }
         _ => ?
     }
-    id
 }
 
-pub fn Session.save(mut s: Session, branch: str, base: str, second: str,
-    message:str, rows:[format.Entry]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
-    fails { std.sys.IoError, format.Invalid, store.Problem } {
+priv fn check_writable(rows:[format.Entry]) fails {format.Invalid} {
     validate_tree(rows)?
     for row in rows {
         format.check_portable(row.path)?
         if row.kind == "link" { format.check_link_size(row.target)? }
     }
+}
+
+pub fn Session.save(mut s: Session, branch: str, base: str, second: str,
+    message:str, rows:[format.Entry]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    check_writable(rows)?
     let known: Set<str> = Set.new()
     if !base.is_empty() {
         let old = s.commit(base)?
@@ -228,11 +262,13 @@ pub fn Session.push_tree(mut s: Session, branch: str, base: str, source: str, me
     }
     let old = s.start(branch, base)?
     let p = Packer.start(old)
-    let rows = inventory(root)?
+    let files:Map<str,std.sys.Stat> = Map.new()
+    let rows = inventory(root,mut files)?
     for row in mut rows {
         if row.kind == "file" {
             let full = at_path(root, row.path)
-            p.capture(mut s, full, mut row)?
+            let .Some(expected) = files.lookup(row.path) else { fail bad("missing source metadata") }
+            p.capture(mut s, full, mut row, expected)?
         }
     }
     p.finish(mut s, mut rows)?
@@ -257,7 +293,7 @@ pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, sourc
     let p = Packer.start(rows)
     rows[i].mtime = info.modified.ns
     rows[i].size = info.len
-    p.capture(mut s, source, mut rows[i])?
+    p.capture(mut s, source, mut rows[i], info)?
     p.finish(mut s, mut rows)?
     let known:Set<str> = Set.new()
     known.insert(c.pages[pos].id.clone())
@@ -288,7 +324,7 @@ pub fn Session.seal(mut s:Session, branch:str, spool:str) -> str needs { std.sys
             let path = at_path(spool,local)
             let st = std.sys.Fs.lstat(path)?
             if !(st.kind is .File) || st.nlink != 1 { fail bad("unsafe dirty inode") }
-            p.capture(mut s,path,mut row)?
+            p.capture(mut s,path,mut row,st)?
         }
     }
     p.finish(mut s, mut rows)?

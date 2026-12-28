@@ -158,9 +158,7 @@ pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, mess
             } else {
                 let fd = open_source(dir, node.source.split("/"))?
                 defer std.sys.Fs.close_quiet(move fd)
-                if std.sys.Fs.stat_fd(fd)? != info { fail bad("source changed before read") }
-                packer.capture_fd(mut s, node.source, fd, mut node.row)?
-                if std.sys.Fs.stat_fd(fd)? != info { fail bad("source changed during read") }
+                packer.capture_fd(mut s, node.source, fd, mut node.row, info)?
                 captured.insert(node.source.clone(), rows.len())
             }
         }

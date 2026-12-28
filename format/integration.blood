@@ -1,0 +1,48 @@
+namespace drift.format
+
+pub struct Proposal {
+    pub id:str
+    pub paths:Vec<str>
+}
+
+/// A coordinator approves exact commits with per-proposal path limits.
+/// The destination and expected head are separate CLI arguments.
+pub fn decode_integration(data:[u8]) -> Vec<Proposal> fails {Invalid} {
+    let doc = parse(data)?
+    let root = doc.root()
+    expect_object(root,2)?
+    if number(field(root,"v")?)? != 1 { fail Invalid {reason:"unsupported integration version"} }
+    let input = field(root,"proposals")?
+    if !input.is_array() || input.len() == 0 || input.len() > 128 {
+        fail Invalid {reason:"expected 1 to 128 proposals"}
+    }
+    let results:Vec<Proposal> = []
+    let seen:Set<str> = Set.new()
+    let it = input.elems()
+    while it.next(input) is .Some(entry) {
+        expect_object(entry,2)?
+        let id = text(field(entry,"id")?)?
+        check_id(id)?
+        if !seen.insert(id.clone()) { fail Invalid {reason:"duplicate proposal"} }
+        let paths = strings(field(entry,"paths")?,128)?
+        if paths.is_empty() { fail Invalid {reason:"proposal needs at least one allowed path"} }
+        for path in paths {
+            check_path(path)?
+            check_portable(path)?
+            if path.is_empty() { fail Invalid {reason:"expected a nonempty allowed path"} }
+        }
+        results.push(Proposal {id,paths})
+    }
+    results
+}
+
+test "integration plans require pinned IDs and nonempty scopes" {
+    let raw = r#"{"v":1,"proposals":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","paths":["src"]}]}"#
+    let plans = decode_integration(raw)?
+    assert plans.len() == 1
+    assert plans[0].paths == ["src"]
+    assert (try decode_integration(raw.replace("src",""))).is_err()
+    assert (try decode_integration(raw.replace("src","../src"))).is_err()
+    assert (try decode_integration(raw.replace("aaaa","abcdz"))).is_err()
+    assert (try decode_integration(raw.replace("paths","other"))).is_err()
+}
