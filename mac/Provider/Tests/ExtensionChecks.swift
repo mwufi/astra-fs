@@ -1,3 +1,4 @@
+import CryptoKit
 import FileProvider
 import Foundation
 import UniformTypeIdentifiers
@@ -249,10 +250,57 @@ private func run() async throws {
     print("Verified File Provider callbacks, sparse and full reads, peer updates, restart and credential isolation.")
 }
 
+/// Used only by the disposable media lab. The token arrives over stdin.
+/// No domain is installed. The second client is an actual mounted drive.
+private func mediaLab() async throws {
+    struct Proof: Encodable {
+        let commit, sha256: String
+        let offset, length: Int
+    }
+    let args = CommandLine.arguments
+    let home = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+    guard args.count == 7, args[2].hasPrefix("http://127.0.0.1:"),
+          home.path == ProcessInfo.processInfo.environment["HOME"],
+          validID(args[3]), let offset = Int(args[4]), let size = Int64(args[5]),
+          offset > 0, offset < size, validID(args[6]), let token = readLine()
+    else { throw AstraError("Expected an isolated media fixture.") }
+    let origin = try SessionOrigin(address: args[2], token: token)
+    let api = WorkspaceAPI(origin: origin)
+    let store = AstraDomainStore(group: home, vault: MemoryVault())
+    let account = try await store.prepare(origin, branch: "handoff")
+    try check(account.access.branch == "handoff" && account.access.subtree == "Movies")
+    let app = App(store: store, id: account.id, temporary: home, changed: {})
+    defer { app.invalidate() }
+    guard let container = try listing(app, .rootContainer).first(where: { $0.filename == "Movies" }) else {
+        throw AstraError("Missing Movies folder.")
+    }
+    let entries = try listing(app, container.itemIdentifier)
+    guard let movie = entries.first(where: { $0.filename == "Tide.mp4" }),
+          let notes = entries.first(where: { $0.filename == "Notes" }),
+          let review = try listing(app, notes.itemIdentifier).first(where: { $0.filename == "review.txt" })
+    else { throw AstraError("Unexpected media fixture.") }
+    try check(movie.commit == args[3] && movie.entry.size == size && movie.contentType == .mpeg4Movie)
+    let page = try await fetch(app, movie, NSRange(location: offset, length: 1))
+    let sha = digestString(SHA256.hash(data: page))
+    try check(sha == args[6] && page.count == min(4096, Int(size) - (offset & ~4095)))
+    try check(try await fetch(app, review) == Data("from boat\n".utf8))
+    let contents = home.appendingPathComponent("response")
+    try Data("from provider\n".utf8).write(to: contents, options: .withoutOverwriting)
+    let answer = try await edit(app, review, "reply.txt", contents)
+    try check(answer.filename == "reply.txt" && answer.itemIdentifier == review.itemIdentifier)
+    let revisions = try await api.history(answer.commit)
+    try check(revisions.count >= 2 && revisions[1].id == movie.commit)
+    let proof = Proof(commit: answer.commit, sha256: sha, offset: offset & ~4095, length: page.count)
+    FileHandle.standardOutput.write(try JSONEncoder().encode(proof))
+}
+
 @main
 struct ExtensionChecks {
     static func main() async {
-        do { try await run() }
+        do {
+            if CommandLine.arguments.dropFirst().first == "--media" { try await mediaLab() }
+            else { try await run() }
+        }
         catch { FileHandle.standardError.write(Data("Check failed. \(error.localizedDescription)\n".utf8)); exit(1) }
     }
 }

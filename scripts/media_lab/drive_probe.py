@@ -6,6 +6,7 @@ import contextlib
 import errno
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,55 @@ def attached(origin, credential, journal):
 
 def meter_delta(before, after, key):
     return after.get(key, 0) - before.get(key, 0)
+
+
+def build_provider(binary):
+    provider = ROOT / "mac/Provider"
+    files = (
+        "AstraDomain", "AstraExtension", "AstraFetchHandler", "AstraFetchRecovery",
+        "AstraProviderIndex", "AstraProviderWriter", "IndexBridge", "Tests/ExtensionChecks",
+    )
+    subprocess.run(
+        [
+            "xcrun", "swiftc", "-swift-version", "6", "-target", f"{platform.machine()}-apple-macosx14.0",
+            "-warnings-as-errors", "-parse-as-library", "-application-extension", "-D", "ASTRA_TEST",
+            ROOT / "mac/App/WorkspaceAPI.swift", *(provider / (name + ".swift") for name in files),
+            "-o", binary,
+        ],
+        check=True, timeout=120,
+    )
+
+
+def check_provider(api, credential, source, temp):
+    late = next(s for s in source["samples"] if s["name"] == "late")
+    reference = source["provider_page"]
+    before = api.json("meter")
+    parent = api.head("handoff")
+    with tempfile.TemporaryDirectory(dir=temp) as work:
+        home = str(Path(work).resolve())
+        result = subprocess.run(
+            [
+                temp / "tools/provider", "--media", api.origin, parent,
+                str(late["keyframe_offset"]), str(source["file_bytes"]), reference["sha256"],
+            ],
+            env={"PATH": "/usr/bin:/bin", "HOME": home, "CFFIXED_USER_HOME": home,
+                 "TMPDIR": home, "NO_PROXY": "127.0.0.1,localhost"},
+            cwd=home, input=credential + "\n", stdout=subprocess.PIPE, text=True, check=True, timeout=150,
+        )
+    proof = json.loads(result.stdout)
+    pin = proof.pop("commit")
+    after = api.json("meter")
+    require(proof == reference and 0 < proof["length"] <= 4096, "File Provider page disagrees with producer")
+    require(
+        meter_delta(before, after, "file_bytes") == proof["length"] + len(b"from boat\n")
+        and meter_delta(before, after, "ranges") == 2
+        and meter_delta(before, after, "upload_bytes") == len(b"from provider\n")
+        and not meter_delta(before, after, "whole_files"),
+        "File Provider transferred unexpected data",
+    )
+    require(pin != parent and api.head("handoff") == pin, "missing provider change")
+    print("File Provider callback verified", proof["length"], "bytes at", proof["offset"], flush=True)
+    return {"page": proof, "requested": 1, "provider_commit": pin, "mounted_domain": False}
 
 
 def check_drive(origin, credential, source, pin, temp, run):
@@ -140,7 +190,20 @@ def check_drive(origin, credential, source, pin, temp, run):
         fs.synchronize(force=True)
         final = notes / "review.txt"
         converge(lambda: final.read_bytes() == b"from boat\n" and not (notes / "draft.txt").exists())
-        final.unlink()
+        provider = check_provider(fs.api, credential, source, temp)
+        fs.synchronize(force=True)
+        reply = notes / "reply.txt"
+        converge(lambda: reply.read_bytes() == b"from provider\n" and not final.exists())
+        run("sync-reply")
+        fs.synchronize(force=True)
+        accepted = notes / "finished.txt"
+        converge(lambda: accepted.read_bytes() == b"accepted\n" and not reply.exists())
+        pin = fs.api.head("handoff")
+        commits = fs.api.json(f"log?ref={pin}&limit=2")["commits"]
+        require([row["id"] for row in commits] == [pin, provider["provider_commit"]],
+                "agent rename and replacement were not one commit")
+        provider["agent_commit"] = pin
+        accepted.unlink()
         notes.rmdir()
         run("sync-deletion")
         status = fs.status()
@@ -149,6 +212,7 @@ def check_drive(origin, credential, source, pin, temp, run):
         require(finished["whole_files"] == 0, "unexpected whole-file retrieval")
         return {
             "file": MOVIE,
+            "provider": provider,
             "native_frame": decoded,
             "seek_bytes": after["file_bytes"],
             "seek_requests": after["ranges"],

@@ -76,6 +76,10 @@ The [offline restore](BACKUPS.md) recovered two branches and three commits into 
 
 ## Reproduce
 
+For a local rehearsal with a generated movie, FFmpeg, Xcode and a disposable mount, run `python3 -IB mac/Drive/test_handoff.py --mount`. The rehearsal uses the reference gateway. It checks the restored file on the same test machine after recording the seek traffic.
+
+The current `--drive` run also exercises the [File Provider callbacks](FINDER-LOCATIONS.md) without registering a system domain. A one-byte request at the late keyframe returns its aligned page. The controller checks that page against a SHA-256 digest calculated by the producer. The callback test client edits and renames a small note. A folder client verifies the reply and runs `push --move-from` to publish a response. The controller checks that each name and content change is one revision, observes the result on the native mount and removes the test note.
+
 From a clean trusted checkout on a Mac with the [Boat prerequisites](TEST-LAB.md), Xcode command-line tools and Python 3.10+, run the following. **This starts one billable disposable guest** with a one-hour lifetime, no inherited controller credentials, no public listener and no snapshots. The lab stops its guest on exit. Check `boat list` after interruptions.
 
 ```sh

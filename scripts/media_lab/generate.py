@@ -166,8 +166,14 @@ def generate(path, target):
     require(coded >= target, f"only {coded} coded bytes for {target} requested")
     samples = references(path, packets)
     require(samples[-2]["keyframe_offset"] >= target, "late keyframe is too early")
+    # Reference digest for a one-byte File Provider request with 4 KiB alignment.
+    offset = samples[-2]["keyframe_offset"] // 4096 * 4096
+    with path.open("rb") as movie:
+        movie.seek(offset)
+        page = movie.read(4096)
     proof = {
         "schema": SCHEMA,
+        "provider_page": {"offset": offset, "length": len(page), "sha256": hashlib.sha256(page).hexdigest()},
         "file_bytes": path.stat().st_size,
         "sha256": digest,
         "target_bytes": target,

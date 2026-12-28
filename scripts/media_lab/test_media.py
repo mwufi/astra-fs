@@ -1,5 +1,6 @@
 """Local end-to-end checks. Keep all media in a disposable test-results directory."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -7,10 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+LAB = Path(__file__).resolve().parent
+sys.path.insert(0, str(LAB))
 from generate import boxes
 from verify import decode
 
-LAB = Path(__file__).resolve().parent
 OUTPUT = LAB.parents[1] / "test-results"
 
 
@@ -38,6 +40,17 @@ class MediaTest(unittest.TestCase):
         cls.manifest = cls.work / "proof.json"
         run("generate.py", cls.movie, "--mib", "8", "--manifest", cls.manifest)
         cls.proof = json.loads(cls.manifest.read_text())
+
+    def test_provider_reference(self):
+        sample = next(s for s in self.proof["samples"] if s["name"] == "late")
+        start = sample["keyframe_offset"] & ~4095
+        with self.movie.open("rb") as stream:
+            stream.seek(start)
+            page = stream.read(4096)
+        self.assertEqual(
+            self.proof["provider_page"],
+            {"offset": start, "length": len(page), "sha256": hashlib.sha256(page).hexdigest()},
+        )
 
     def test_repeat(self):
         second = self.work / "second.mp4"

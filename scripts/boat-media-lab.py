@@ -321,6 +321,9 @@ def main():
         subprocess.run(["git", "archive", "--format=tar", "-o", archive, sha], check=True)
         subprocess.run(["bash", "mac/Tests/build-proofs.sh", temp / "tools"], check=True)
         if args.drive:
+            from media_lab.drive_probe import build_provider
+
+            build_provider(temp / "tools/provider")
             subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-warnings-as-errors",
                             "-target", f"{platform.machine()}-apple-macosx14.0",
                             "mac/Drive/Seek.swift", "-o", temp / "tools/file-seek"], check=True)

@@ -110,7 +110,7 @@ render)
     printf '%s\n' "$preview" > test-results/preview-pin
     echo "Published a seekable companion and preserved the original"
     ;;
-fork-drive|check-patch|sync-agent|sync-deletion)
+fork-drive|check-patch|sync-agent|sync-reply|sync-deletion)
     test -z "$(printenv AWS_SECRET_ACCESS_KEY || true)"
     export ASTRA_TOKEN_FILE="$private/tokens/editor.token" ASTRA_URL="$endpoint" ASTRA_BRANCH=handoff
     sync_agent() {
@@ -135,6 +135,18 @@ fork-drive|check-patch|sync-agent|sync-deletion)
         sync_agent
         mv agent/Notes/{draft,review}.txt
         sync_agent
+        ;;
+    sync-reply)
+        base=$(python3 -IB scripts/astra.py head handoff)
+        sync_agent
+        test ! -e agent/Notes/review.txt
+        test "$(cat agent/Notes/reply.txt)" = 'from provider'
+        printf 'accepted\n' > test-results/response.txt
+        python3 -IB scripts/astra.py push test-results/response.txt Movies/Notes/finished.txt \
+            --move-from Movies/Notes/reply.txt --base "$base" -m 'Accept Finder reply'
+        sync_agent
+        test ! -e agent/Notes/reply.txt
+        test "$(cat agent/Notes/finished.txt)" = 'accepted'
         ;;
     sync-deletion)
         sync_agent
