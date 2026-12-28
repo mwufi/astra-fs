@@ -252,6 +252,11 @@ class Handler(BaseHTTPRequestHandler):
         origin, stages = self.server.origin, self.server.staging
         method = self.command
         if method in {"GET", "HEAD"}:
+            if route == "/v1/access" and not params:
+                return self._json({
+                    "branch": actor.branch, "subtree": actor.subtree, "fork": actor.allow_fork,
+                    "expires": actor.expires_at, "max_upload": stages.max_file,
+                })
             if route == "/v1/branches" and not params:
                 return self._json({"branches": origin.branches()})
             if route == "/v1/meter" and not params:

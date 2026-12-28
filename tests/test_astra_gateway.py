@@ -137,6 +137,8 @@ class GatewayTest(unittest.TestCase):
     def test_auth_reload_and_scope(self):
         self.request("GET", "/healthz", actor=None)
         self.request("GET", "/v1/tree", actor=None, status=401)
+        self.assertIsNone(self.json("GET", "/v1/access", actor="viewer")["branch"])
+        self.assertEqual("*", self.json("GET", "/v1/access")["branch"])
         self.request("GET", "/v1/tree", actor="viewer")
         self.begin(self.spec("clip", b""), actor="viewer", status=403)
         self.credentials(

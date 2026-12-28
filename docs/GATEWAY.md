@@ -28,6 +28,7 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | Request | Result |
 | --- | --- |
 | GET /healthz | Unauthenticated process liveness only |
+| GET /v1/access | This credential’s write branch and subtree, fork permission, expiry and per-file upload limit. Null branch means read only |
 | GET /v1/branches | List the branch names visible in this workspace |
 | GET /v1/head?ref=main | Resolve to a commit |
 | GET /v1/tree?ref=main | Pin a commit with its flat index. The root is implicit. Each entry contains path, kind, mode, nanosecond mtime and file size if applicable. No file data or chunk lists |
