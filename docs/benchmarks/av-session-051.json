@@ -1,0 +1,104 @@
+{
+  "covered": {
+    "original": 16569425,
+    "preview": 262144
+  },
+  "gateway": {
+    "file_bytes": 17410210,
+    "ranges": 45,
+    "upload_bytes": 98779204,
+    "whole_files": 0
+  },
+  "observations": [
+    {
+      "event": "open",
+      "received": 316497,
+      "repeated": 0,
+      "seconds": 0,
+      "unique": 316497,
+      "unverified": 0
+    },
+    {
+      "event": "cold seek",
+      "received": 578641,
+      "repeated": 0,
+      "seconds": 38,
+      "unique": 578641,
+      "unverified": 0
+    },
+    {
+      "event": "played",
+      "received": 16176209,
+      "repeated": 0,
+      "seconds": 2.055722333,
+      "unique": 16176209,
+      "unverified": 0
+    },
+    {
+      "event": "seek",
+      "received": 16307281,
+      "repeated": 0,
+      "seconds": 38,
+      "unique": 16307281,
+      "unverified": 0
+    },
+    {
+      "event": "played",
+      "received": 16307281,
+      "repeated": 0,
+      "seconds": 2.074685872,
+      "unique": 16307281,
+      "unverified": 0
+    },
+    {
+      "event": "seek",
+      "received": 16438353,
+      "repeated": 0,
+      "seconds": 38,
+      "unique": 16438353,
+      "unverified": 0
+    },
+    {
+      "event": "played",
+      "received": 16438353,
+      "repeated": 0,
+      "seconds": 2.071498618,
+      "unique": 16438353,
+      "unverified": 0
+    },
+    {
+      "event": "seek",
+      "received": 16569425,
+      "repeated": 0,
+      "seconds": 38,
+      "unique": 16569425,
+      "unverified": 0
+    },
+    {
+      "event": "paused",
+      "received": 16569425,
+      "repeated": 0,
+      "seconds": 38,
+      "unique": 16569425,
+      "unverified": 0
+    },
+    {
+      "event": "preview",
+      "received": 16831569,
+      "repeated": 0,
+      "seconds": 38,
+      "unique": 262144,
+      "unverified": 0
+    },
+    {
+      "event": "returned",
+      "received": 17410210,
+      "repeated": 578641,
+      "seconds": 38,
+      "unique": 16569425,
+      "unverified": 0
+    }
+  ],
+  "original": 91280465,
+  "preview": 7498739
+}

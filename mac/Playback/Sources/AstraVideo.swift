@@ -22,7 +22,20 @@ public final class AstraVideo {
     }
 
     /// Body bytes delivered by URLSession, including partial reads. Cache hits add zero.
-    public var bytesReceived: Int64 { loader.queue.sync { loader.received } }
+    public var bytesReceived: Int64 { traffic.received }
+    public var traffic: VideoTraffic { loader.queue.sync { loader.traffic } }
+
+    /// Report AVPlayer progress about four times a second to bound audio
+    /// read-ahead. Image generators and other consumers need no updates.
+    public func observe(duration: Double, position: Double, playing: Bool) {
+        loader.queue.async { [loader] in
+            loader.update(duration: duration, position: position, playing: playing)
+        }
+    }
+
+    public func beginSeek() {
+        loader.queue.async { [loader] in loader.beginSeek() }
+    }
 
     public func cancel() {
         // Let AVFoundation propagate the delegate's cancellation error. Calling
@@ -40,10 +53,9 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
     URLSessionDataDelegate, @unchecked Sendable
 {
     let queue = DispatchQueue(label: "astra.video.ranges", qos: .userInitiated)
-    private(set) var received: Int64 = 0
+    private(set) var traffic = VideoTraffic()
     private let source: URL
     private let size: Int64
-    private let pageSize: Int64
     private let commit: String?
     private let type: String?
     private var base: URLRequest?
@@ -54,6 +66,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         let request: AVAssetResourceLoadingRequest
         let data: AVAssetResourceLoadingDataRequest
         let end: Int64
+        let smallSequence: Bool
         var live: Bool { !request.isCancelled && !request.isFinished }
     }
 
@@ -79,12 +92,14 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
 
     private var waiting: [Read] = []
     private var active: Transfer?
-    private var cache: [(range: Range<Int64>, body: Data)] = []
+    private var cache: VideoPages
+    private var ahead = VideoReadAhead()
+    private var wake: DispatchTime?
 
     init(source: URL, url: URL, token: String, size: Int64, type: UTType?) {
         self.source = source
         self.size = size
-        self.pageSize = min(128 * 1024, max(1, size / 16))
+        self.cache = VideoPages(size: size)
         self.commit = Self.pinnedCommit(url)
         self.type = type?.identifier
         super.init()
@@ -127,10 +142,21 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         return scheme == "https" || (scheme == "http" && local) ? ref : nil
     }
 
+    func update(duration: Double, position: Double, playing: Bool) {
+        ahead.update(duration: duration, position: position, playing: playing, size: size,
+                     now: ProcessInfo.processInfo.systemUptime)
+        pump()
+    }
+
+    func beginSeek() {
+        ahead.seek()
+    }
+
     func stop(_ error: URLError = URLError(.cancelled)) {
         guard let session else { return }
         self.session = nil
         base = nil
+        wake = nil
         cache.removeAll()
         session.invalidateAndCancel()
         if let active { waiting.append(active.read) }
@@ -168,7 +194,8 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         let end = data.requestsAllDataToEndOfResource
             ? size : start + min(size - start, Int64(data.requestedLength))
         guard (start...end).contains(data.currentOffset) else { return false }
-        waiting.append(Read(request: request, data: data, end: end))
+        let small = ahead.observe(start..<end)
+        waiting.append(Read(request: request, data: data, end: end, smallSequence: small))
         pump()
         return true
     }
@@ -179,12 +206,24 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         if let active, active.read.request === request {
             active.task.cancel()
         }
+        pump()
+    }
+
+    private func resume(at deadline: DispatchTime) {
+        if let wake, wake <= deadline { return }
+        wake = deadline
+        queue.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, self.wake == deadline else { return }
+            self.wake = nil
+            self.pump()
+        }
     }
 
     // Keep the slot until didComplete, including when the underlying task is cancelling.
     private func pump() {
         guard active == nil, let session, var request = base else { return }
-        while !waiting.isEmpty {
+        var deferred = 0
+        while waiting.count > deferred {
             let read = waiting.removeFirst()
             guard read.live else { continue }
             let offset = read.data.currentOffset
@@ -192,25 +231,24 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
                 read.request.finishLoading()
                 continue
             }
-            if let index = cache.firstIndex(where: { $0.range.contains(offset) }) {
-                let page = cache.remove(at: index)
-                cache.append(page)
-                let start = Int(offset - page.range.lowerBound)
-                let count = min(page.body.count - start, Int(read.end - offset))
-                read.data.respond(with: page.body.subdata(in: start..<(start + count)))
+            let remaining = offset..<read.end
+            if let data = cache.cached(remaining) {
+                read.data.respond(with: data)
                 waiting.append(read)
+                deferred = 0
                 continue
             }
-
-            // Coalesce tiny atom reads and batch up to eight pages for large samples.
-            let start = offset - offset % pageSize
-            let pages = min(8, 1 + (read.end - start - 1) / pageSize)
-            var end = start + min(pages * pageSize, size - start)
-            for hit in cache where hit.range.lowerBound > start {
-                end = min(end, hit.range.lowerBound)
+            if read.smallSequence, ahead.shouldDefer(offset: offset, size: size, pageSize: cache.pageSize,
+                                                    now: ProcessInfo.processInfo.systemUptime) {
+                // Wait off the transfer slot. A seek or a larger sample can
+                // still arrive, read from cache, or start a new HTTP request.
+                waiting.append(read)
+                deferred += 1
+                resume(at: .now() + .milliseconds(200))
+                continue
             }
-            let range = start..<end
-            request.setValue("bytes=\(start)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+            let range = cache.missing(remaining, ahead: &ahead)
+            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
             request.setValue(etag, forHTTPHeaderField: "If-Match")
             let task = session.dataTask(with: request)
             active = Transfer(read: read, task: task, range: range)
@@ -253,7 +291,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard session === self.session else { return }
-        received += Int64(data.count)
+        traffic.receive(data.count)
         guard let active, active.task === dataTask, active.read.live, active.tag != nil,
               data.count <= active.range.count - active.body.count
         else {
@@ -279,9 +317,9 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
             return
         }
         etag = tag
-        var space = Int(8 * pageSize) - cache.reduce(0) { $0 + $1.body.count }
-        while space < active.body.count { space += cache.removeFirst().body.count }
-        cache.append((active.range, active.body))
+        traffic.verify(active.range)
+        cache.insert(active.range, body: active.body)
+        ahead.completed(active.range)
         waiting.insert(read, at: 0)
         pump()
     }

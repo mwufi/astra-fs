@@ -96,7 +96,7 @@ class BadGateway(http.server.BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def gateway(home, env):
+def gateway(home, env, *, max_upload=BLOCK * 2):
     auth = ["--auth-file", "clients.json", "--output-dir", "tokens"]
     for args in (
         ["init"],
@@ -125,7 +125,7 @@ def gateway(home, env):
         "--auth-file",
         "clients.json",
         "--max-upload-bytes",
-        str(BLOCK * 2),
+        str(max_upload),
         "--trace",
     ]
     with (

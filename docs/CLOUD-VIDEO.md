@@ -35,7 +35,7 @@ The [first successful media lab](https://github.com/mwufi/astra-fs/commit/258435
 
 Rows for the same player show cumulative counts. Each separate open starts with a fresh loader. The large original has a picture bitrate near 118 Mbps, well above the sustained throughput observed through this tunnel. The direct seek worked, but playback stalled. That result motivated the optional viewing copy.
 
-The meter counts verified media payload handed to HTTP. A viewer can cancel after the gateway has prepared the full response, so bytes received may be smaller. Both counts exclude protocol overhead, branch and metadata queries, and data fetched by the engine to verify storage frames. The test never counts the guest’s restore as Mac traffic.
+The gateway meter counts verified media payload handed to HTTP. The Mac reports video bytes delivered by URLSession, including partial and repeated transfers. A viewer can cancel after the gateway has prepared the full response, so bytes received may be smaller. Both counts exclude protocol overhead, branch and metadata queries, and data fetched by the engine to verify storage frames. The test never counts the guest’s restore as Mac traffic.
 
 ## Two qualities and an offline restore
 

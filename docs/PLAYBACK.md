@@ -1,6 +1,6 @@
 # Native video range playback
 
-Build [AstraVideo.swift](../mac/Playback/Sources/AstraVideo.swift) with the app in Swift 5 language mode for macOS 14 or later. Construct and retain one `AstraVideo` on the main actor for each open movie. AVFoundation keeps a [weak delegate reference](https://developer.apple.com/documentation/avfoundation/avassetresourceloader/setdelegate(_:queue:)). Retaining just the asset loses the loader.
+Build the [playback sources](../mac/Playback/Sources) with the app in Swift 5 language mode for macOS 14 or later. Construct and retain one `AstraVideo` on the main actor for each open movie. AVFoundation keeps a [weak delegate reference](https://developer.apple.com/documentation/avfoundation/avassetresourceloader/setdelegate(_:queue:)). Retaining just the asset loses the loader.
 
 ```swift
 let video = AstraVideo(url: pinnedURL, token: token, size: size, filename: filename)
@@ -9,7 +9,11 @@ item.preferredForwardBufferDuration = 2
 let player = AVPlayer(playerItem: item)
 player.automaticallyWaitsToMinimizeStalling = false
 
-// Sample video.bytesReceived when updating transfer statistics.
+// While playing, report progress about every 250 ms, including paused updates.
+video.observe(duration: item.duration.seconds, position: player.currentTime().seconds,
+              playing: player.rate != 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+// Call video.beginSeek() immediately before an explicit seek.
+// Sample video.traffic when updating the transfer meter.
 // When closing or switching files, stop the old player and discard its loader.
 player.pause()
 player.replaceCurrentItem(with: nil)
@@ -39,15 +43,23 @@ The asset sees a unique private URL with a movie extension. The delegate accepts
 
 The [resource loader delegate](https://developer.apple.com/documentation/avfoundation/avassetresourceloaderdelegate) reports the UTI, pinned length and byte-range support. It sets [isEntireLengthAvailableOnDemand](https://developer.apple.com/documentation/avfoundation/avassetresourceloadingcontentinformationrequest/isentirelengthavailableondemand) because the gateway can serve any byte in the completed object. This matters even for a paused player. In a control run with this flag off, AVPlayer read the full 13,790,169-byte test movie before playback despite a two-second buffer preference. With the flag on, it requested individual metadata and sample reads. This mode assumes responsive random access. A slow origin can stall playback, especially with [automatic waiting disabled](https://developer.apple.com/documentation/avfoundation/avplayer/automaticallywaitstominimizestalling).
 
-- The loader services up to 16 queued requests plus one active transfer on a private serial queue. It aligns reads to 128 KiB pages, reducing the page size for files below 2 MiB. A large sample can batch up to eight pages in one GET. The limit is **1 MiB per response** and **1 MiB of recently used ranges** in memory per video. AVFoundation manages its own buffers separately.
+- The loader services up to 16 queued requests plus one active transfer on a private serial queue. It aligns reads to 128 KiB pages, reducing the page size for files below 2 MiB. A large sample can batch up to eight pages in one GET. The limit is **1 MiB per response** and **64 MiB of recently used pages** per active video, allocated as needed. Repeated adjacent misses fetch up to four pages ahead, stopping at the next cached page. AVFoundation manages its own buffers separately.
 - Each [data request](https://developer.apple.com/documentation/avfoundation/avassetresourceloadingdatarequest) receives only its requested slice, starting at its current offset. For [requests through EOF](https://developer.apple.com/documentation/avfoundation/avassetresourceloadingdatarequest/requestsalldatatoendofresource), the loader uses the pinned size and continues in bounded increments until completion, cancellation or failure. It never schedules a background download. A tiny file, a large sample, a long keyframe interval or a series of seeks can still require much or all of the media.
 - The loader [checks headers before accepting the body](https://developer.apple.com/documentation/foundation/urlsessiondatadelegate/urlsession(_:datatask:didreceive:completionhandler:)). It requires a single identity-encoded [206 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7) with exact offsets, total size, body length and a strong ETag. The first valid range pins that ETag. Subsequent requests send `If-Match` and verify the same tag. The loader requires `X-Astra-Commit` and the range’s `X-Astra-SHA256` from the [gateway](../bridges/cloud/http.py). It buffers each response until the length and [SHA-256](https://developer.apple.com/documentation/cryptokit/sha256) check pass. A malformed or failed transfer fails the asset. Open a new instance to retry. The gateway remains the trusted source for the bytes.
+
+## Interleaved audio
+
+An AAC sample can be a few hundred bytes surrounded by much larger video samples. AVPlayer can request those small samples far ahead of playback. Fetching an entire page per miss used to pull in a whole movie, then discard those pages before the video decoder needed them. The desktop now reports playhead progress and holds sequences of small, distant requests while larger samples catch up. It estimates six seconds of data at the average bitrate. A jump, a stall, or loss of player updates releases the restriction. These are heuristics. Different containers, rates, playback software and seeks can still move an entire file or more. The [agent publisher](VIDEO-PUBLISH.md) also groups audio packets in its optional preview.
+
+Run `python3 -IB mac/Tests/test_movie_session.py` to generate a 54-second movie with noise in its AAC track, publish it and its preview, and use the desktop's actual MovieSession. The player is muted. The test verifies seeks against decoded frames, exercises three replays, switches quality twice and compares counts against the gateway's recorded range union. In [one measured run](benchmarks/av-session-051.json) a cold seek to 38 seconds received 578,641 of 91,280,465 original bytes. Returning from the preview produced 578,641 bytes of repeated reads, shown separately.
 
 ## Cancellation and accounting
 
 AVFoundation can supersede a seek before it cancels the corresponding resource request. The delegate removes cancelled requests and cancels their active HTTP task, keeping the slot until the task completes. Late responses cannot finish a different request. Explicit `video.cancel()` is terminal and idempotent. It clears the cache, fails outstanding live requests and invalidates the session. Already delivered frames can still be held by a player or generator. Detach the old player item and ignore obsolete UI completions when switching movies.
 
 `bytesReceived` counts body bytes delivered to this loader by URLSession, including partial transfers and repeats. Cache hits, rejected headers, transport overhead and origin-side reads are excluded. The counter freezes on explicit cancellation. [URLSession cancellation](https://developer.apple.com/documentation/foundation/urlsessiontask/cancel()) can race with a server write or a queued callback, so the gateway's count of bytes handed to the transport may be higher.
+
+The progress bar is the union of verified byte offsets in the selected quality, including read-ahead and pages later evicted. A range adds coverage only after the complete response passes all integrity checks. Received bytes accumulate across quality switches and retries in one preview. Repeated bytes count verified overlap within each representation. Partial or rejected data stays separate. In a settled session, received equals unique original bytes plus unique preview bytes plus repeats and unverified bytes. The meter omits storage-layer reads such as S3 verification pages.
 
 ## Reproduce the loopback checks
 

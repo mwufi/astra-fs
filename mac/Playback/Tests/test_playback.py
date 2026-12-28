@@ -144,6 +144,10 @@ class PlaybackTests(unittest.TestCase):
             self.assertIn("Playback proof failed", result.stderr)
         return result
 
+    def test_traffic_and_page_eviction(self):
+        print(self.run_tool(self.checks, "ranges").stdout.strip())
+        self.assertEqual(self.server.reads, [])
+
     def test_random_decode(self):
         times = [67.5, 2, 34, 67.5]
         result = self.run_tool(self.proof, *map(str, times))
@@ -188,7 +192,7 @@ class PlaybackTests(unittest.TestCase):
         frames = report["frames"]
         self.assertEqual([f["actualSeconds"] for f in frames], [4, 0, 2, 4])
         self.assertEqual(frames[0]["thumbnailSHA256"], frames[-1]["thumbnailSHA256"])
-        self.assertGreater(frames[-1]["bytesReceived"], frames[-2]["bytesReceived"])
+        self.assertEqual(frames[-1]["bytesReceived"], frames[-2]["bytesReceived"])
 
     def test_cancel_during_response(self):
         print(self.run_tool(self.checks, "cancel", fault="slow").stdout.strip())
