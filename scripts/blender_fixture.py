@@ -9,7 +9,9 @@ import hashlib
 import json
 import os
 import platform
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -152,7 +154,8 @@ def worker(root, request):
         str(root / "response.json"),
         json.dumps(request),
     ]
-    response = subprocess.run(args, capture_output=True, timeout=240, check=False)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "DRIFT_", "ROOT_"))}
+    response = subprocess.run(args, capture_output=True, timeout=240, check=False, env=env)
     if response.returncode:
         raise RuntimeError(
             f"Blender worker {response.returncode}: {(response.stdout + response.stderr)[-3000:]!r}"
@@ -195,13 +198,83 @@ def mounted(binary, store, mount, env, prefetch, log):
             proc.wait(timeout=10)
 
 
-def benchmark(args, root):
+@contextmanager
+def backend(root, gateway):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "DRIFT_", "ROOT_"))}
+    if not gateway:
+        yield dict(env, DRIFT_STORE=str(root / "objects")), "directory"
+        return
+
+    import boto3
+    from botocore.config import Config
+
+    store = root / "objects"
+    store.mkdir()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{sock.getsockname()[1]}"
+    endpoint = f"http://{address}"
+    access, secret = "astra-lab", secrets.token_hex(24)
+    version = subprocess.check_output(
+        [gateway, "--version"], env=env, text=True, timeout=10
+    ).strip()
+    server = subprocess.Popen(
+        [gateway, "-p", address, "--max-connections", "32", "--max-requests", "64", "posix", store],
+        env=dict(env, ROOT_ACCESS_KEY_ID=access, ROOT_SECRET_ACCESS_KEY=secret),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        client = boto3.Session(
+            aws_access_key_id=access, aws_secret_access_key=secret, region_name="us-east-1"
+        ).client(
+            "s3",
+            endpoint_url=endpoint,
+            config=Config(
+                proxies={}, connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 4}
+            ),
+        )
+        try:
+            require(server.poll() is None, "gateway failed to start")
+            client.create_bucket(Bucket="astra-assets")
+        finally:
+            client.close()
+        require(server.poll() is None, "gateway exited during startup")
+        yield (
+            dict(
+                env,
+                DRIFT_STORE="s3://astra-assets/fixture",
+                DRIFT_S3_BRIDGE=str(HERE / "store/s3_bridge.py"),
+                AWS_ACCESS_KEY_ID=access,
+                AWS_SECRET_ACCESS_KEY=secret,
+                AWS_CONFIG_FILE=os.devnull,
+                AWS_SHARED_CREDENTIALS_FILE=os.devnull,
+                AWS_DEFAULT_REGION="us-east-1",
+                AWS_EC2_METADATA_DISABLED="true",
+                AWS_ENDPOINT_URL_S3=endpoint,
+                NO_PROXY="127.0.0.1",
+                no_proxy="127.0.0.1",
+            ),
+            version,
+        )
+    finally:
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
+def benchmark(args, root, env, backend_name):
     binary = Path(args.binary).resolve(strict=True)
     require(Path("/dev/fuse").is_char_device() and shutil.which("fusermount3"), "requires FUSE 3")
     src = root / "src"
     data = worker(root, dict(op="create", root=str(src), side=args.side, count=args.tiles))
     expected = data.pop("fingerprints")
     data.update(
+        backend=backend_name,
         kernel=platform.release(),
         arch=platform.machine(),
         binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -217,9 +290,6 @@ def benchmark(args, root):
         mount_runs=[],
         checkouts=[],
     )
-    env = dict(os.environ, DRIFT_STORE=str(root / "objects"))
-    for key in ["DRIFT_CACHE", "DRIFT_CACHE_BYTES"]:
-        env.pop(key, None)
     base = subprocess.check_output([binary, "push", src], env=env, text=True, timeout=180).strip()
     subprocess.run(
         [binary, "verify", base], env=env, check=True, stdout=subprocess.DEVNULL, timeout=180
@@ -285,8 +355,13 @@ if __name__ == "__main__":
         parser.add_argument("--tiles", type=int, default=8)
         parser.add_argument("--side", type=int, default=512)
         parser.add_argument("--all-modes", action="store_true")
+        parser.add_argument(
+            "--gateway", type=Path, help="launch this trusted VersityGW executable on loopback"
+        )
         args = parser.parse_args()
         if not 4 <= args.tiles <= 16 or not 32 <= args.side <= 512:
             parser.error("choose 4..16 tiles and 32..512 vertices per side")
         with tempfile.TemporaryDirectory() as tmp:
-            print(json.dumps(benchmark(args, Path(tmp)), indent=2))
+            gateway = args.gateway.resolve(strict=True) if args.gateway else None
+            with backend(Path(tmp), gateway) as (env, name):
+                print(json.dumps(benchmark(args, Path(tmp), env, name), indent=2))
