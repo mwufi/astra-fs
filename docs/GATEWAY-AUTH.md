@@ -17,6 +17,8 @@ python3 scripts/astra_auth.py revoke --auth-file "$auth" --name agent
 python3 scripts/astra_auth.py list --auth-file "$auth"
 ```
 
+If you started [the gateway lab](GATEWAY.md), use the **same** admin file at `"$work/clients.json"`. That example already creates the scoped renderer and revokes the initial broad writer. Initializing an unrelated file cannot grant access to the running service.
+
 Keep the admin file in a durable, protected location after trying this example. The temporary directory above suits a lab. The tool creates three separate credentials.
 
 | File | Who gets it | Permissions |
@@ -41,6 +43,11 @@ Use a secret manager to deliver each live token only to its intended client. The
 python3 scripts/astra_auth.py rotate --auth-file "$auth" --name render-01 \
     --output-dir "$private/rotation" --expires-in 3600
 # Deliver rotation/render-01.token to the replacement job through the secret manager.
+```
+
+When the job ends, invalidate the current credential separately.
+
+```sh
 python3 scripts/astra_auth.py revoke --auth-file "$auth" --name render-01
 ```
 

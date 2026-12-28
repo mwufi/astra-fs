@@ -299,7 +299,16 @@ class GatewayTest(unittest.TestCase):
             return self.request("POST", "/v1/uploads/" + key + "/commit", {}, status=None)[0].status
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual([200, 409], sorted(pool.map(complete, keys)))
+            results = list(pool.map(complete, keys))
+            self.assertEqual([200, 409], sorted(results))
+        self.restart()
+        losing = keys[results.index(409)]
+        winning = keys[results.index(200)]
+        self.finish(losing, status=409)
+        self.json("DELETE", "/v1/uploads/" + winning, status=409)
+        self.assertTrue(self.json("DELETE", "/v1/uploads/" + losing)["cancelled"])
+        self.assertFalse((self.opts.state / "transfers" / losing).exists())
+        self.assertEqual(self.finish(winning)["commit"], self.json("GET", "/v1/head")["commit"])
         self.begin(self.spec("next", b"stale"), status=409)
         self.assertIn(self.request("GET", "/v1/file?path=r")[1], (b"left", b"right"))
 
@@ -312,6 +321,45 @@ class GatewayTest(unittest.TestCase):
         self.opts.state.chmod(0o755)
         with self.assertRaises(ValueError):
             Staging(self.opts.state, self.server.origin, "other")
+
+    def test_cold_open_coalesces_and_an_unrelated_pin_keeps_serving(self):
+        origin = self.server.origin
+        origin.limit = 2
+        pin = self.publish(self.spec("movie", b"clip"), b"clip")
+        ready, release = threading.Event(), threading.Event()
+        actual = origin._open_view
+
+        def blocked(value):
+            if value == pin:
+                ready.set()
+                self.assertTrue(release.wait(10), "reader stalled")
+            return actual(value)
+
+        with (
+            patch.object(origin, "_open_view", side_effect=blocked) as opened,
+            concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool,
+        ):
+            requests = [pool.submit(origin.tree, pin) for _ in range(4)]
+            try:
+                self.assertTrue(ready.wait(5))
+                other = pool.submit(origin.tree, self.base)
+                self.assertEqual(other.result(timeout=3)["commit"], self.base)
+            finally:
+                release.set()
+            for request in requests:
+                self.assertEqual(request.result(timeout=5)["commit"], pin)
+            opened.assert_called_once_with(pin)
+        with patch.object(origin.repo, "snapshot", side_effect=AssertionError("re-read pin")):
+            self.assertEqual(self.json("GET", "/v1/tree?ref=" + pin)["commit"], pin)
+
+    def test_failed_reader_releases_capacity_and_retries(self):
+        origin = self.server.origin
+        origin.limit = 1
+        with patch.object(origin, "_open_view", side_effect=OSError()):
+            self.request("GET", "/v1/tree", status=502)
+        self.assertEqual(self.json("GET", "/v1/tree")["commit"], self.base)
+        self.request("GET", "/v1/tree?ref=" + "f" * 64, status=404)
+        self.assertEqual(self.json("GET", "/v1/tree")["commit"], self.base)
 
     def test_content_identity_changes_only_with_the_file_chunks(self):
         def snapshot():

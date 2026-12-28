@@ -134,6 +134,8 @@ The [proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) str
 
 ## Back up and restore
 
+Use [the offline backup command](BACKUPS.md) to export branch histories, retain a separately trusted manifest digest and audit a fresh local recovery copy. Preserve pending gateway state and detached pins separately.
+
 1. Set a recovery point and time target. Stop new traffic, let clients finish and quiesce **all** writers, including maintenance tools. Stop the proxy and then the gateway. Confirm both are inactive. Preserve the entire state directory including SQLite and journal files, receipts and `transfers/`. A live copy of the database alone cannot recover partially written uploads.
 2. Capture a consistent, encrypted snapshot of local `store/` and `state/` together. For S3 capture the current version IDs for all keys at that same quiescent point, including all refs, and copy the actual versions to independent storage under a separate backup role. Preserve independently trusted branch heads, release checksums and configuration. Keep the latest auth and revocation record separately. Verify backup integrity before rotating old copies.
 3. Restore into an isolated, empty target with traffic blocked. Preserve owner IDs and permissions or remap to the dedicated accounts. Restore all immutable objects before refs. For S3, use a separate recovery role. If the store location changes, retain the old state offline, start with empty private state and have clients reconcile incomplete uploads from the original source.

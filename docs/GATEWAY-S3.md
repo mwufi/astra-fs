@@ -26,10 +26,10 @@ One run on unprivileged Linux x86-64 with Moto 5.2.7 and boto3 1.45.8 produced t
 | Gateway to viewer | One successful range after a metadata-only HEAD | 1,048,576 |
 | S3 to gateway, last pack | Nine 128 KiB [GetObject ranges](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) | 1,179,648 |
 | S3 to gateway, other packs | Zero | 0 |
-| S3 to gateway, metadata | Two commit reads and one page read | 14,395 |
-| Total from S3 | Twelve GETs | 1,194,043 |
+| S3 to gateway, metadata | One commit read and one page read | 14,062 |
+| Total from S3 | Eleven GETs | 1,193,710 |
 
-The extra 145,467 bytes came from one additional verification frame's worth of data and the metadata. The gateway resolves the commit and the native reader independently loads its descriptor. Metadata size can vary with timestamps and compression. The test checks the keys, exact Range and Content-Range values, HTTP 206 responses and response lengths at the emulator. It compares every output byte against the source. These totals exclude headers, connection setup and the later fault tests.
+The extra 145,134 bytes came from one additional verification frame's worth of data and the metadata. The native reader loads the immutable descriptor once. A repeated seek to the same pin required no additional metadata reads. Metadata size can vary with timestamps and compression. The test checks the keys, exact Range and Content-Range values, HTTP 206 responses and response lengths at the emulator. It compares every output byte against the source. These totals exclude headers, connection setup and the later fault tests.
 
 ## Failure and recovery checks
 

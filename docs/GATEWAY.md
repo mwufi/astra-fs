@@ -13,13 +13,18 @@ umask 077
 work=$(mktemp -d)
 printf '%s\n' "$work"
 python3 scripts/astra_auth.py init --auth-file "$work/clients.json" --output-dir "$work/access"
+python3 scripts/astra_auth.py add --auth-file "$work/clients.json" --output-dir "$work/render" \
+    --name render-01 --branch daily-render --subtree videos --allow-fork --expires-in 3600
+python3 scripts/astra_auth.py revoke --auth-file "$work/clients.json" --name agent
 python3 scripts/astra_gateway.py --bin ./drift --store "$work/store" \
     --state "$work/state" --auth-file "$work/clients.json" --init
 ```
 
+Use `$work/access/viewer.token` with the [Mac app](MAC.md) and `$work/render/render-01.token` with the [agent](CLOUD-CLI.md). The worker must first fork `daily-render` as shown there. Use the same auth file when editing grants. The example revokes the initial broad writer.
+
 The service creates main only if missing. Omit `--init` when serving an existing store. For a development run on macOS, substitute `--reference` for `--bin ./drift`. That option uses the Python compatibility codec, with different CPU and reuse-verification characteristics. The production candidate uses Blood's pinned reader, fork and conditional apply. Keep the gateway's staging directory on a local POSIX filesystem supporting flock, SQLite and durable fsync.
 
-For elastic capacity use a dedicated private `s3://bucket/prefix` as the store. Supply the server with the [SDK and scoped storage permissions](TEST-LAB.md#a-real-bucket-and-two-clients). Validate exact ranges, missing keys and conditional puts on your actual service first. Every stored version can incur storage, request and transfer charges. Aggregate capacity depends on that provider. Changing an endpoint, bucket, prefix or local store requires a separate state directory.
+For elastic capacity use a dedicated private `s3://bucket/prefix` as the store. Supply the server with the [SDK and scoped storage permissions](TEST-LAB.md#a-real-bucket-and-two-clients). Validate exact ranges, missing keys and conditional puts on your actual service first. Every stored version can incur storage, request and transfer charges. Aggregate capacity depends on that provider. Use a plain path for local storage. URI forms such as `file://` are rejected. Staging is bound to the local path or the SDK’s resolved endpoint, bucket and prefix. Changing that identity requires separate state. When upgrading from a build that used the raw S3 URL as its identifier, drain uploads, preserve the old state and start with fresh state.
 
 ## Protocol
 
@@ -31,7 +36,7 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | GET /v1/access | This credential’s write branch and subtree, fork permission, expiry and per-file upload limit. Null branch means read only |
 | GET /v1/branches | List the branch names visible in this workspace |
 | GET /v1/head?ref=main | Resolve to a commit |
-| GET /v1/tree?ref=main | Pin a commit with its flat index. The root is implicit. Each entry contains path, kind, mode, nanosecond mtime and file size if applicable. No file data or chunk lists |
+| GET /v1/tree?ref=main | Pin a commit with its flat index. The root is implicit. Each entry contains path, kind, mode, nanosecond mtime and, for regular files, size and content_id. No file data or chunk lists |
 | GET /v1/log?ref=main&limit=20 | Up to 100 first-parent commits, newest first |
 | HEAD /v1/file?ref=ID&path=PATH | Size, strong ETag and range support, with no body |
 | GET /v1/file?ref=ID&path=PATH | One byte range, verified before responding. Pin the ID returned by tree and keep the ETag stable |
@@ -42,14 +47,16 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | POST /v1/uploads/ID/commit | Send an empty JSON object to verify and publish |
 | DELETE /v1/uploads/ID | Cancel an unpublished stage owned by this credential |
 
+For each regular file, `content_id` is lowercase SHA-256 hex over the ASCII string `astra-content-v1`, a zero byte, and each ordered chunk’s raw 32-byte digest followed by its 8-byte unsigned big-endian length. It excludes path, mode, time and pack location. It identifies chunk sequences, so a different chunking of identical bytes can produce a different ID. It is distinct from the full-file SHA-256 supplied at upload. [Viewing copies](VIDEO-PUBLISH.md) use this field to avoid showing a stale encode after an edit.
+
 The [HTTP range protocol](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) uses inclusive start and end offsets. A successful range returns 206 and an exact Content-Range. A malformed, multiple or unsatisfiable range gets 416 with the object size. A requested transfer over 8 MiB, including an unbounded GET of a large asset, gets 413. The gateway never silently substitutes an entire large file. A single strong If-Match validator protects subsequent reads. Each response carries X-Astra-SHA256 for its body. The meter counts verified file payload bytes handed to the HTTP layer, including buffered responses that a client might cancel. This excludes metadata, TLS, protocol overhead and server-side storage reads. `--trace` logs offsets and sizes, plus native reader I/O totals on reader shutdown.
 
 ## Durability and limits
 
 Each upload has a stable ID derived from its immutable request and credential. Repeat the identical initiation request to obtain the last durable offset or published commit. The stage is private to that credential. Rotating it abandons unfinished stages. Each block reaches disk before SQLite records its end offset. A crash can leave an unacknowledged tail, which the next block overwrites. The server verifies SHA-256 for the complete file and asks the engine to create missing authorized parent folders and put the file in one commit. A stale base returns 409. Never silently republish at a newer base.
 
-A receipt in the commit message permits recovery after losing the response to a successful branch update. On retry the gateway checks the first 64 first-parent commits for the matching direct child of the base and compares the published chunk hashes with the staged bytes. Beyond that history window, inspect the branch manually. A successful receipt persists before staging cleanup. Receipt records and idle uploads expire after 24 hours. Cancellation only removes local staging. It cannot undo a remote publication.
+A receipt in the commit message permits recovery after losing the response to a successful branch update. On retry the gateway checks the first 64 first-parent commits for the matching direct child of the base and compares the published chunk hashes with the staged bytes. Beyond that history window, inspect the branch manually. A successful receipt persists before staging cleanup. Receipt records and idle uploads expire after 24 hours. Cancellation checks attempted publications against the branch before retiring a local stage. A confirmed competing direct child permits the losing worker to discard its stage. An ambiguous history can prevent cancellation. A completed publication survives a failed cleanup. The ledger tracks deferred cleanup and startup refuses unrecognized staged bytes or a missing ledger. Restore the matching database and files together. A failed full-file checksum before publication resets the durable offset to zero.
 
-Defaults allow 32 GiB per file, 64 GiB of reserved staging across 256 unfinished transfers, two simultaneous publications and four pinned readers. Lower `--max-upload-bytes` and `--max-staged-bytes` to fit available disk. Reservations are accounting limits, not preallocated space. Allow room for the complete staged file, store growth, SQLite and temporary objects. Readers index a snapshot in memory. Index and v1 page limits still apply. Use [audit and mirror](WORKFLOWS.md#retain-and-audit-history) for backup and independent recovery checks. Back up the state directory while the service is stopped if you need upload resume across a host loss. Maintain only one writer process per staging directory.
+Defaults allow 32 GiB per file, 64 GiB of reserved staging across 256 unfinished transfers, two simultaneous publications and four pinned readers. Lower `--max-upload-bytes` and `--max-staged-bytes` to fit available disk. Reservations are accounting limits, not preallocated space. Allow room for the complete staged file, store growth, SQLite and temporary objects. Readers index a snapshot in memory. Concurrent first opens of the same commit share a reader. Opening another commit does not hold the reader table lock during storage I/O. Requests by branch always resolve the current head. Index and v1 page limits still apply. Use [audit and mirror](WORKFLOWS.md#retain-and-audit-history) for backup and independent recovery checks. Back up the state directory while the service is stopped if you need upload resume across a host loss. Maintain only one writer process per staging directory.
 
 Run `python3 tests/test_astra_auth.py` and `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_gateway.py` to exercise isolated credentials, range behavior, corrupt data, conflicts, restarts and a lost acknowledgment. Unset DRIFT_BIN for the reference path.

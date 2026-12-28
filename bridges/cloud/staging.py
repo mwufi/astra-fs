@@ -286,7 +286,9 @@ class Staging:
                 raise Error(409, "upload already published")
             if record["attempted"]:
                 spec = Upload.parse(json.loads(record["request"]))
-                receipt = self.origin.recover(spec, key, self.root / key / "data")
+                receipt = self.origin.recover(
+                    spec, key, self.root / key / "data", cancelling=True
+                )
                 if receipt:
                     self._complete(key, receipt)
                     raise Error(409, "upload already published")

@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import Future
 from dataclasses import dataclass
 
 from bridges.mount import Engine, Snapshot, revision_id
@@ -195,36 +196,58 @@ class Origin:
             return revision_id(self.engine.run("fork", "--", base, branch))
         return self.repo.fork(base, branch)
 
+    def _open_view(self, pin):
+        if self.engine:
+            try:
+                return Snapshot(self.engine, pin, stats=self.stats)
+            except OSError:
+                # Translate a missing commit to 404 without requiring a
+                # duplicate descriptor GET before every native reader.
+                self.repo.snapshot(pin)
+                raise
+        view = self.repo.snapshot(pin)
+        _ = view.entries
+        return view
+
     @contextlib.contextmanager
     def view(self, ref):
-        """Lease a reader. Never evict a reader with a request in flight."""
-        pin = self.resolve(ref)
+        """Resolve mutable refs anew. Coalesce cold opens only for the same pin."""
+        pin = ref if ID.fullmatch(ref) else self.repo.head(branch_name(ref))[0]
+        retired = None
         with self._lock:
-            if pin not in self._views:
+            opening = pin not in self._views
+            if opening:
                 if len(self._views) >= self.limit:
                     idle = next((k for k, (_, n) in self._views.items() if n == 0), None)
                     if idle is None:
                         raise Error(503, "all snapshot readers busy", **{"Retry-After": "1"})
-                    _close(self._views.pop(idle)[0])
-                if self.engine:
-                    view = Snapshot(self.engine, pin, stats=self.stats)
-                else:
-                    view = self.repo.snapshot(pin)
-                    _ = view.entries
-                self._views[pin] = (view, 0)
-            view, n = self._views[pin]
-            self._views[pin] = (view, n + 1)
+                    retired = self._views.pop(idle)[0].result()
+                self._views[pin] = (Future(), 0)
+            future, n = self._views[pin]
+            self._views[pin] = (future, n + 1)
             self._views.move_to_end(pin)
         try:
-            yield view
+            if opening:
+                try:
+                    if retired is not None:
+                        _close(retired)
+                    future.set_result(self._open_view(pin))
+                except BaseException as exc:
+                    future.set_exception(exc)
+                    raise
+            yield future.result()
         finally:
             with self._lock:
-                self._views[pin] = (view, self._views[pin][1] - 1)
+                remaining = self._views[pin][1] - 1
+                if remaining == 0 and future.exception() is not None:
+                    del self._views[pin]
+                else:
+                    self._views[pin] = (future, remaining)
 
     def close(self):
         with self._lock:
-            for view, _ in self._views.values():
-                _close(view)
+            for future, _ in self._views.values():
+                _close(future.result())
             self._views.clear()
 
     def tree(self, ref):
@@ -260,7 +283,7 @@ class Origin:
         ops.append({"op": "put", "path": spec.path, "source": "data"})
         return ops
 
-    def recover(self, spec, upload_id, data):
+    def recover(self, spec, upload_id, data, *, cancelling=False):
         """Check for a publication that outlived its receipt, including a lost CAS ACK."""
         tip = self.repo.head(spec.branch)[0]
         if tip == spec.base:
@@ -269,6 +292,11 @@ class Origin:
             candidate = self.repo.snapshot(tip)
             desc = candidate.commit
             if desc["parents"] == [spec.base]:
+                # A competing direct child won this conditional write. A
+                # retry must fail, but the owner may discard the losing stage.
+                # Never treat a mismatch within our own receipt as a loss.
+                if cancelling and desc["message"] != spec.receipt_message(upload_id):
+                    return None
                 if desc["message"] == spec.receipt_message(upload_id):
                     entry = candidate.entry(spec.path)
                     if entry.get("kind") == "file" and entry["size"] == spec.size:

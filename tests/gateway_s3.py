@@ -336,6 +336,7 @@ def exercise(root, binary, meter, s3):
         meter.take()
         segment = cli(*request, actor="viewer").stdout
         seek = check_seek(meter.take(), keys[-1])
+        require(seek["s3_commit_gets"] == 1, "read the immutable descriptor twice")
         with source.open("rb") as inp:
             inp.seek(START)
             require(segment == inp.read(LENGTH), "cold segment differs from the source")
@@ -345,6 +346,9 @@ def exercise(root, binary, meter, s3):
             "gateway overfetched",
         )
         meter.take()
+        repeated = cli(*request, actor="viewer").stdout
+        require(repeated == segment, "repeated read changed the pinned bytes")
+        require(all(e.key.startswith("packs/") for e in meter.take()), "warm seek fetched metadata")
         require(cli(*publish).stdout.decode().strip() == pin, "receipt changed after restart")
         require(
             not meter.take() and not json.loads(cli("meter").stdout)["upload_bytes"],
