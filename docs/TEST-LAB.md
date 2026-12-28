@@ -2,6 +2,8 @@
 
 Use an empty [default sandbox](https://docs.boat.dev/machines) with x86-64 Linux, unprivileged user namespaces and a working [FUSE device](https://www.kernel.org/doc/html/latest/filesystems/fuse/fuse.html). One guest covers the engine, adapters, mounted applications and fault injection. A second guest adds independent clients, cross-machine races and conflict recovery.
 
+Use the separate [Mac media lab](CLOUD-VIDEO.md#reproduce) to generate a 2 GiB movie, publish it with a scoped worker, audit the backup and seek to two exact frames in the original and the viewing copy. It runs on one disposable Boat guest with a Mac as the viewer.
+
 ## Run a trusted commit from the controller
 
 Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-reference) on the controller. Commit any changes to a local review branch first. The controller sends only the Git archive of the specified revision. The guest receives neither the controller's checkout nor its Boat credentials.
@@ -70,6 +72,7 @@ Use Ubuntu 24.04 with Python 3.11 or newer and SQLite support. The disk exhausti
 | Stage | Evidence of success |
 | --- | --- |
 | Native build and compatibility | Blood tests pass, two codecs read each other's snapshots, one of eight publishers wins and seven stale updates fail |
+| Gateway | Scoped HTTP operations, restart and conflict recovery, sparse client, S3 ranges, conditional write preflight and independent offline restore |
 | Agent coordination | Competing scoped plans, stale edits, cursor paging, batch publication, cold history checks, audit, mirror and compiled output agree |
 | MCP | Real stdio calls on a fixed branch and subtree, binary writes, stale conflicts and an independent Moto-backed checkout |
 | Storage failures | A full tmpfs, interrupted uploads, service delays, HTTP 503, lost responses and a write between ETag read and publication leave acknowledged data readable |

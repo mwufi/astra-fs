@@ -2,6 +2,8 @@
 
 Tide is an original, silent 1280 × 720 H.264 MP4. Its moving sun, layered hills, water and changing sky are drawn in [Python](../scripts/media_lab/scene.py). A seeded [temporal noise filter](https://ffmpeg.org/ffmpeg-filters.html#noise) adds fine grain so even a short clip contains substantial encoded picture data. The row of lights along the bottom shows the zero-based frame number in binary, least significant bit on the left.
 
+See the [remote playback results and reproduction steps](CLOUD-VIDEO.md) for a complete agent-to-Mac run on Boat. The short sample below exercises the same player locally.
+
 ## Personal workspace preview
 
 Run [sample.py](../scripts/media_lab/sample.py) with Python 3.10 or later and FFmpeg 5.1 or later with libx264. Give it an unused output path.

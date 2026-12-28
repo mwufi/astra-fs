@@ -4,6 +4,8 @@ Research and implementation notes, 28 December 2026. The [original design study]
 
 **Astra is a branchable, object-backed workspace for tools.** A coordinator pins the inputs to a task. Agents explore independent changes through ordinary files or MCP. The coordinator can reject all attempts, promote a single answer, or assemble several proposals, test them together and publish exactly those bytes. A pinned input stays reproducible when another machine advances a branch.
 
+The [Mac streaming study](research/MAC-STREAMING.md) applies that model to movies, Finder and remote storage. The [live trial](CLOUD-VIDEO.md) compares exact frame seeks on a 2.15 GB source and an optional lower-bitrate version.
+
 That model works for code, simulations and scenes. Three different needs can arise in the same agent run.
 
 | Need | What the agent should get | Boundary today |

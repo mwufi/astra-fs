@@ -1,0 +1,71 @@
+# A 2.15 GB render, a remote seek and a cold restore
+
+A worker on a disposable x86-64 Linux [Boat guest](TEST-LAB.md) generated a real H.264 movie and published it on a new branch. A Mac opened the remote file through a private tunnel and displayed a frame 145.84 seconds into the original after receiving **2,097,152 video bytes**. The complete original was **2,154,238,612 bytes**. The only full-file copies in the cloud test were on the guest.
+
+[Install the Mac app](MAC.md) · [Publish a video](VIDEO-PUBLISH.md) · [Range loader](PLAYBACK.md) · [Design and alternatives](research/MAC-STREAMING.md)
+
+## What was tested
+
+```text
+Boat guest                                                 macOS
+render → scoped Python client → private gateway  ← ranges →  Astra FS
+                                     ↓                       ↳ AVFoundation
+                                Blood engine                 ↳ Finder links
+                                     ↓
+                       VersityGW on disposable storage
+```
+
+The gateway owned the storage credentials. The separate agent process had a short-lived grant to fork and publish to `media` under `Movies`. It created a metadata-only clone, published the source and replayed its acknowledgement. The viewer received a read-only token. This setup tests the clients and data path. It does not isolate an untrusted worker from an administrator on the same host. On a real deployment, keep the worker on a separate machine.
+
+[Tide](MEDIA-LAB.md) is a generated, silent 1280 × 720 movie at 25 fps. Individual frames carry a binary pattern of lights. The Mac proof decodes the marker from the player’s displayed image and compares it against the source frame number. A separate image-generator proof compares a color sample and an exact requested time. The byte position of the late sample exceeds the 2 GiB boundary. The guest verifies history, restores the original on a cold path, compares it byte for byte, and records SHA-256. A fresh reader starts before the Mac test.
+
+## Initial direct playback
+
+The [first successful media lab](https://github.com/mwufi/astra-fs/commit/2584356b9a96983d6621c6cf5ea54437f2ff98e9) used Blood 0.0.25 and VersityGW 1.12.0. The original SHA-256 was `1361e26cd44fb61dfb1cde3b9b2f1ae9fa14f5fc4ed4b27f74b36f056c7e508b`. This run had no lower-bitrate copy.
+
+| Measurement | Body bytes received | Result |
+| --- | ---: | --- |
+| Cold image generator, 145.84 s | 1,441,792 | Three 206 responses, 0.067% of the file |
+| AVPlayer, paused open | 786,432 | No full-file request |
+| Same player, jump to 145.84 s | 2,097,152 | Frame 3,646 displayed |
+| Same player, jump to 72.96 s | 5,242,880 | Frame 1,824 displayed |
+| Same player, one second of playback | 17,006,017 | 7.53 seconds of wall time |
+| Separate manual app open, jump to 145.84 s | 2,097,152 | Decoded frame and byte counter visible |
+| Separate open through Finder, jump to 72.96 s | 3,932,160 | Finder opened the small link in Astra |
+
+Rows for the same player show cumulative counts. Each separate open starts with a fresh loader. The large original has a picture bitrate near 118 Mbps, well above the sustained throughput observed through this tunnel. The direct seek worked, but playback stalled. That result motivated the optional viewing copy.
+
+The meter counts verified media payload handed to HTTP. A viewer can cancel after the gateway has prepared the full response, so bytes received may be smaller. Both counts exclude protocol overhead, branch and metadata queries, and data fetched by the engine to verify storage frames. The test never counts the guest’s restore as Mac traffic.
+
+## Two qualities and an offline restore
+
+The [second run](https://github.com/mwufi/astra-fs/commit/5f332326ca755a638f44a8b95efa1001c06c2273) used the same source SHA-256. The worker replayed the upload and published a compact MP4 in a second commit. The meter recorded **2,172,986,806 upload bytes** in total, exactly one original and one 18,748,194-byte preview. The replay added zero payload. The gateway started a fresh reader before playback.
+
+| Check | Original video bytes received | Preview video bytes received |
+| --- | ---: | ---: |
+| Paused open | 786,432 | 131,072 |
+| Seek to 145.84 s, verify frame 3,646 | 2,097,152 | 267,042 |
+| Seek to 72.96 s, verify frame 1,824 | 5,242,880 | 529,186 |
+| Play from that position | 17,006,017 after 1.01 s | 1,184,546 after 5.01 s |
+
+Each column is one AVPlayer session with cumulative counts. The original took 7.05 wall seconds for that playback interval, with a 6.04-second pause. **The preview played five seconds in 5.19 wall seconds with no restarts.** Its longest observed pause was 0.19 seconds. Opening, seeking twice and playing that segment used 0.055% of the source size. A separate cold image-generator request at 145.84 seconds again received 1,441,792 bytes in three partial responses.
+
+A separate pass used the [installed universal Mac app](https://github.com/mwufi/astra-fs/commit/cb15c36e564f1339451e2a47da90abf65f2fb37b) on Apple silicon. From empty `main`, opening the agent link to the pinned movie on `media` at 72.96 seconds received 393,216 video bytes. Selecting **Original** kept the timestamp and brought the counter to 4,325,376. Jumping to 145.84 brought it to 5,636,096. Switching back to **Preview** preserved the playhead at 145.84 and brought it to 5,903,138. **Return to latest** restored the empty main view. These are readings from the app. The automated checks above independently inspect frame pixels.
+
+The [offline restore](BACKUPS.md) recovered two branches and three commits into a fresh directory. The vault contained 746 packs and three pages, with 2,174,503,526 object bytes in total. The recovered workspace passed native audit and a full hash comparison of the movie without access to the object store. The disposable guest was stopped. The [measurements](benchmarks/cloud-video-05.json) include the exact source and engine digests, transport counts and timings. The largest gateway media response across all sessions in this run was 786,432 bytes.
+
+## Reproduce
+
+From a clean trusted checkout on a Mac with the [Boat prerequisites](TEST-LAB.md), Xcode command-line tools and Python 3.10+, run the following. **This starts one billable disposable guest** with a one-hour lifetime, no inherited controller credentials, no public listener and no snapshots. The lab stops its guest on exit. Check `boat list` after interruptions.
+
+```sh
+python3 scripts/boat-media-lab.py --revision "$(git rev-parse HEAD)" --new 1 --recovery
+```
+
+The controller checks the Git archive, builds Blood, installs FFmpeg in the guest, and compares source, stored and restored data. It asks the worker to publish both files, then seeks in each from macOS. With `--recovery` it also [backs up both branches](BACKUPS.md), restores to a fresh directory without storage credentials, audits with Blood and hashes the full movie from that local copy. The extra verification needs space for two more copies in the disposable guest.
+
+Use `--mib 64` for a shorter smoke test. It does not establish behavior across 2 GiB. Add `--inspect 300` to try the desktop app during a five-minute private inspection interval. The controller prints a loopback address, temporary token file location and agent link. Choose the file in the app, open the link with ⌘L, and eject and disconnect before the guest stops. Create the indicated `finish` marker to end the interval early. Only the controller's temporary directory holds the viewer token. Do not publish private lab logs.
+
+The controller stores `summary.json` and individual proofs in its own directory under `test-results/`. The large run requires a cold late decode below 1% of the file, two original seeks plus playback below 10%, individual responses at most 1 MiB and no whole-file response. The preview must display the same two frame IDs, play five seconds within 6.25 seconds, and transfer less than 1% of the original. These are regression thresholds for this fixture and network. A different codec, keyframe interval, file size or network changes the result.
+
+This lab validates a disposable, disk-backed S3-compatible service. It does not demonstrate availability, billing, quotas or durability for a production provider. Authenticate to your private gateway for persistent storage. The operator must arrange independent backups and test a restore.

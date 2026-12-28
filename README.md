@@ -2,7 +2,11 @@
 
 **Branchable workspaces for agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
 
-Astra FS 0.4.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
+**Publish from a worker and watch on a Mac.** [Install the Mac app](docs/MAC.md) to browse a snapshot, open a file from Finder, or follow a link to a timestamp. A [Python client](docs/CLOUD-CLI.md) gives cloud agents Git-like commands for a [private gateway](docs/GATEWAY.md). The [video publisher](docs/VIDEO-PUBLISH.md) can attach a compact streaming copy. In a [live Boat test](docs/CLOUD-VIDEO.md), the Mac app displayed a frame near the end of a 2.15 GB original after receiving 2.1 MB of video data.
+
+For the current review build, clone `codex/agent-filesystem`. Start with the app’s **Open local workspace** to try a 24-second sample. For remote storage, [operate the gateway](docs/GATEWAY-OPS.md) against a durable directory or dedicated S3-compatible prefix. Your provider sets capacity and prices. This build targets trusted teams and requires [independent backups](docs/BACKUPS.md). The lab VMs are temporary.
+
+Astra FS 0.5.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
 [Research](docs/RESEARCH.md) · [Run a sparse task](docs/TASKS.md) · [Agent workflow](docs/WORKFLOWS.md) · [Combined review](docs/REVIEW.md) · [Blender and large assets](docs/ASSETS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
 
@@ -18,12 +22,27 @@ Astra FS 0.4.0 uses the `drift` CLI and DriftFS v1 storage format. The native cl
 | Catch up after being offline | Page through `changes REV --since ID` and inspect the net changes. |
 | Validate and preserve the result | Use `verify REV --history`, `mirror REV DEST` and `audit --inventory`. |
 
+## Publish a video from an agent
+
+On the worker, supply `ASTRA_URL`, `ASTRA_TOKEN_FILE` and `ASTRA_BRANCH` for an existing [scoped branch](docs/GATEWAY-AUTH.md). Use Python 3.10+ and FFmpeg with libx264 for the optional viewing copy. Capture the base before the render starts.
+
+```sh
+set -eu
+base=$(python3 scripts/astra.py head)
+python3 scripts/astra.py clone job --ref "$base"
+# Render and close render.mp4 here. The clone contains only metadata.
+tip=$(python3 scripts/astra_video.py render.mp4 videos/shot.mp4 --base-from job)
+python3 scripts/astra.py link videos/shot.mp4 --ref "$tip" --at 12.50
+```
+
+Open the resulting link in Astra FS with **⌘L**. The Mac must have its own access to that workspace. Choose **Preview** or **Original** to inspect the same moment. See [how the player reads ranges](docs/research/MAC-STREAMING.md), [the cloud trial](docs/CLOUD-VIDEO.md) and [Linux verification](docs/RESULTS.md). For a single unmodified upload use `astra.py push` in place of `astra_video.py`. The `drift` commands below are the native client for trusted hosts with direct storage access.
+
 ## Build and run
 
 The tested configuration is x86-64 Linux with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
 
 ```sh
-# From the root of the 0.4.0 source checkout
+# From the root of the 0.5.0 source checkout
 blood --version
 blood check
 blood test --release --engine native
@@ -55,6 +74,10 @@ Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptograph
 | store/*.blood | Local object operations, durable ref replacement, process transport |
 | engine_tests.blood | End-to-end native test with a fork, a stale edit and a restore |
 | store/s3_bridge.py | Optional S3 SDK worker and conditional branch updates |
+| bridges/cloud/, scripts/astra_gateway.py | Authenticated HTTP ranges, durable upload receipts and native publication |
+| scripts/astra.py, scripts/astra_video.py | Remote agent operations, pinned viewer links and optional video encoding |
+| mac/ | Native Swift desktop, read-only Finder helper, range loader and installer |
+| deploy/gateway/, scripts/astra_backup.py | Private TLS gateway deployment, backup, verification and restore |
 | bridges/mount.py | Optional FUSE adapter, pinned Blood reader and local writable overlay |
 | bridges/agent_mcp.py | Optional stdio MCP adapter with a fixed branch and optional subtree |
 | reference/driftfs/ | Python v1 compatibility oracle, SDK adapter and FUSE operations |
@@ -176,6 +199,7 @@ The [asset guide](docs/ASSETS.md#reproduce-the-measurements) describes the optio
 | `DRIFT_TEST_FUSE=1` | Linux FUSE 3, `/dev/fuse`, fusermount3, mfusepy, Git, sed and Python SQLite support |
 | `DRIFT_TEST_MOTO=1` | boto3 and moto[server] for S3 and HTTP fault tests |
 | `DRIFT_TEST_DISK=1` | Unprivileged user and mount namespaces for a disposable 2 MiB tmpfs |
+| `DRIFT_TEST_VIDEO=1` | FFmpeg with libx264, AAC and fd protocol plus FFprobe |
 | `DRIFT_TEST_MCP=1` | Python 3.11+ and `bridges/requirements-mcp.txt` |
 
 Combine all four for the full guest suite. The [Boat lab guide](docs/TEST-LAB.md) includes a pinned controller that runs the tests on two guests and races clients over private forwards against an independent disk-backed S3 gateway.

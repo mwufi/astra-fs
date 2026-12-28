@@ -1,0 +1,155 @@
+{
+  "revision": "5f332326ca755a638f44a8b95efa1001c06c2273",
+  "archive_sha256": "54c31d772e4d793507f1b9a554b0602c8294a62e4c8d90ccf9e39a882be4fc15",
+  "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+  "verified_source_sha256": "1361e26cd44fb61dfb1cde3b9b2f1ae9fa14f5fc4ed4b27f74b36f056c7e508b",
+  "source_bytes": 2154238612,
+  "coded_video_bytes": 2154190480,
+  "preview_bytes": 18748194,
+  "upload": {
+    "file_bytes": 0,
+    "ranges": 0,
+    "upload_bytes": 2154238612,
+    "whole_files": 0
+  },
+  "upload_with_preview": {
+    "file_bytes": 0,
+    "ranges": 0,
+    "upload_bytes": 2172986806,
+    "whole_files": 0
+  },
+  "offline_restore": {
+    "action": "restore",
+    "branches": 2,
+    "commits": 3,
+    "manifest_sha256": "69435692a49b29f21393b52ce7d3336e3a7bf462c4e3746fd39c6beb50f51837",
+    "native_audit": true,
+    "object_bytes": 2174503526,
+    "packs": 746,
+    "pages": 3
+  },
+  "measured": {
+    "decode": {
+      "bytesReceived": 1441792,
+      "frames": [
+        {
+          "actualSeconds": 145.84,
+          "bytesReceived": 1441792,
+          "centerRGB": [
+            200,
+            99,
+            140
+          ],
+          "height": 360,
+          "requestedSeconds": 145.84,
+          "thumbnailSHA256": "85dc6a4571c5229e48167cc2bfb9d86c6b994e4867a5fb9157ad8f4e7df339fd",
+          "width": 640
+        }
+      ],
+      "size": 2154238612,
+      "gatewayBytes": 1441792,
+      "requests": 3,
+      "elapsed": 2.379
+    },
+    "seek": {
+      "bytesReceived": 17006017,
+      "maxPause": 6.038929083326366,
+      "openBytes": 786432,
+      "playbackElapsed": 7.045606791623868,
+      "playedSeconds": 1.0103850410000064,
+      "quality": "original",
+      "restarts": 0,
+      "seeks": [
+        {
+          "bytesReceived": 2097152,
+          "elapsed": 0.5941631666501053,
+          "frame": 3646,
+          "name": "late",
+          "seconds": 145.84
+        },
+        {
+          "bytesReceived": 5242880,
+          "elapsed": 1.6262811250053346,
+          "frame": 1824,
+          "name": "middle",
+          "seconds": 72.96
+        }
+      ],
+      "size": 2154238612,
+      "gatewayBytes": 17039360,
+      "requests": 29,
+      "elapsed": 11.04
+    },
+    "preview": {
+      "bytesReceived": 1184546,
+      "maxPause": 0.1899039166746661,
+      "openBytes": 131072,
+      "playbackElapsed": 5.186714250012301,
+      "playedSeconds": 5.008118625000009,
+      "quality": "preview",
+      "restarts": 0,
+      "seeks": [
+        {
+          "bytesReceived": 267042,
+          "elapsed": 0.3506097916397266,
+          "frame": 3646,
+          "name": "late",
+          "seconds": 145.84
+        },
+        {
+          "bytesReceived": 529186,
+          "elapsed": 0.6798596666776575,
+          "frame": 1824,
+          "name": "middle",
+          "seconds": 72.96
+        }
+      ],
+      "size": 18748194,
+      "gatewayBytes": 1184546,
+      "requests": 10,
+      "elapsed": 8.102
+    }
+  },
+  "including_inspection": {
+    "file_bytes": 25568836,
+    "requests": 57,
+    "max_offset": 2152595456,
+    "largest_response": 786432,
+    "native_get_bytes": 31235269
+  },
+  "stopped": true,
+  "installed_app": {
+    "revision": "cb15c36e564f1339451e2a47da90abf65f2fb37b",
+    "architecture": "arm64",
+    "method": "Read cumulative video bytes from the installed app after each action via macOS Accessibility",
+    "initial_branch": "main",
+    "target_branch": "media",
+    "actions": [
+      {
+        "action": "open agent link",
+        "quality": "preview",
+        "seconds": 72.96,
+        "bytesReceived": 393216
+      },
+      {
+        "action": "switch quality",
+        "quality": "original",
+        "seconds": 72.96,
+        "bytesReceived": 4325376
+      },
+      {
+        "action": "seek",
+        "quality": "original",
+        "seconds": 145.84,
+        "bytesReceived": 5636096
+      },
+      {
+        "action": "switch quality",
+        "quality": "preview",
+        "seconds": 145.84,
+        "bytesReceived": 5903138
+      }
+    ],
+    "returned_to_main": true
+  }
+}

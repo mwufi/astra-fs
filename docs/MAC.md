@@ -1,0 +1,59 @@
+# Watch an agent’s render on a Mac
+
+An agent publishes its movie once. Astra FS can jump to a frame by requesting the container index and nearby samples. The Mac keeps a small range cache in memory. A separate **Download** action saves the complete original. See the [cloud trial and exact byte counts](CLOUD-VIDEO.md).
+
+## Install and try it
+
+Use macOS 14 or newer. Build a local disk image from trusted sources or use the one you built on this Mac. The universal build below includes the Finder helper and a personal workspace with a 24-second sample. Building that sample requires Python 3.10+, FFmpeg with libx264, and FFprobe.
+
+```sh
+git clone --branch codex/agent-filesystem --single-branch https://github.com/mwufi/astra-fs.git
+cd astra-fs
+out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
+mac/build.sh --output "$out" --universal --with-finder --with-workspace
+(cd "$out" && shasum -a 256 -c Astra-FS-0.5.0-universal.dmg.sha256)
+open "$out/Astra-FS-0.5.0-universal.dmg"
+```
+
+1. Drag **Astra FS** to Applications, then eject the disk image. For a single user, copy it to `~/Applications`. The local build is ad hoc signed. Follow [distribution requirements](MAC-BUILD.md) before delivering downloads to other Macs.
+2. Launch **Astra FS** and choose **Open local workspace**. Select **Videos → Tide.mp4**, type `0:18`, and press **Go**. Watch **received** change. It counts video body bytes in the current viewer, including repeats, across quality switches. It excludes TLS, headers, metadata, and server storage reads.
+3. For a local agent test, choose **Workspace details → Copy agent setup**. Run the commands in a trusted shell on this Mac while the app is connected. They supply the local endpoint, exact commit, path to the private worker token and, when browsing a live branch, the branch name. For another computer use the remote instructions below.
+
+[On My Mac](../mac/Local/README.md) stores versions under `~/Library/Application Support/Astra FS/Local` on this Mac. The optional helper needs Python 3.10+ from Homebrew or python.org. Remote access needs only the app and a reachable gateway. A Mac with no local Python can browse a remote workspace, preview and transfer files.
+
+## Connect to remote storage
+
+Use one [private gateway](GATEWAY.md) per read audience. A trusted operator runs it on Linux with the Blood executable and a dedicated durable directory or private S3-compatible prefix. The storage provider sets capacity, availability and charges. The [operations guide](GATEWAY-OPS.md) covers the TLS proxy, service identities and upload disk. Budget for old commits and backups as well as the visible version. Data and agent access disappear when a disposable lab machine is stopped.
+
+Use separate [credentials](GATEWAY-AUTH.md) for the viewer and each worker. A writer is restricted by branch and optionally directory. **Every token can read the whole workspace and history.** The bucket keys stay on the server. Never share your Mac token with a worker.
+
+- Enter the HTTPS gateway origin, choose a private viewer token file, set the branch and connect. Plain HTTP is restricted to loopback for private tunnels. An agent and a viewer can use different tunnel ports. A loopback address only identifies the machine where that tunnel is open.
+- **Remember in Keychain** is optional for HTTPS. It uses the [macOS Keychain](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain). Remove a saved credential with **Forget**. Revoke the grant on the server to invalidate it across devices.
+- Choose **Refresh Branch** (⌘R) after publication. Browse older versions in **Version History**. A pinned version stays read-only. Use **Return to latest** to rejoin the current branch.
+
+## Open a specific moment
+
+Give the worker [the Python client](CLOUD-CLI.md) and [the video publisher](VIDEO-PUBLISH.md). Keep both scripts together. In the worker’s shell, supply `ASTRA_URL`, `ASTRA_TOKEN_FILE` and `ASTRA_BRANCH` for an existing branch with permission to write under `Movies`.
+
+```sh
+set -eu
+base=$(python3 scripts/astra.py head)
+# Render to a closed, self-contained local movie before the next command.
+tip=$(python3 scripts/astra_video.py render.mp4 Movies/shot.mp4 \
+    --base "$base" -m "Render shot")
+python3 scripts/astra.py link Movies/shot.mp4 --ref "$tip" --at 72.96
+```
+
+The last command makes a link for 1:12.96. Choose a time within the movie. It sends no media to the worker. The link contains the original path, exact immutable commit and timestamp. It includes no server address or credential. Share it only with people who may see that metadata.
+
+1. Click the `astrafs://` link or paste it via **Open Agent Link** (⌘L). If disconnected, first connect to the workspace. Review the name and time, then choose **Open Version**. The app resolves the commit solely through your current gateway.
+2. **Preview** opens the matching lower-bitrate H.264 copy when present. Switch to **Original** to inspect the source at the same time. **Download** on the original’s page always saves the source. A worker can also publish the original alone with `astra.py push`. That file streams directly if the Mac supports its codec.
+3. Enter seconds, `m:ss.s` or `h:mm:ss.s` and choose **Go**. Use **Copy link to this time** to get another pinned link. A later overwrite on the branch cannot retarget it.
+
+## Use Finder carefully
+
+**Open in Finder** mounts the current version as a [read-only WebDAV volume](FINDER.md) using the built-in macOS client. It keeps movies and files over 8 MiB behind small `.astrafile` documents. Opening one on the active volume returns to Astra. Other applications may read smaller files in full. Ejecting the volume, refreshing to a different version or disconnecting invalidates its links. Use agent links for durable references.
+
+Finder cannot save a replacement to this volume. Upload a new file via the app or publish a replacement with the CLI. Pin the expected base and recheck the branch after an interrupted upload. The [gateway](GATEWAY.md) limits each upload to 32 GiB by default. Its staging budget and the v1 metadata limits apply independently.
+
+Seeking works best with indexed MP4, M4V and MOV files and short keyframe intervals. A slow link can stall a high-bitrate original. Long keyframe gaps, small files or playing through a movie can transfer most or all of it. For large non-media files, Astra’s byte inspector reads 256 bytes at a chosen offset. See [the engineering notes](research/MAC-STREAMING.md) for other clients and their limits.
