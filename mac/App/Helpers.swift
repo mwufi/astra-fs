@@ -155,7 +155,27 @@ func clipboard(_ value: String) {
     NSPasteboard.general.setString(value, forType: .string)
 }
 
-func quoted(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+struct LocalAgent {
+    let home: URL
+    let python: URL
+    let client: URL
+}
+
+func agentCommands(url: URL, commit: String, branch: String?, local: LocalAgent?) -> String {
+    func quoted(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    // The shell might still contain credentials and a branch for a different workspace.
+    var commands = ["unset ASTRA_TOKEN_FILE ASTRA_BRANCH",
+                    "export ASTRA_URL=\(quoted(url.absoluteString))",
+                    "export ASTRA_PIN=\(quoted(commit))"]
+    if let branch { commands.append("export ASTRA_BRANCH=\(quoted(branch))") }
+    if let local {
+        let name = branch == nil ? "viewer.token" : "agent.token"
+        let file = local.home.appendingPathComponent("access").appendingPathComponent(name)
+        commands.append("export ASTRA_TOKEN_FILE=\(quoted(file.path))")
+        commands.append("\(quoted(local.python.path)) -I -B \(quoted(local.client.path)) ls --ref \"$ASTRA_PIN\"")
+    }
+    return commands.joined(separator: " &&\n")
+}
 
 func fileBytes(_ value: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: value, countStyle: .file)

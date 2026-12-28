@@ -37,6 +37,22 @@ struct WorkspaceAPIChecks {
     static let block: Int64 = 8 << 20
 
     static func validation() async throws {
+        let remote = URL(string: "https://render.example.invalid")!
+        let setup = agentCommands(url: remote, commit: pin, branch: nil, local: nil)
+        try check(setup == "unset ASTRA_TOKEN_FILE ASTRA_BRANCH &&\nexport ASTRA_URL='https://render.example.invalid' &&\nexport ASTRA_PIN='\(pin)'",
+                  "remote pinned setup must clear previous grants and avoid a request")
+        let current = agentCommands(url: remote, commit: pin, branch: "daily", local: nil)
+        try check(current == setup + " &&\nexport ASTRA_BRANCH='daily'", "remote branch setup")
+        let worker = LocalAgent(home: local("/home/Pat's Files"), python: local("/usr/bin/python3"),
+                                client: local("/app/scripts/astra.py"))
+        let loopback = URL(string: "http://127.0.0.1:8080")!
+        let history = agentCommands(url: loopback, commit: pin, branch: nil, local: worker)
+        try check(history.contains("export ASTRA_TOKEN_FILE='/home/Pat'\\''s Files/access/viewer.token'") &&
+                  !history.contains("agent.token") && !history.contains("export ASTRA_BRANCH"),
+                  "pinned local setup selects the viewer and quotes paths")
+        let live = agentCommands(url: loopback, commit: pin, branch: "main", local: worker)
+        try check(live.contains("export ASTRA_BRANCH='main'") && live.contains("access/agent.token'") &&
+                  live.hasSuffix("ls --ref \"$ASTRA_PIN\""), "local setup binds the branch and commit")
         try check(validID(pin) && !validID(pin.uppercased()) && !validID(pin + "1"), "ID syntax")
         try check(validBranch("edit-4.1_rc") && !validBranch(pin) && !validBranch("main\n"), "branch syntax")
         for value in ["", ".", "..", "a/../b", "dir//file", "/abs", "a/", "a\0", String(repeating: "é", count: 128)] {

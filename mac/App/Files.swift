@@ -261,7 +261,7 @@ struct ConnectionInfo: View {
             if model.localMode {
                 Text("This workspace uses local storage. Agents on this Mac can connect while the workspace is open.")
             } else {
-                Text("Set ASTRA_TOKEN_FILE to the agent’s own private token file. Copied commands pin the version shown above.")
+                Text("Paste the setup first. It clears any previous token path and pins this version. Then set ASTRA_TOKEN_FILE to the agent’s own private token file.")
                 if let host = model.api?.origin.url.host?.lowercased(),
                    ["127.0.0.1", "localhost", "[::1]", "::1"].contains(host) {
                     Text("This address works only on this Mac. A remote agent needs its own tunnel or HTTPS address.")

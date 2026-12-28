@@ -17,7 +17,7 @@ open "$out/Astra-FS-0.5.0-universal.dmg"
 
 1. Drag **Astra FS** to Applications, then eject the disk image. For a single user, copy it to `~/Applications`. The local build is ad hoc signed. Follow [distribution requirements](MAC-BUILD.md) before delivering downloads to other Macs.
 2. Launch **Astra FS** and choose **Open local workspace**. Select **Videos → Tide.mp4**, type `0:18`, and press **Go**. Watch **received** change. It counts video body bytes in the current viewer, including repeats, across quality switches. It excludes TLS, headers, metadata, and server storage reads.
-3. For a local agent test, choose **Workspace details → Copy agent setup**. Run the commands in a trusted shell on this Mac while the app is connected. They supply the local endpoint, exact commit, path to the private worker token and, when browsing a live branch, the branch name. For another computer use the remote instructions below.
+3. For a local agent test, choose **Workspace details → Copy agent setup**. Run the commands in a trusted shell on this Mac while the app is connected. They supply the local endpoint and exact commit. A live branch uses the worker token file and sets the branch name. A pinned version uses the read-only viewer token file. For another computer use the remote instructions below.
 
 [On My Mac](../mac/Local/README.md) stores versions under `~/Library/Application Support/Astra FS/Local` on this Mac. The optional helper needs Python 3.10+ from Homebrew or python.org. Remote access needs only the app and a reachable gateway. A Mac with no local Python can browse a remote workspace, preview and transfer files.
 
@@ -28,6 +28,7 @@ Use one [private gateway](GATEWAY.md) per read audience. A trusted operator runs
 Use separate [credentials](GATEWAY-AUTH.md) for the viewer and each worker. A writer is restricted by branch and optionally directory. **Every token can read the whole workspace and history.** The bucket keys stay on the server. Never share your Mac token with a worker.
 
 - Enter the HTTPS gateway origin, choose a private viewer token file, set the branch and connect. Plain HTTP is restricted to loopback for private tunnels. An agent and a viewer can use different tunnel ports. A loopback address only identifies the machine where that tunnel is open.
+- **Copy agent setup** clears the shell’s previous token path and branch, sets the origin and exact commit ID, and sets the branch only for a live view. Paste it in the worker shell before setting `ASTRA_TOKEN_FILE` from its secret manager. Check the origin on that machine, then run `python3 scripts/astra.py ls --ref "$ASTRA_PIN"`. The remote setup makes no requests on its own.
 - **Remember in Keychain** is optional for HTTPS. It uses the [macOS Keychain](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain). Remove a saved credential with **Forget**. Revoke the grant on the server to invalidate it across devices.
 - Choose **Refresh Branch** (⌘R) after publication. Browse older versions in **Version History**. A pinned version stays read-only. Use **Return to latest** to rejoin the current branch.
 
