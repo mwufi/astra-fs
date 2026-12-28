@@ -230,6 +230,9 @@ class AgentClient(unittest.TestCase):
         return run.stdout
 
     def test_refs(self):
+        self.cli("head", "", status=1)
+        self.cli("get", VIDEO, "--ref", "", status=1)
+        self.assertEqual(self.server.calls, [])
         self.assertEqual(self.cli("head").strip().decode(), BASE)
         self.assertEqual(self.cli("fork", "agent").strip().decode(), BASE)
         self.assertEqual(json.loads(self.cli("branches"))["branches"], ["agent", "main"])
@@ -412,6 +415,9 @@ class AgentClient(unittest.TestCase):
                 ASTRA_URL=f"http://127.0.0.1:{server.server_port}",
                 ASTRA_TOKEN_FILE=str(tokens / "agent.token"),
             )
+            grant = json.loads(self.cli("access"))
+            self.assertEqual(grant["branch"], "*")
+            self.assertGreaterEqual(grant["max_upload"], SIZE)
             base = self.cli("head").decode().strip()
             self.cli("fork", "shots", "--base", base)
             self.env["ASTRA_BRANCH"] = "shots"
@@ -424,6 +430,7 @@ class AgentClient(unittest.TestCase):
             self.assertEqual(self.cli("head", "main").decode().strip(), base)
             self.cli("push", self.server.source, TEXT, "--base", base, status=3)
             self.env["ASTRA_TOKEN_FILE"] = str(tokens / "viewer.token")
+            self.assertIsNone(json.loads(self.cli("access"))["branch"])
             self.cli("push", self.server.source, TEXT, status=1)
             self.cli("clone", "clone")
             before = json.loads(self.cli("meter"))

@@ -515,10 +515,8 @@ def run(api, args):
     command = args.action
     if command == "head":
         return api.head(args.ref or args.branch)
-    if command == "branches":
-        return api.json("branches")
-    if command == "meter":
-        return api.json("meter")
+    if command in ("access", "branches", "meter"):
+        return api.json(command)
     if command == "cancel":
         require(re.fullmatch("[a-f0-9]{32}", args.id), "expected a lowercase upload ID")
         _, raw = api.request("DELETE", "uploads/" + args.id)
@@ -567,6 +565,7 @@ def arguments():
         return commands.add_parser(name, help=help_text, allow_abbrev=False)
 
     command("head", "resolve a ref to a commit ID").add_argument("ref", nargs="?")
+    command("access", "inspect this token's grant and the gateway upload limit")
     command("branches", "list branch names")
     command("meter", "show gateway-wide transfer counters")
     command("cancel", "discard an unpublished upload").add_argument("id")
@@ -612,6 +611,8 @@ def main():
     args = arguments()
     try:
         branch(args.branch)
+        if getattr(args, "ref", None) is not None and not COMMIT.fullmatch(args.ref):
+            branch(args.ref)
         with contextlib.closing(
             Gateway(os.getenv("ASTRA_URL"), os.getenv("ASTRA_TOKEN_FILE"))
         ) as api:

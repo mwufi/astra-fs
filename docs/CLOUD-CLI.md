@@ -12,6 +12,7 @@ client="$PWD/scripts/astra.py"
 export ASTRA_URL=https://astra.internal.example:8443
 export ASTRA_TOKEN_FILE=/run/secrets/render-01.token
 
+python3 "$client" access
 base=$(python3 "$client" head main)
 python3 "$client" fork daily-render --base "$base"
 export ASTRA_BRANCH=daily-render
@@ -23,11 +24,11 @@ python3 "$client" ls videos --ref "$tip"
 
 For an existing branch, start with `base=$(python3 "$client" head daily-render)` and skip the fork. Pin the base **before** starting the job. Save it alongside the job configuration. Publishing creates missing parent directories within the grant and adds or replaces one regular file in a single commit. Other paths retain their versions. An agent with no storage credentials can submit the resulting ID for [review and promotion](WORKFLOWS.md).
 
-Give a viewer the commit ID and path. Every valid gateway token can read this workspace's history and files. Use a separate workspace for information the agent must never read.
+Check `access` before a long render. It reports the write branch, subtree, fork permission, expiration and maximum upload size in bytes. A null branch means read-only. Every valid gateway token can read this workspace's history and files. Use a separate workspace for information the agent must never read. Give a viewer the commit ID and path.
 
 ## Read a segment or select inputs
 
-`get` accepts a byte offset and count. This example requests one MiB near the end of a two GB movie. Its output is a binary excerpt. Playback at a time in seconds also requires the container index, nearby keyframe and decoder. The Mac player handles those requests.
+`get` accepts a byte offset and count. This example requests one MiB near the end of a 2 GB movie. Its output is a binary excerpt. Playback at a time in seconds also requires the container index, nearby keyframe and decoder. The Mac player handles those requests.
 
 ```sh
 python3 "$client" meter
@@ -50,7 +51,7 @@ python3 "$client" pull job --only tools/render.py --only assets/sky.exr \
 
 - `--only` selects an exact file or a complete directory subtree. Repeated selections count once. Missing paths and selected symlinks fail before transfer.
 - Exports use private directories and files, without restoring execute bits or timestamps. They refuse to follow symlinks below the destination or replace existing files. Use a trusted local directory on a filesystem supporting hard links. Each complete file becomes visible individually. A failure can leave earlier files and empty directories.
-- Reads pin the commit first and use [HTTP byte ranges](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2) of at most 8 MiB. The client checks the 206 status, exact span, size, commit, strong ETag and SHA-256 for each response. These checks rely on an authenticated gateway. They do not independently prove the storage history to the client.
+- Reads pin the commit first and use [HTTP byte ranges](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2) of at most 8 MiB. The client checks the 206 status, exact span, size, commit, strong ETag and SHA-256 for each response. The gateway supplies the digest and is trusted to verify the origin.
 - `meter` reports gateway-wide payload counters since startup. Isolate other clients when comparing deltas. These counts exclude metadata, transport and the extra bytes needed to verify chunks at the storage service.
 
 ## Recover an interrupted push
@@ -61,7 +62,7 @@ The client hashes a finished regular file in bounded blocks, then streams the mi
 2. If the base is stale, inspect `head` and `log`. Exit code 3 means a conflict or failed precondition. Review the new revision before choosing another base. A fresh push without `--base` uses the head observed at the start of that invocation.
 3. Use `cancel UPLOAD_ID` to discard an abandoned, unpublished transfer with its original credential. Check the branch first when publication might already have happened. A cancellation cannot undo a published commit.
 
-The current gateway expires inactive uploads and receipts after 24 hours. Revoking or rotating the credential also prevents resuming under its old identity. After expiry or an ambiguous outcome, check the destination history for the `Astra-Upload` ID. Storage capacity, upload limits and staging space are separate constraints. A two GB push still sends two GB from the worker to the gateway on the first successful transfer.
+The current gateway expires inactive uploads and receipts after 24 hours. Revoking or rotating the credential also prevents resuming under its old identity. After expiry or an ambiguous outcome, check the destination history for the `Astra-Upload` ID. Storage capacity, upload limits and staging space are separate constraints. A first successful 2 GB push sends 2 GB from the worker to the gateway.
 
 ## Command reference
 
@@ -69,6 +70,7 @@ Use `python3 scripts/astra.py [-b BRANCH] COMMAND`. The branch defaults to `ASTR
 
 | Command | Result |
 | --- | --- |
+| `access` | JSON write grant and maximum upload size |
 | `head [REF]` | Raw commit ID |
 | `branches`, `log [REF] [-n N]` | JSON branch names or first-parent history |
 | `fork NAME [--base ID]` | Create a branch and print its commit ID |
@@ -80,6 +82,6 @@ Use `python3 scripts/astra.py [-b BRANCH] COMMAND`. The branch defaults to `ASTR
 | `push SOURCE PATH [--base ID] [-m MESSAGE]` | Upload or resume one file and print the new ID |
 | `cancel UPLOAD_ID`, `meter` | JSON cancellation status or transfer counters |
 
-Git's [partial clone](https://git-scm.com/docs/git-clone#Documentation/git-clone.txt---filterltfilter-specgt) defers object retrieval. [Sparse checkout](https://git-scm.com/docs/git-sparse-checkout) selects working-tree paths. Astra uses its own HTTP protocol and [DriftFS snapshots](FORMAT.md) for those workflows and for reads inside large files. Tree operations still require the full metadata response. Use the [native Linux client](../README.md#build-and-run) for a mounted workspace, merge, audit or multi-file transaction.
+Git's [partial clone](https://git-scm.com/docs/git-clone) defers object retrieval. [Sparse checkout](https://git-scm.com/docs/git-sparse-checkout) selects working-tree paths. Astra uses its own HTTP protocol and [DriftFS snapshots](FORMAT.md) for those workflows and for reads inside large files. Tree operations still require the full metadata response. Use the [native Linux client](../README.md#build-and-run) for a mounted workspace, merge, audit or multi-file transaction.
 
 Run `python3 tests/test_astra_cli.py` for local HTTP fault tests and a real gateway round trip. Export `DRIFT_BIN` pointing at a built Linux executable to exercise the Blood backend. Otherwise the integration test uses the reference codec.
