@@ -14,7 +14,7 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
-from bridges.cloud.origin import Error, Upload, branch_name, file_path
+from bridges.cloud.origin import Error, NamespaceEdit, Upload, branch_name, file_path
 from bridges.cloud.staging import BLOCK
 from reference.driftfs.layout import encode
 from reference.driftfs.store import Conflict, Missing
@@ -283,6 +283,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not actor.can_fork(branch_name(fields["branch"])):
                     raise Error(403, "branch creation outside grant")
                 return self._json({"commit": origin.fork(**fields)})
+            if route == "/v1/apply":
+                edit = NamespaceEdit.parse(self._body())
+                return self._json({"commit": origin.apply(edit, actor)})
             if route == "/v1/uploads":
                 return self._json(stages.begin(actor, Upload.parse(self._body())))
         match = re.fullmatch(r"/v1/uploads/([a-f0-9]{32})(/commit)?", route)

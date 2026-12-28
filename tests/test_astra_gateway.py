@@ -134,6 +134,192 @@ class GatewayTest(unittest.TestCase):
     def publish(self, spec, data, **kw):
         return self.finish(self.stage(spec, data, **kw), **kw)["commit"]
 
+    def batch(self, base, *ops, branch="main"):
+        return {"branch": branch, "base": base, "message": "Organize 🎬", "ops": list(ops)}
+
+    def test_apply_ordered_batch_preserves_file_pins(self):
+        data = b"asset"
+        base = self.publish(self.spec("inbox/asset", data), data)
+        before = self.json("GET", "/v1/tree")
+        packs = set((self.store / "packs").glob("*/*"))
+        path = "作品/reel/take + #1"
+        batch = self.batch(
+            base,
+            {"op": "mkdir", "path": "作品"},
+            {"op": "rename", "path": "inbox", "to": "作品/reel"},
+            {"op": "rename", "path": "作品/reel/asset", "to": path},
+            {"op": "chmod", "path": path, "mode": 0o600},
+            {"op": "chmod", "path": "作品/reel", "mode": 0o750},
+            {"op": "mkdir", "path": "cache", "mode": 0},
+        )
+        reply = self.json("POST", "/v1/apply", batch)
+        self.assertEqual({"commit"}, reply.keys())
+        pin = reply["commit"]
+        self.assertRegex(pin, "^[a-f0-9]{64}$")
+        self.assertEqual(self.json("GET", "/v1/head"), reply)
+        tip = self.json("GET", "/v1/log?limit=1")["commits"][0]
+        self.assertEqual((tip["parents"], tip["message"]), ([base], batch["message"]))
+        self.request("POST", "/v1/apply", batch, status=409)
+        rows = {e["path"]: e for e in self.json("GET", "/v1/tree")["entries"]}
+        self.assertEqual(
+            {k: e["mode"] for k, e in rows.items()},
+            {"作品": 0o755, "作品/reel": 0o750, path: 0o600, "cache": 0},
+        )
+        self.assertEqual(rows[path]["content_id"], before["entries"][-1]["content_id"])
+        self.assertEqual(packs, set((self.store / "packs").glob("*/*")))
+        remove = self.batch(
+            pin, *({"op": "delete", "path": p} for p in (path, "作品/reel", "作品", "cache"))
+        )
+        self.request("POST", "/v1/apply", remove)
+        self.restart()
+        self.assertEqual([], self.json("GET", "/v1/tree")["entries"])
+        self.assertEqual(before, self.json("GET", "/v1/tree?ref=" + base))
+        for ref, name in ((base, "inbox/asset"), (pin, path)):
+            url = "/v1/file?" + urlencode({"ref": ref, "path": name})
+            self.assertEqual(self.request("GET", url)[1], data)
+
+    def test_apply_grants_cover_every_path(self):
+        self.credentials(
+            "add",
+            "--name",
+            "sync",
+            "--branch",
+            "main",
+            "--subtree",
+            "work",
+            "--output-dir",
+            str(self.tokens),
+        )
+        mkdir = {"op": "mkdir", "path": "work"}
+        batch = self.batch(self.base, mkdir)
+        self.request("POST", "/v1/apply", batch, actor=None, status=401)
+        self.request("POST", "/v1/apply", batch, actor="viewer", status=403)
+        self.request("POST", "/v1/apply", batch | {"branch": "other"}, actor="sync", status=403)
+        for op in (
+            {"op": "rename", "path": "work", "to": "workshop"},
+            {"op": "rename", "path": "workshop", "to": "work/a"},
+            {"op": "delete", "path": "outside"},
+            {"op": "chmod", "path": "workshop", "mode": 0},
+        ):
+            self.request(
+                "POST", "/v1/apply", self.batch(self.base, mkdir, op), actor="sync", status=403
+            )
+        self.assertEqual(self.base, self.json("GET", "/v1/head")["commit"])
+        reply = self.json("POST", "/v1/apply", batch, actor="sync")
+        self.assertEqual(reply, self.json("GET", "/v1/head"))
+
+    def test_apply_conflicts_are_atomic_and_never_resolve_links(self):
+        source = self.root / "fixture"
+        (source / "dir").mkdir(parents=True)
+        (source / "dir/file").write_bytes(b"test")
+        (source / "link").symlink_to("dir")
+        pin = self.server.origin.repo.push("main", source, self.base).id
+        before = self.json("GET", "/v1/tree")
+        for op in (
+            {"op": "mkdir", "path": "dir"},
+            {"op": "mkdir", "path": "missing/new"},
+            {"op": "mkdir", "path": "dir/file/sub"},
+            {"op": "mkdir", "path": "link/new"},
+            {"op": "delete", "path": "link/file"},
+            {"op": "delete", "path": "link"},
+            {"op": "delete", "path": "dir"},
+            {"op": "delete", "path": "missing"},
+            {"op": "chmod", "path": "link", "mode": 0o777},
+            {"op": "rename", "path": "dir", "to": "dir/sub"},
+            {"op": "rename", "path": "dir/file", "to": "dir"},
+            {"op": "rename", "path": "dir/file", "to": "link/new"},
+            {"op": "rename", "path": "link", "to": "new"},
+        ):
+            with self.subTest(op=op):
+                batch = self.batch(
+                    pin,
+                    {"op": "chmod", "path": "dir", "mode": 0},
+                    {"op": "mkdir", "path": "temp"},
+                    op,
+                )
+                self.request("POST", "/v1/apply", batch, status=409)
+                self.assertEqual(before, self.json("GET", "/v1/tree"))
+
+    def test_apply_rejects_malformed_and_local_source_fields(self):
+        mkdir = {"op": "mkdir", "path": "safe"}
+        batch = self.batch(self.base, mkdir)
+        for fields in (
+            {"base": "main"},
+            {"base": None},
+            {"branch": "../main"},
+            {"unknown": 1},
+            {"message": "a\0b"},
+            {"message": "é" * 2049},
+            {"message": "publish\n\nAstra-Upload: " + "a" * 32},
+            {"ops": []},
+            {"ops": None},
+            {"ops": [mkdir] * 257},
+        ):
+            self.request("POST", "/v1/apply", batch | fields, status=400)
+        for op in (
+            None,
+            [],
+            {},
+            {"op": []},
+            {"op": "delete"},
+            {"op": "chmod", "path": "a"},
+            {"op": "put", "path": "a", "source": "data"},
+            {"op": "symlink", "path": "a", "target": "safe"},
+            {"op": "rename", "path": "a", "to": "../b"},
+            {"op": "delete", "path": "a", "mode": 0},
+            mkdir | {"source": "data"},
+            mkdir | {"mode": True},
+            mkdir | {"mode": -1},
+            mkdir | {"mode": 0o1000},
+            mkdir | {"mode": 1.5},
+            *(mkdir | {"path": p} for p in (None, "", "/", ".", "a/../b", "a//b", "é" * 128)),
+        ):
+            with self.subTest(op=op):
+                self.request("POST", "/v1/apply", self.batch(self.base, op), status=400)
+        duplicate = json.dumps(batch).replace('"safe"', '"x","path":"safe"').encode()
+        self.request(
+            "POST", "/v1/apply", duplicate, headers={"Content-Type": "application/json"}, status=400
+        )
+        self.request("POST", "/v1/apply", batch | {"message": "a" * 65536}, status=413)
+        self.assertEqual(self.base, self.json("GET", "/v1/head")["commit"])
+
+    def test_apply_competes_with_upload_and_shares_publication_limit(self):
+        batch = self.batch(self.base, {"op": "mkdir", "path": "folder"})
+        key = self.stage(self.spec("clip", b"bytes"), b"bytes")
+        origin = self.server.origin
+        with origin._publication(), origin._publication():
+            busy, _ = self.request("POST", "/v1/apply", batch, status=503)
+            self.assertTrue(busy.getheader("Retry-After"))
+        with patch.object(origin.repo, "head", side_effect=OSError("private diagnostics")):
+            _, error = self.request("POST", "/v1/apply", batch, status=502)
+            self.assertNotIn(b"private", error)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            edit = pool.submit(self.request, "POST", "/v1/apply", batch, status=None)
+            upload = pool.submit(self.request, "POST", f"/v1/uploads/{key}/commit", {}, status=None)
+            results = [result.result()[0].status for result in (edit, upload)]
+        self.assertEqual([200, 409], sorted(results))
+        rows = self.json("GET", "/v1/tree")["entries"]
+        self.assertEqual([e["path"] for e in rows], ["folder" if results[0] == 200 else "clip"])
+
+    def test_apply_bounds_include_moved_descendants(self):
+        self.json("POST", "/v1/fork", {"base": self.base, "branch": "topic"})
+        long = ["/".join(["x" * 255] * n) for n in range(1, 17)]
+        self.assertEqual(len(long[-1]), 4095)
+        # The destination fits by itself, but the child would exceed PATH_MAX.
+        batch = self.batch(
+            self.base,
+            *({"op": "mkdir", "path": p} for p in ["src", "src/sub", *long[:-1]]),
+            {"op": "rename", "path": "src", "to": long[-1]},
+            branch="topic",
+        )
+        self.request("POST", "/v1/apply", batch, status=400)
+        self.assertEqual(self.base, self.json("GET", "/v1/head?ref=topic")["commit"])
+        batch["ops"] = [{"op": "mkdir", "path": str(n)} for n in range(256)]
+        pin = self.json("POST", "/v1/apply", batch)["commit"]
+        topic = self.json("GET", "/v1/tree?ref=topic")
+        self.assertEqual((pin, 256), (topic["commit"], len(topic["entries"])))
+        self.assertEqual(self.base, self.json("GET", "/v1/head")["commit"])
+
     def test_auth_reload_and_scope(self):
         self.request("GET", "/healthz", actor=None)
         self.request("GET", "/v1/tree", actor=None, status=401)

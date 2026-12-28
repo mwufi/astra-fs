@@ -20,6 +20,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import Future
 from dataclasses import dataclass
+from pathlib import Path
 
 from bridges.mount import Engine, Snapshot, revision_id
 from reference.driftfs.layout import check_path, encode
@@ -69,6 +70,11 @@ def file_path(path):
     return path
 
 
+def check_message(message):
+    if not isinstance(message, str) or "\x00" in message or len(message.encode()) > 4096:
+        raise Error(400, "invalid commit message")
+
+
 @dataclass(frozen=True)
 class Upload:
     branch: str
@@ -89,16 +95,98 @@ class Upload:
             raise Error(400, "invalid file size")
         if not all(isinstance(s, str) and ID.fullmatch(s) for s in (spec.base, spec.sha256)):
             raise Error(400, "expected a base commit and SHA-256")
-        if (
-            not isinstance(spec.message, str)
-            or "\x00" in spec.message
-            or len(spec.message.encode()) > 4096
-        ):
-            raise Error(400, "invalid commit message")
+        check_message(spec.message)
         return spec
 
     def receipt_message(self, upload_id):
         return self.message + "\n\nAstra-Upload: " + upload_id
+
+
+@dataclass(frozen=True)
+class NamespaceEdit:
+    branch: str
+    base: str
+    message: str
+    ops: list
+
+    @classmethod
+    def parse(cls, fields):
+        if fields.keys() != cls.__annotations__.keys():
+            raise Error(400, "expected branch, base, message and ops")
+        spec = cls(**fields)
+        branch_name(spec.branch)
+        if not isinstance(spec.base, str) or not ID.fullmatch(spec.base):
+            raise Error(400, "expected a base commit")
+        check_message(spec.message)
+        if re.search(r"\n\nAstra-Upload: [a-f0-9]{32}\Z", spec.message):
+            raise Error(400, "reserved upload receipt")
+        if not isinstance(spec.ops, list) or not 1 <= len(spec.ops) <= 256:
+            raise Error(400, "expected 1 to 256 operations")
+        for op in spec.ops:
+            if not isinstance(op, dict) or op.get("op") not in (
+                "mkdir",
+                "chmod",
+                "rename",
+                "delete",
+            ):
+                raise Error(400, "unknown namespace operation")
+            keys = {"op", "path"}
+            file_path(op.get("path"))
+            if op["op"] == "rename":
+                keys.add("to")
+                file_path(op.get("to"))
+            if op["op"] == "chmod" or (op["op"] == "mkdir" and "mode" in op):
+                keys.add("mode")
+                if type(op.get("mode")) is not int or not 0 <= op["mode"] <= 0o777:
+                    raise Error(400, "expected integer mode 0 through 511")
+            if op.keys() != keys:
+                raise Error(400, "unexpected operation fields")
+        return spec
+
+    def plan(self, base):
+        """Preflight Blood's ordered edits and build the equivalent reference tree."""
+        # A validated tree has a directory at each ancestor. Never resolve links or
+        # modify a row in the shared pinned snapshot, even for an aborted batch.
+        entries = base.copy()
+        now = time.time_ns()
+
+        def touch_parent(path):
+            parent = path.rpartition("/")[0]
+            row = entries.get(parent)
+            if not row or row["kind"] != "dir":
+                raise Error(409, "parent directory required")
+            entries[parent] = dict(row, mtime=now)
+
+        for op in self.ops:
+            action, path = op["op"], op["path"]
+            row = entries.get(path)
+            if action == "mkdir":
+                if row is not None:
+                    raise Error(409, "path already exists")
+                touch_parent(path)
+                entries[path] = {"kind": "dir", "mode": op.get("mode", 0o755), "mtime": now}
+                continue
+            if not row or row["kind"] not in ("dir", "file"):
+                raise Error(409, "expected an existing file or directory")
+            if action == "chmod":
+                entries[path] = dict(row, mode=op["mode"])
+                continue
+            touch_parent(path)
+            prefix = path + "/"
+            if action == "rename":
+                target = op["to"]
+                if target in entries or target.startswith(prefix):
+                    raise Error(409, "invalid rename destination")
+                touch_parent(target)
+                if row["kind"] == "dir":
+                    for child in [key for key in entries if key.startswith(prefix)]:
+                        new_path = file_path(target + child[len(path) :])
+                        entries[new_path] = entries.pop(child)
+                entries[target] = row
+            elif row["kind"] == "dir" and any(key.startswith(prefix) for key in entries):
+                raise Error(409, "directory is not empty")
+            del entries[path]
+        return entries
 
 
 class Native(Engine):
@@ -312,28 +400,46 @@ class Origin:
             tip = desc["parents"][0]
         raise Conflict()
 
-    def publish(self, spec, actor, upload_id, data):
+    @contextlib.contextmanager
+    def _publication(self):
         if not self._publishing.acquire(blocking=False):
             raise Error(503, "publication busy", **{"Retry-After": "2"})
         try:
+            yield
+        finally:
+            self._publishing.release()
+
+    def _native_apply(self, spec, ops, message, directory):
+        path = directory / "apply.json"
+        path.write_bytes(encode({"v": 1, "ops": ops}))
+        return revision_id(
+            self.engine.run(
+                "apply", "--base", spec.base, "-b", spec.branch, "-m", message, "--", str(path)
+            )
+        )
+
+    def apply(self, spec, actor):
+        for op in spec.ops:
+            if not actor.can_write(spec.branch, op["path"]) or (
+                "to" in op and not actor.can_write(spec.branch, op["to"])
+            ):
+                raise Error(403, "operation outside write grant")
+        with self._publication():
+            if self.repo.head(spec.branch)[0] != spec.base:
+                raise Conflict()
+            with self.view(spec.base) as view:
+                entries = spec.plan(view.entries)
+            if self.engine:
+                with tempfile.TemporaryDirectory(prefix="astra-apply-") as private:
+                    return self._native_apply(spec, spec.ops, spec.message, Path(private))
+            return self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
+
+    def publish(self, spec, actor, upload_id, data):
+        with self._publication():
             ops = self.plan(spec, actor)
             message = spec.receipt_message(upload_id)
             if self.engine:
-                path = data.parent / "apply.json"
-                path.write_bytes(encode({"v": 1, "ops": ops}))
-                return revision_id(
-                    self.engine.run(
-                        "apply",
-                        "--base",
-                        spec.base,
-                        "-b",
-                        spec.branch,
-                        "-m",
-                        message,
-                        "--",
-                        str(path),
-                    )
-                )
+                return self._native_apply(spec, ops, message, data.parent)
             entries = self.repo.snapshot(spec.base).entries.copy()
             for op in ops[:-1]:
                 entries[op["path"]] = {"kind": "dir", "mode": 0o755, "mtime": time.time_ns()}
@@ -344,5 +450,3 @@ class Origin:
                 "mode": entries.get(spec.path, {}).get("mode", 0o644),
             }
             return self.repo.publish(spec.branch, spec.base, entries, {spec.path: data}, message).id
-        finally:
-            self._publishing.release()

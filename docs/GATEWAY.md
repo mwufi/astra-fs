@@ -42,6 +42,7 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | GET /v1/file?ref=ID&path=PATH | One byte range, verified before responding. Pin the ID returned by tree and keep the ETag stable |
 | GET /v1/meter | Workspace-wide process counters, reset on restart |
 | POST /v1/fork | Create a new branch from an exact base ID, subject to a fork grant |
+| POST /v1/apply | Publish ordered folder, rename, delete or permission changes in one conditional commit |
 | POST /v1/uploads | Begin or resume using branch, base, path, size, sha256 and message |
 | PUT /v1/uploads/ID?offset=N | Send the next block with X-Astra-SHA256 and Content-Length |
 | POST /v1/uploads/ID/commit | Send an empty JSON object to verify and publish |
@@ -51,6 +52,35 @@ For each regular file, `content_id` is lowercase SHA-256 hex over the ASCII stri
 
 The [HTTP range protocol](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) uses inclusive start and end offsets. A successful range returns 206 and an exact Content-Range. A malformed, multiple or unsatisfiable range gets 416 with the object size. A requested transfer over 8 MiB, including an unbounded GET of a large asset, gets 413. The gateway never silently substitutes an entire large file. A single strong If-Match validator protects subsequent reads. Each response carries X-Astra-SHA256 for its body. The meter counts verified file payload bytes handed to the HTTP layer, including buffered responses that a client might cancel. This excludes metadata, TLS, protocol overhead and server-side storage reads. `--trace` logs offsets and sizes, plus native reader I/O totals on reader shutdown.
 
+## Change files and folders
+
+Read `GET /v1/tree?ref=main` and use its exact 64-character lowercase hex commit ID in `base`. For example, if `renders/latest.mp4` is the only item in `renders` and `published` is absent, send this JSON to `POST /v1/apply` after substituting the ID.
+
+```json
+{
+  "branch": "main",
+  "base": "<commit from tree>",
+  "message": "Publish the final cut",
+  "ops": [
+    {"op": "mkdir", "path": "published"},
+    {"op": "rename", "path": "renders/latest.mp4", "to": "published/final.mp4"},
+    {"op": "chmod", "path": "published/final.mp4", "mode": 420},
+    {"op": "delete", "path": "renders"}
+  ]
+}
+```
+
+The gateway evaluates 1–256 operations in order and publishes all of them together. A successful HTTP 200 returns `{"commit":"<new ID>"}`. Renames reuse stored content. Old snapshots remain readable after a delete. Use the upload routes for new file bytes.
+
+- `mkdir` creates one absent directory. Create missing parents explicitly, in order. The optional integer `mode` defaults to 493 (octal 0755).
+- `rename` moves a regular file or a directory with its contents to an absent destination. Its parent must already exist. A directory cannot move into itself.
+- `chmod` sets the integer `mode` of a file or directory. Modes range from 0 to 511. For example, 420 means octal 0644. These are filesystem metadata. Gateway access still depends on the credential.
+- `delete` removes one regular file or an empty directory. It never removes a directory recursively.
+
+Both `path` and `to` must be nonempty workspace-relative paths within the write grant. Paths are limited to 4095 UTF-8 bytes and 255 per component. Empty components, `.`, `..`, NUL, direct edits to links and traversal through links are rejected. The server rejects duplicate or unknown fields, including local file sources. The 64 KiB JSON limit applies to the entire request. Messages allow up to 4096 UTF-8 bytes without NUL. The final blank-line-separated `Astra-Upload: <32 lowercase hex digits>` receipt is reserved for uploads.
+
+Malformed requests return 400, oversized bodies 413 and writes outside the grant 403. A stale base, missing parent, occupied destination or other unmet file precondition returns 409 without publishing the batch. After a conflict or lost reply, inspect the branch tree and log before deciding what remains to do. This endpoint has no upload receipt. Replaying a successful request with its original base returns 409. Never blindly retry edits against a newer commit.
+
 ## Durability and limits
 
 Each upload has a stable ID derived from its immutable request and credential. Repeat the identical initiation request to obtain the last durable offset or published commit. The stage is private to that credential. Rotating it abandons unfinished stages. Each block reaches disk before SQLite records its end offset. A crash can leave an unacknowledged tail, which the next block overwrites. The server verifies SHA-256 for the complete file and asks the engine to create missing authorized parent folders and put the file in one commit. A stale base returns 409. Never silently republish at a newer base.
@@ -59,4 +89,4 @@ A receipt in the commit message permits recovery after losing the response to a 
 
 Defaults allow 32 GiB per file, 64 GiB of reserved staging across 256 unfinished transfers, two simultaneous publications and four pinned readers. Lower `--max-upload-bytes` and `--max-staged-bytes` to fit available disk. Reservations are accounting limits, not preallocated space. Allow room for the complete staged file, store growth, SQLite and temporary objects. Readers index a snapshot in memory. Concurrent first opens of the same commit share a reader. Opening another commit does not hold the reader table lock during storage I/O. Requests by branch always resolve the current head. Index and v1 page limits still apply. Use [audit and mirror](WORKFLOWS.md#retain-and-audit-history) for backup and independent recovery checks. Back up the state directory while the service is stopped if you need upload resume across a host loss. Maintain only one writer process per staging directory.
 
-Run `python3 tests/test_astra_auth.py` and `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_gateway.py` to exercise isolated credentials, range behavior, corrupt data, conflicts, restarts and a lost acknowledgment. Unset DRIFT_BIN for the reference path.
+Run `python3 tests/test_astra_auth.py` and `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_gateway.py` to exercise isolated credentials, range behavior, atomic edits, corrupt data, conflicts, restarts and a lost acknowledgment. Unset DRIFT_BIN for the reference path.
