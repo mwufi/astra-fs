@@ -245,7 +245,7 @@ final class Workspace: ObservableObject {
     func showInFinder() async {
         guard let api, let tree, !locked else { return }
         if let mounted, volume?.process.isRunning == true {
-            NSWorkspace.shared.open(mounted)
+            reveal(mounted)
             return
         }
         unmount()
@@ -261,24 +261,26 @@ final class Workspace: ObservableObject {
                     if let self, let bridge, self.volume === bridge { self.mounted = nil; self.volume = nil }
                 }
             }
-            NSWorkspace.shared.open(mount)
+            reveal(mount)
         } catch { report(error) }
     }
 
-    func openDocument(_ url: URL) async {
-        guard let mounted else {
-            error = "Connect to the workspace and open its Finder volume first."
+    private func reveal(_ mount: URL) {
+        // Never perform synchronous LaunchServices openURL on a network root.
+        let first = entries.first { $0.parent.isEmpty && $0.kind != "link" }
+        let name = first.map { $0.path + ($0.isFinderLink ? ".astrafile" : "") }
+        let target = name.map { URL(fileURLWithPath: mount.path + "/" + $0, isDirectory: first?.isFolder ?? false) }
+        NSWorkspace.shared.activateFileViewerSelecting([target ?? mount])
+    }
+
+    func openDocument(_ url: URL) {
+        guard let mounted, volume?.process.isRunning == true,
+              let item = FileLink.resolve(url, volume: mounted, entries: entries) else {
+            error = "Open a file link on the active Astra Finder volume."
             return
         }
-        do {
-            let link = try await FileLink.from(url, in: mounted)
-            guard self.mounted == mounted, tree?.commit == link.commit,
-                  let item = entries.first(where: { $0.isFile && $0.path.utf8.elementsEqual(link.path.utf8) }) else {
-                throw AstraError("This link belongs to a different snapshot.")
-            }
-            navigate(item.parent)
-            open(item)
-        } catch { report(error) }
+        navigate(item.parent)
+        open(item)
     }
 
     func unmount() {

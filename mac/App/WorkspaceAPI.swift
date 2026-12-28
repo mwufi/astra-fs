@@ -134,15 +134,17 @@ private final class Response: NSObject, URLSessionDataDelegate, @unchecked Senda
     private let limit: Int
     private let expected: Int
     private let span: String?
+    private let commit: String?
     private var buffer = Data()
     private var failure: Error?
     private var continuation: CheckedContinuation<Data, Error>?
     private var received: HTTPURLResponse?
 
-    init(limit: Int, expected: Int, span: String?) {
+    init(limit: Int, expected: Int, span: String?, commit: String? = nil) {
         self.limit = limit
         self.expected = expected
         self.span = span
+        self.commit = commit
     }
 
     func receive(_ request: URLRequest) async throws -> Data {
@@ -192,7 +194,8 @@ private final class Response: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
         guard http.expectedContentLength <= Int64(limit),
               (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity",
-              span == nil || (http.value(forHTTPHeaderField: "Content-Range") == span
+              span == nil || (http.value(forHTTPHeaderField: "X-Astra-Commit") == commit
+                             && http.value(forHTTPHeaderField: "Content-Range") == span
                              && http.expectedContentLength == Int64(limit)) else {
             failure = AstraError("The response does not match the requested bytes.")
             return completionHandler(.cancel)
@@ -273,7 +276,8 @@ struct WorkspaceAPI: Sendable {
 
     func history(_ commit: String) async throws -> [Revision] {
         let result: Log = try await json("log", ["ref": commit, "limit": "40"])
-        guard result.commits.allSatisfy({ validID($0.id) }) else { throw AstraError("Invalid history.") }
+        guard !result.commits.isEmpty, !validID(commit) || result.commits.first?.id == commit,
+              result.commits.allSatisfy({ validID($0.id) }) else { throw AstraError("Invalid history.") }
         return result.commits
     }
 
@@ -290,7 +294,7 @@ struct WorkspaceAPI: Sendable {
         let span = "\(range.lowerBound)-\(range.upperBound - 1)"
         var req = request(origin.file(entry.path, commit: commit))
         req.setValue("bytes=" + span, forHTTPHeaderField: "Range")
-        return try await Response(limit: range.count, expected: 206, span: "bytes \(span)/\(size)").receive(req)
+        return try await Response(limit: range.count, expected: 206, span: "bytes \(span)/\(size)", commit: commit).receive(req)
     }
 
     // Use a private adjacent temporary file. A final link publishes completed
@@ -367,7 +371,7 @@ struct WorkspaceAPI: Sendable {
         }
         try Task.checkCancellation()
         let result: Stage = try await json(route + "/commit", post: [:], timeout: 1230)
-        guard result.id == start.id, let id = result.commit, validID(id) else { throw AstraError("Check the branch for the result of this upload.") }
+        guard result.id == start.id, result.offset == size, let id = result.commit, validID(id) else { throw AstraError("Check the branch for the result of this upload.") }
         return id
     }
 }

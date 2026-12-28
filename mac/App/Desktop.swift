@@ -9,7 +9,7 @@ struct AstraDesktopApp: App {
     var body: some Scene {
         Window("Astra FS", id: "workspace") {
             Desktop(model: model)
-                .onOpenURL { url in Task { await model.openDocument(url) } }
+                .onOpenURL { url in model.openDocument(url) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     model.disconnect()
                 }

@@ -1,26 +1,26 @@
 import Foundation
 
-struct FileLink: Decodable {
-    let v: Int
-    let commit: String
-    let path: String
+extension RemoteFile {
+    var isFinderLink: Bool { isFile && (isVideo || (size ?? 0) > 8 << 20) }
+}
 
-    static func from(_ document: URL, in volume: URL) async throws -> FileLink {
-        try await Task.detached {
-            let invalid = AstraError("Open a file link from the active Astra Finder volume.")
-            guard document.isFileURL, document.pathExtension.lowercased() == "astrafile",
-                  document.standardizedFileURL.path.hasPrefix(volume.standardizedFileURL.path + "/")
-            else { throw invalid }
-            let fd = Darwin.open(document.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
-            guard fd >= 0 else { throw invalid }
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            defer { try? handle.close() }
-            var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, (1...65536).contains(info.st_size),
-                  let bytes = try handle.read(upToCount: 65537), bytes.count == info.st_size,
-                  let link = try? JSONDecoder().decode(FileLink.self, from: bytes),
-                  link.v == 1, validID(link.commit), validPath(link.path) else { throw invalid }
-            return link
-        }.value
+enum FileLink {
+    // The private mount is generated from the same pinned tree. Resolve its
+    // virtual names directly. Never open external JSON or trust an embedded URL.
+    static func resolve(_ document: URL, volume: URL, entries: [RemoteFile]) -> RemoteFile? {
+        func path(_ url: URL) -> String {
+            let name = url.standardizedFileURL.path
+            if name.hasPrefix("/var/") { return "/private" + name }
+            return name
+        }
+        let root = path(volume) + "/"
+        let name = path(document)
+        let suffix = ".astrafile"
+        guard document.isFileURL, (document.host ?? "").isEmpty,
+              document.query == nil, document.fragment == nil, name.hasPrefix(root), name.hasSuffix(suffix)
+        else { return nil }
+        let original = String(name.dropFirst(root.count).dropLast(suffix.count))
+        guard validPath(original) else { return nil }
+        return entries.first { $0.isFinderLink && $0.path == original }
     }
 }
