@@ -30,6 +30,8 @@ Run one pass at job boundaries with `--once`. For ongoing sync, leave the follow
 python3 -IB scripts/astra_sync.py "$work" --subtree videos --interval 5
 ```
 
+Use closed-file handoffs or pause sync while making in-place changes to an existing file. A program can hold an open descriptor to the old inode after an atomic replacement. Writes through that descriptor may disappear on close. An editor that saves a temporary file and renames it into place avoids that particular hazard.
+
 The client polls every five seconds by default and retries transient connection failures. Local files stay usable offline. Stop with Ctrl-C and rerun with the same folder, configuration and token. To avoid publishing an unfinished render, finish and close it outside the folder on the same filesystem, then move it in.
 
 Each completed pass prints one JSON line with the branch and commit, operation counts, conflict paths and skipped paths. Progress and failures go to stderr. Exit 0 means a completed pass, which can include conflicts or deferred files. Exit 3 means repeated concurrent changes prevented convergence. Exit 1 indicates another error. Check the reported cause, then rerun. Counts describe the final comparison, and a retry can reconcile an earlier successful operation without counting it again.

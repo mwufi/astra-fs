@@ -214,15 +214,15 @@ class Ledger:
 
 
 @contextlib.contextmanager
-def workspace(args, origin):
+def workspace(args, origin, *, pipe_token=False):
     work = physical(args.directory)
     state = physical(args.state_dir)
-    token = os.getenv("ASTRA_TOKEN_FILE")
-    require(token, "set ASTRA_TOKEN_FILE to a private bearer token file")
+    token = None if pipe_token else os.getenv("ASTRA_TOKEN_FILE")
+    require(pipe_token or token, "set ASTRA_TOKEN_FILE to a private bearer token file")
     require(
         not physical(Path.home()).is_relative_to(work) and not ignored(work.name)
         and not work.is_relative_to(state) and not state.is_relative_to(work)
-        and not physical(Path(token).resolve()).is_relative_to(work),
+        and (pipe_token or not physical(Path(token).resolve()).is_relative_to(work)),
         "choose a dedicated sync folder separate from home, token and state",
     )
     key = hashlib.sha256(os.fsencode(work)).hexdigest() + ".sqlite3"
@@ -638,11 +638,12 @@ class Plan:
 
 
 class Sync:
-    def __init__(self, args, folder):
+    def __init__(self, args, folder, *, before_apply=None):
         self.args = args
         self.folder = folder
         self.ledger = folder.ledger
         self.tree = None
+        self.before_apply = before_apply
 
     def remote(self, path):
         return astra.relative(self.args.subtree + "/" + path if self.args.subtree else path)
@@ -780,6 +781,8 @@ class Sync:
         base = self.ledger.rows("F")
         local, guarded_local = self.folder.scan(base, self.api.token_stat)
         plan = Plan(local, remote, base, self.args.max_file_bytes)
+        if self.before_apply:
+            self.before_apply(self.pin, plan, remote, missing)
         if self.ledger.get("binding") is None:
             require(
                 self.folder.allow_import or not local, "review files before using --import-existing"

@@ -51,6 +51,10 @@ The last command makes a link for 1:12.96. Choose a time within the movie. It se
 2. **Preview** opens the matching lower-bitrate H.264 copy when present. Switch to **Original** to inspect the source at the same time. **Download** on the original’s page always saves the source. A worker can also publish the original alone with `astra.py push`. That file streams directly if the Mac supports its codec.
 3. Enter seconds, `m:ss.s` or `h:mm:ss.s` and choose **Go**. Use **Copy link to this time** to get another pinned link. A later overwrite on the branch cannot retarget it.
 
+## Keep a folder available offline
+
+Open a writable folder in **All files** and choose **Offline folder…**. Review the estimated size and file limit, then choose **Start sync**. **Astra Offline** contains ordinary local copies you can pin and edit after quitting. The default skips incoming files above 32 MiB. Deleting a synced file propagates to other machines. Pause before tidying up local copies. [Read about resuming, conflicts and folder moves](FINDER.md#keep-an-offline-working-copy).
+
 ## Open the drive
 
 Choose **Finder drive… → Open in Finder**. The [Astra FS volume](FINDER.md) shows the original filenames and file types. On a writable branch, saves, renames and deletions reach the gateway automatically. Other clients see the committed changes as they refresh. Open **Version History** to browse an immutable version. Close files before switching branches.

@@ -1,0 +1,160 @@
+"""An optional, ordinary local folder for one subdirectory of a writable branch."""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import hashlib
+import json
+import os
+import signal
+import sqlite3
+import stat
+import sys
+import threading
+from pathlib import Path
+
+# Use only the sibling modules in the signed app, including in isolated Python.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from scripts import astra
+from scripts import astra_sync as sync
+
+NAME = "Astra Offline"
+
+
+class Paused(Exception):
+    pass
+
+
+def private(parent, name):
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(name, 0o700, dir_fd=parent)
+    with sync.directory(parent, [name]) as child:
+        st = os.fstat(child)
+        if (st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700
+                or st.st_dev != os.fstat(parent).st_dev):
+            raise PermissionError("Unsafe offline directory")
+
+
+def location(home, key):
+    """Never adopt a pre-existing work tree, follow links or overwrite a user folder."""
+    root = sync.physical(home)
+    with sync.directory(None, root.parts[1:]) as fd:
+        st = os.fstat(fd)
+        if st.st_uid != os.geteuid() or st.st_mode & 0o022:
+            raise PermissionError("Unsafe home")
+    for name in (".astra-fs", "Offline", key):
+        with sync.directory(None, root.parts[1:]) as fd:
+            private(fd, name)
+        root = root / name
+    with sync.directory(None, root.parts[1:]) as fd:
+        private(fd, "state")
+        # The ledger deliberately refuses to recreate a missing work tree.
+        if sync.info(fd, NAME) is not None:
+            private(fd, NAME)
+    return root
+
+
+def run(config, home, stop, parent, publish, interval=3):
+    origin = config["origin"]
+    token = config["token"]
+    branch = astra.branch(config["branch"])
+    subtree = sync.checked(config["subtree"]) if config["subtree"] else ""
+    pin = astra.commit(config["commit"])
+    limit = config["fileLimit"]
+    if limit not in (0, 32 << 20, 256 << 20, 1 << 30):
+        raise ValueError("Unknown download limit")
+    with contextlib.closing(astra.Gateway.session(origin, token)) as session:
+        identity = session.origin
+        if config["personal"]:
+            if not identity.startswith("http://127.0.0.1:"):
+                raise PermissionError("Local session required")
+            # The personal server's port can change each time the app opens.
+            identity = "personal-v1"
+    key = hashlib.sha256(json.dumps([identity, branch, subtree, token]).encode()).hexdigest()
+    root = location(home, key)
+    args = sync.arguments([str(root / NAME), "--branch", branch, "--subtree", subtree,
+                           "--state-dir", str(root / "state")])
+    args.max_file_bytes = limit or None
+    state = {"key": key, "commit": pin, "skipped": 0, "conflicts": 0, "phase": "starting"}
+    last = None
+
+    def send(**changes):
+        nonlocal last
+        state.update(changes)
+        if last != state:
+            publish(dict(state))
+            last = dict(state)
+
+    def stopped():
+        return stop.is_set() or os.getppid() != parent
+
+    reviewed = False
+    with sync.workspace(args, identity, pipe_token=True) as folder:
+        def check_plan(commit, plan, remote, missing):
+            nonlocal reviewed
+            if stopped():
+                raise Paused("stopping")
+            if missing:
+                # A remote rename of the selected directory must never look
+                # like a request to erase its local contents.
+                raise Paused("moved")
+            if not reviewed and commit != pin:
+                raise Paused("changed")
+            reviewed = True
+            required = sum(remote[p]["size"] for p in plan.pull)
+            space = os.fstatvfs(folder.root)
+            if required and required > space.f_bavail * space.f_frsize:
+                raise Paused("space")
+            if (plan.put or plan.pull or plan.moves or plan.remove_here or plan.remove_there):
+                send(phase="syncing", skipped=len(plan.skipped))
+
+        send()
+        worker = sync.Sync(args, folder, before_apply=check_plan)
+        failures = 0
+        while not stopped():
+            try:
+                with contextlib.closing(astra.Gateway.session(origin, token)) as api:
+                    api.read_attempts = 1
+                    api.read_timeout = 12
+                    result = worker.once(api)
+                send(phase="ready", commit=result["commit"], skipped=len(result["skipped"]),
+                     conflicts=state["conflicts"] + len(result["conflicts"]))
+                failures = 0
+            except (astra.Conflict, astra.Interrupted):
+                failures = min(failures + 1, 4)
+                send(phase="retrying")
+            except Paused as exc:
+                if str(exc) == "stopping":
+                    return
+                send(phase=str(exc))
+                return
+            except (astra.Error, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+                send(phase="space" if getattr(exc, "errno", None) == errno.ENOSPC else "blocked")
+                return
+            if parent != os.getppid():
+                return
+            stop.wait(min(30, interval * 2**failures))
+
+
+def main():
+    if os.geteuid() == 0 or os.getuid() != os.geteuid():
+        raise PermissionError("Use a standard user account")
+    os.umask(0o077)
+    parent = os.getppid()
+    stop = threading.Event()
+    for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(name, lambda *_: stop.set())
+    config = json.loads(sys.stdin.buffer.readline(32768))
+
+    def report(message):
+        print(json.dumps(message, separators=(",", ":")), flush=True)
+
+    run(config, Path.home(), stop, parent, report)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:  # noqa: BLE001 - never send paths or credentials to the desktop log
+        sys.exit("Could not open the offline folder.")

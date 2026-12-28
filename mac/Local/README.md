@@ -42,6 +42,12 @@ python3 -I -B "$dest/scripts/astra.py" get "Getting Started.md" --offset 0 --len
 
 Use the port only while the app is connected to this local workspace. A forced termination can leave an obsolete port file until the next launch. The agent token allows reading, writing and creating branches across this workspace. Keep it private. A cloud agent needs a separate, remotely reachable gateway.
 
+## Optional offline sync
+
+The full desktop bundle includes `offline.py` and the portable [sync engine](../../docs/SYNC.md). The app supplies a scoped selection and token through a private pipe. The helper binds one local folder to that selection. Its records reside separately under `~/.astra-fs/Offline`. The helper stops with the workspace, leaving the selected copies on disk. See [Finder setup](../../docs/FINDER.md#keep-an-offline-working-copy).
+
+Run `python3 -IB mac/Local/test_offline.py` on a Mac with Swift. The tests use a new temporary home and their own gateway. A headless desktop opens a folder with a four-byte note and a file above the incoming limit, checks the download count, pauses, edits, resumes and switches branches. No mount is needed.
+
 ## What persists
 
 A new workspace starts with one `main` commit containing `Getting Started.md`, `Movies` and `Projects`. A bundled `Tide.mp4` is copied into `Movies` only at initialization. Setup builds a complete sibling directory before publishing it by rename. A competing first launch cannot replace a populated home. The helper rejects unknown nonempty homes and missing credentials or branch heads. Preserve a damaged home for recovery.

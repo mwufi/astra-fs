@@ -113,6 +113,7 @@ final class Companion: @unchecked Sendable {
     let process = Process()
     private let input = Pipe()
     private let output = Pipe()
+    private var buffered = Data()
     private let local: Bool
 
     static var workspace: URL? {
@@ -161,7 +162,8 @@ final class Companion: @unchecked Sendable {
 
     init(local: Bool) { self.local = local }
 
-    private func start(_ executable: URL, _ arguments: [String], token: String? = nil) async throws -> Data {
+    func start(_ executable: URL, _ arguments: [String], token: String? = nil,
+               failure: String? = nil) async throws -> Data {
         process.executableURL = executable
         process.arguments = arguments
         process.standardInput = input
@@ -174,12 +176,12 @@ final class Companion: @unchecked Sendable {
             try input.fileHandleForWriting.write(contentsOf: Data((token + "\n").utf8))
             try input.fileHandleForWriting.close()
         }
-        let startupError = local
+        let startupError = failure ?? (local
             ? "Could not start the local workspace. Check that Python 3.10 or later is installed and no other copy is using it."
-            : "Finder could not mount Astra FS. Check the connection and close any previous Astra FS drive."
+            : "Finder could not mount Astra FS. Check the connection and close any previous Astra FS drive.")
         let outputFile = output.fileHandleForReading
         do {
-            return try await Task.detached(priority: .userInitiated) {
+            let data = try await Task.detached(priority: .userInitiated) {
                 var buffer = Data()
                 let end = ProcessInfo.processInfo.systemUptime + 45
                 while buffer.count < 8192 && ProcessInfo.processInfo.systemUptime < end {
@@ -191,11 +193,16 @@ final class Companion: @unchecked Sendable {
                         if count < 0 && errno == EINTR { continue }
                         guard count > 0 else { break }
                         buffer.append(contentsOf: bytes.prefix(count))
-                        if let index = buffer.firstIndex(of: 10) { return buffer.subdata(in: 0..<index) }
+                        if let index = buffer.firstIndex(of: 10) {
+                            return (buffer.subdata(in: 0..<index), Data(buffer.dropFirst(index + 1)))
+                        }
                     }
                 }
                 throw AstraError(startupError)
             }.value
+            // A fast helper can finish its first sync in the same pipe read.
+            buffered = data.1
+            return data.0
         } catch {
             stop()
             throw error
@@ -286,13 +293,28 @@ final class Companion: @unchecked Sendable {
     // Status stays on the private stdout pipe. The helper never writes its
     // address, paths, or credentials into a shared status file.
     func updates(for ref: String) -> AsyncStream<DriveStatus> {
+        messages { [self] line in try decodeDrive(line, ref: ref) }
+    }
+
+    func messages<T: Sendable>(_ decode: @escaping @Sendable (Data) throws -> T) -> AsyncStream<T> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
             let reader = Task.detached { [self] in
                 defer { stream.finish() }
                 do {
-                    for try await line in output.fileHandleForReading.bytes.lines {
-                        guard !Task.isCancelled, line.utf8.count <= 8192 else { return }
-                        stream.yield(try decodeDrive(Data(line.utf8), ref: ref))
+                    var line = Data()
+                    func consume(_ byte: UInt8) throws {
+                        if byte == 10 {
+                            stream.yield(try decode(line))
+                            line.removeAll(keepingCapacity: true)
+                        } else {
+                            guard line.count < 8192 else { throw AstraError("Invalid sync status.") }
+                            line.append(byte)
+                        }
+                    }
+                    for byte in buffered { try consume(byte) }
+                    for try await byte in output.fileHandleForReading.bytes {
+                        guard !Task.isCancelled else { return }
+                        try consume(byte)
                     }
                 } catch {
                     if !Task.isCancelled { stop() }

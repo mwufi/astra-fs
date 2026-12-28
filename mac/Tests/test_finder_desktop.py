@@ -88,7 +88,7 @@ def build(home, env, *, live=False):
     compile_swift(
         "5",
         [MAC / "App" / name for name in ("WorkspaceAPI.swift", "Helpers.swift")]
-        + ([MAC / "App/Workspace.swift", MAC / "Drive/DesktopChecks.swift"] if live else
+        + ([MAC / "App/Workspace.swift", MAC / "App/Offline.swift", MAC / "Drive/DesktopChecks.swift"] if live else
            [MAC / "App/FileLink.swift", finder / "Sources/Snapshot.swift", HERE / "FinderDesktopChecks.swift"]),
         app,
     )

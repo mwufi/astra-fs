@@ -79,6 +79,9 @@ struct Files: View {
                             .contextMenu {
                                 Button(file.isFolder ? "Open Folder" : "Preview") { model.open(file) }
                                 Button("Copy Path") { clipboard(file.path) }
+                                if model.mountedItem(file) != nil {
+                                    Button("Show in Finder") { model.revealMounted(file) }
+                                }
                                 if file.isFile, let tree = model.tree {
                                     Button("Copy Agent Link") {
                                         clipboard(SnapshotLink(commit: tree.commit, path: file.path).text)
@@ -94,6 +97,72 @@ struct Files: View {
                 }.id(model.folder + model.library.id)
             }
         }
+    }
+}
+
+struct OfflineFolderForm: View {
+    @ObservedObject var model: Workspace
+    @State private var limit: Int64 = 32 << 20
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Offline folder", systemImage: "folder.badge.arrow.down").font(.title2.bold())
+            if let copy = model.offline {
+                Text(copy.selection.location).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                Label(copy.status.title, systemImage: copy.status.paused ? "exclamationmark.triangle" : "internaldrive")
+                    .font(.headline)
+                Text(copy.status.reason).fixedSize(horizontal: false, vertical: true)
+                if copy.status.conflicts > 0 {
+                    Text("Conflict copies created this session · \(copy.status.conflicts)").foregroundStyle(.orange)
+                }
+                if copy.status.skipped > 0 {
+                    Text("Above the download limit · \(copy.status.skipped)").foregroundStyle(.secondary)
+                }
+                Text("Pausing leaves your files on this Mac. To resume, open this same folder on the same branch and start sync again.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(copy.status.paused ? "Dismiss" : "Pause sync") {
+                        Task { if await model.pauseOffline() { model.sheet = nil } }
+                    }.disabled(model.locked)
+                    Spacer()
+                    Button("Pin in Finder…") { model.sheet = nil; model.revealOffline(pin: true) }
+                        .help("Press ⌃⌘T with Astra Offline selected")
+                    Button("Show in Finder") { model.sheet = nil; model.revealOffline() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else if let tree = model.tree, model.canSyncFolder || model.busy != nil {
+                let selection = OfflineSelection(branch: model.branch, subtree: model.folder,
+                                                 commit: tree.commit, fileLimit: limit)
+                let plan = selection.estimate(tree)
+                Text(selection.location).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                Text("Keep a working copy in Astra Offline. Edits and deletions sync both ways while this workspace is open. You can still edit these files after you quit.")
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Download each file up to", selection: $limit) {
+                        Text("32 MiB").tag(Int64(32 << 20))
+                        Text("256 MiB").tag(Int64(256 << 20))
+                        Text("1 GiB").tag(Int64(1 << 30))
+                        Text("No size limit").tag(Int64(0))
+                    }
+                    Text("Up to \(plan.files) files · \(fileBytes(plan.bytes)) now · \(plan.deferred) over limit")
+                        .font(.callout.weight(.medium)).monospacedDigit()
+                    Text("Hidden and protected names are excluded. New files can use more space. The limit applies to downloads. Use the Finder drive for on-demand reads.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                HStack {
+                    Spacer()
+                    Button("Start sync") { Task { await model.startOffline(selection) } }
+                        .keyboardShortcut(.defaultAction)
+                }.disabled(model.locked)
+            } else {
+                Text("In All files, open a folder on a writable branch. If your agent has a limited write grant, choose a folder inside that grant.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.overlay(alignment: .topTrailing) {
+            Button { model.sheet = nil } label: { Image(systemName: "xmark.circle.fill") }
+                .font(.title2).foregroundStyle(.secondary).buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction).accessibilityLabel("Close")
+        }.padding(24).frame(width: 480)
     }
 }
 

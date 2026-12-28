@@ -27,6 +27,11 @@ struct AstraDesktopApp: App {
                     .keyboardShortcut("r").disabled(!model.connected || model.locked)
                 Button("Version History") { Task { await model.history() } }
                     .keyboardShortcut("h", modifiers: [.command, .shift]).disabled(!model.connected || model.locked)
+                if Companion.workspace != nil {
+                    Button(model.offline == nil ? "Sync Folder to Mac…" : "Manage Offline Folder…") {
+                        model.sheet = .offline
+                    }.disabled(!model.connected || model.locked || model.sheet != nil)
+                }
                 if Companion.finder != nil {
                     Divider()
                     Button("Finder Drive…") { model.sheet = .drive }
@@ -85,6 +90,7 @@ struct Desktop: View {
             case .endpoint: ConnectionInfo(model: model)
             case .location: LinkForm(model: model)
             case .drive: FinderDriveForm(model: model)
+            case .offline: OfflineFolderForm(model: model)
             }
         }
     }
@@ -202,6 +208,11 @@ struct Welcome: View {
                         Task { await model.connect(localMode: true) }
                     } label: {
                         Label("Open local workspace", systemImage: "internaldrive").frame(maxWidth: .infinity)
+                    }
+                    if model.autoMountLocal && Companion.finder != nil {
+                        Button("Open without mounting the drive") {
+                            Task { await model.connect(localMode: true, skipMount: true) }
+                        }.buttonStyle(.link).controlSize(.regular)
                     }
                     Text("Try the sample movie or add files on this Mac. Local files use Mac storage.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -360,6 +371,15 @@ struct Sidebar: View {
             }
             .disabled(model.locked).padding(.horizontal, 14)
             Spacer()
+            if Companion.workspace != nil {
+                Button { model.sheet = .offline } label: {
+                    Label(model.offline?.status.title ?? "Offline folder…",
+                          systemImage: model.offline?.status.paused == true ? "exclamationmark.triangle" : "folder.badge.arrow.down")
+                        .lineLimit(1)
+                        .foregroundStyle(model.offline == nil ? Color.primary : Color.accentColor)
+                }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16).padding(.vertical, 10)
+                    .help("Sync an ordinary working copy of this folder to your Mac")
+            }
             if Companion.finder != nil {
                 Button { model.sheet = .drive } label: {
                     Label(model.drive?.summary ?? "Finder drive…", systemImage: "externaldrive")

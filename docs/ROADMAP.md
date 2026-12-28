@@ -10,10 +10,10 @@ The [three-client test](RESULTS.md#live-mounts) covers two Linux workers and a M
 
 | Workstream | Delivered behavior | Remaining production gate |
 | --- | --- | --- |
-| Finder | Regular writable files at one stable [Favorite](FINDER.md), read-only history, private local transport, on-demand ranges. | Qualify mount, sleep, eject and reconnect on real Macs with editors, Finder and Quick Look open. Reproduce and prevent the observed stalled kernel eject. |
+| Finder | Regular writable files at a stable [Favorite](FINDER.md), read-only history, on-demand ranges and an optional [offline folder](FINDER.md#keep-an-offline-working-copy). | Qualify mount, sleep, eject and reconnect on real Macs with editors, Finder and Quick Look open. Reproduce and prevent the observed stalled kernel eject. |
 | Cloud agents | [Live FUSE mounts](LIVE-MOUNT.md), [two-way folder sync](SYNC.md) and the [portable CLI](AGENT-KIT.md). | Exercise large shared directories with worker churn, prolonged partitions, overlapping renames and stale open files. |
 | Sparse writes | Journal dirty pages locally. The gateway can accept small range edits, checking the branch before publication. | Reduce backend read and write amplification. Bound local staging space during long offline periods. |
-| Recovery | Recover uncertain saves, preserve divergent edits and report conflict siblings. | Document and test every failure boundary for create, replace, rename, remove and remount. A dropped rename reply can still require manual reconciliation. |
+| Recovery | Recover uncertain saves, preserve divergent edits and report conflict siblings. | Document and test every failure boundary for create, replace, rename, remove and remount. Regular-file renames now use bounded history. Directory moves and ambiguous outcomes can still require manual reconciliation. |
 | Video | [Seek a 2.15 GB original through a normal file path](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit). Show unique and repeated transfer bytes. | Measure sustained playback in several applications, across representative networks and after cache eviction. |
 
 ## 0.5.0 historical build

@@ -88,6 +88,10 @@ struct DriveChecks {
         // Simulate an editor keeping a live file open across a quit request.
         // A busy volume must keep serving its client, then detach after close.
         let item = try resolveFavorite().appendingPathComponent("Scenes/final.txt")
+        guard let document = workspace.entries.first(where: { $0.path == "Scenes/final.txt" }),
+              workspace.mountedItem(document)?.path == item.path else {
+            throw AstraError("Show in Finder resolved the wrong document.")
+        }
         let info = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey,
                                                      .nameKey, .contentTypeKey, .fileSizeKey])
         guard info.name == "final.txt", info.isRegularFile == true, info.isSymbolicLink == false,

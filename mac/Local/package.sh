@@ -16,7 +16,7 @@ contents=("$dest"/*)
 ((${#contents[@]} == 0)) || { echo 'Workspace destination must be empty' >&2; exit 1; }
 cd "$(dirname "$0")/../.."
 for source in \
-    mac/Local/local.py \
+    mac/Local/{local,offline}.py \
     scripts/{astra,astra_auth,astra_gateway,astra_sync,astra_video}.py \
     bridges/mount.py \
     bridges/cloud/{__init__,http,origin,staging}.py \

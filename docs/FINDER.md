@@ -2,11 +2,31 @@
 
 Astra FS 0.6 mounts a branch inside **Astra FS → Files** in Finder. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
 
-## Connect and pin
+## Choose which files to keep on this Mac
+
+| What you need | Choose |
+| --- | --- |
+| See the entire branch and read an excerpt of a large file | **Finder drive…** opens an on-demand volume. A stalled macOS eject is still a [known risk](#scope-and-recovery). |
+| Edit a selected directory while disconnected | **Offline folder…** keeps ordinary copies in **Astra Offline**. It works without a mount. |
+| Check a movie at a timestamp with transfer counters | Use the [built-in player](MAC.md#playback-and-transfer-limits). |
+
+### Keep an offline working copy
+
+1. Open the workspace. If automatic mounting is enabled, **Open without mounting the drive** skips it for this session.
+2. Under **All files**, navigate to a folder on a writable branch. Choose **Offline folder…**. Check the branch, path and estimated size before starting. Only one folder can sync at a time.
+3. The default incoming limit is 32 MiB per file. The other choices are 256 MiB, 1 GiB and **No size limit**. **Start sync** downloads eligible files and checks for subsequent changes roughly every three seconds while connected. Filenames such as dotfiles, credentials and editor backups are excluded. The size is an upper estimate for the current contents. Later additions need more space. Limits apply to incoming files individually. They leave deferred files absent or keep a previous local version until you raise the limit.
+4. Choose **Show in Finder** to work directly with the files. **Pin in Finder…** selects **Astra Offline**. Press **Control–Command–T** to pin it to Favorites. The folder and its files remain on the Mac after you quit.
+5. Edits, renames and deletions propagate both ways. **Pause sync** first if you want to stop sharing new changes. Switching branches, visiting a snapshot and closing the workspace also pause sync. To resume, reopen the same workspace and folder with the same credential, review your settings and choose **Start sync** again. An edit made just before pausing may publish on the next pass.
+
+For applications that keep a document open and write to it in place, pause folder sync before editing and close the file before resuming. A remote replacement can leave an editor writing to the previous inode. An editor that saves a new file and renames it into place avoids this hazard.
+
+The [folder client](SYNC.md) binds the copy and its private state to this location, gateway, branch, credential and subdirectory. Keep both under `~/.astra-fs/Offline`. The personal workspace can change its loopback port across launches. A different remote origin, token or selected folder creates a separate copy. Avoid overlapping copies. If a peer removes or renames the selected root, sync pauses and the local copy stays in place. Compare both trees before reconnecting. If a peer removes an individual tracked file, the deletion still propagates.
+
+### Connect and pin the on-demand drive
 
 1. [Install the full Mac build](MAC-BUILD.md) and Python 3.10 or later with SQLite. Open a local workspace or connect to the same gateway and branch as an agent.
 2. Choose **Finder drive…**. Confirm the workspace and write access. Choose **Pin in Finder…** to select the persistent location, then **Control–Command–T** to add it under Favorites. For local workspaces you can enable **Mount automatically when I open this local workspace**.
-3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS → Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
+3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS → Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. While connected, right-click a file in the app and choose **Show in Finder** to select it by name. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
 4. Save a file and wait for **Synced**. A [folder sync agent](SYNC.md) receives changes on its next pass. The Mac polls for other clients’ updates. Close files before changing branches, viewing a different revision or ejecting. Choose **Eject Astra FS** to disconnect the drive. Your Favorite stays in place.
 
 The [Favorite](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) points at the local directory `~/.astra-fs/Sidebar/Astra FS`. The drive mounts on the `Files` child. Keeping the parent on the Mac’s disk preserves its bookmark across reconnects. The mount uses `nobrowse` to suppress a duplicate server entry under Locations. No administrator permission, kernel extension or system-wide NFS service is required.
@@ -44,6 +64,7 @@ For video use an indexed movie with short keyframe spacing. For a slower connect
 These tests use synthetic files and isolated temporary directories. The mount tests require a regular logged-in macOS user. The desktop and playback tests need the Swift toolchain and FFmpeg.
 
 ```sh
+python3 -IB mac/Local/test_offline.py
 python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_rename_recovery.py
 python3 -IB mac/Drive/test_nfs.py --mount

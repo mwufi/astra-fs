@@ -48,7 +48,7 @@ class MovieSession(unittest.TestCase):
                 "xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-warnings-as-errors",
                 "-target", f"{platform.machine()}-apple-macosx14.0",
                 *sorted((mac / "Playback/Sources").glob("*.swift")),
-                *(mac / f"App/{name}.swift" for name in ("Helpers", "Workspace", "WorkspaceAPI", "FileLink", "Preview")),
+                *(mac / f"App/{name}.swift" for name in ("Helpers", "Offline", "Workspace", "WorkspaceAPI", "FileLink", "Preview")),
                 HERE / "MovieSessionChecks.swift", "-o", home / "checks",
             )
             # A real, closely interleaved AAC track. Silent fixtures do not exercise the audio scan.

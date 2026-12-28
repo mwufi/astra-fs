@@ -15,7 +15,7 @@ enum Library: String, CaseIterable, Identifiable {
 }
 
 enum Dialog: String, Identifiable {
-    case history, fork, endpoint, location, drive
+    case history, fork, endpoint, location, drive, offline
     var id: String { rawValue }
 }
 
@@ -56,11 +56,14 @@ final class Workspace: ObservableObject {
     @Published var transfer: Transfer?
     @Published var mounted: URL?
     @Published private(set) var drive: DriveStatus?
+    @Published private(set) var offline: OfflineCopy?
     @Published private(set) var autoMountLocal = UserDefaults.standard.bool(forKey: "mountLocalDrive")
     @Published var notice: String?
     private var job: Task<Void, Never>?
     private var local: Companion?
     private var volume: Companion?
+    private var copier: Companion?
+    private var copyMonitor: Task<Void, Never>?
     private var driveMonitor: Task<Void, Never>?
     private var treeRefresh: Task<Void, Never>?
     private var noticeJob: Task<Void, Never>?
@@ -73,6 +76,13 @@ final class Workspace: ObservableObject {
     var revision: String { String((tree?.commit ?? "").prefix(10)) }
     var selected: RemoteFile? { tree?.entries.first { $0.path == selection } }
     var canUpload: Bool { !isPast && access?.writable(branch) == true && library == .files }
+    var canSyncFolder: Bool {
+        guard connected, canUpload, !locked, drive?.disconnecting != true else { return false }
+        if let scope = access?.subtree, !scope.isEmpty {
+            return folder == scope || folder.hasPrefix(scope + "/")
+        }
+        return true
+    }
     var entries: [RemoteFile] { tree?.entries ?? [] }
     var visible: [RemoteFile] {
         let term = search.trimmingCharacters(in: .whitespaces)
@@ -124,7 +134,7 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func connect(localMode: Bool = false, useKeychain: Bool = false) async {
+    func connect(localMode: Bool = false, useKeychain: Bool = false, skipMount: Bool = false) async {
         guard !locked, !connected else { return }
         busy = localMode ? "Opening local workspace…" : "Connecting…"
         defer {
@@ -148,7 +158,7 @@ final class Workspace: ObservableObject {
             try await load(client, ref: startingBranch, newBranch: startingBranch)
             local = helper
             api = client
-            if localMode && autoMountLocal && Companion.finder != nil {
+            if localMode && autoMountLocal && !skipMount && Companion.finder != nil {
                 await reconnectDrive()
             }
             if !localMode {
@@ -177,6 +187,9 @@ final class Workspace: ObservableObject {
     func disconnect() async -> Bool {
         guard !locked else { return false }
         if !(await unmount()) { return false }
+        busy = "Closing workspace…"
+        defer { busy = nil }
+        if !(await finishOffline()) { return false }
         job?.cancel()
         job = nil
         transfer = nil
@@ -236,6 +249,9 @@ final class Workspace: ObservableObject {
         let follow = volume != nil && drive?.ref != ref
         if follow {
             guard await ejectDrive() else { throw CancellationError() }
+        }
+        if let copy = offline, copy.selection.branch != ref {
+            guard await finishOffline() else { throw CancellationError() }
         }
         tree = snapshot
         branches = listed
@@ -322,12 +338,16 @@ final class Workspace: ObservableObject {
     }
 
     private func refreshFromDrive(_ state: DriveStatus) {
-        guard !isPast, state.ref == branch, let api,
-              state.commit != tree?.commit, !state.retrying else { return }
+        if !state.retrying { refreshFromSync(ref: state.ref, commit: state.commit, viaDrive: true) }
+    }
+
+    private func refreshFromSync(ref: String, commit: String, viaDrive: Bool) {
+        guard !isPast, ref == branch, let api, commit != tree?.commit else { return }
         treeRefresh?.cancel()
         treeRefresh = Task { [weak self] in
             guard let self else { return }
-            while !Task.isCancelled, self.drive?.commit == state.commit {
+            while !Task.isCancelled, self.branch == ref, !self.isPast,
+                  (viaDrive ? self.drive?.commit : self.offline?.status.commit) == commit {
                 if self.locked {
                     try? await Task.sleep(for: .milliseconds(300))
                     continue
@@ -335,8 +355,9 @@ final class Workspace: ObservableObject {
                 do {
                     // A normal upload may already have advanced the branch.
                     // Read its current tip instead of restoring an older event.
-                    let snapshot = try await api.tree(state.ref)
-                    guard !Task.isCancelled, !self.isPast, self.drive?.ref == state.ref else { return }
+                    let snapshot = try await api.tree(ref)
+                    guard !Task.isCancelled, self.connected, !self.isPast, self.branch == ref,
+                          (viaDrive ? self.drive?.commit : self.offline?.status.commit) == commit else { return }
                     if self.locked { continue }
                     self.tree = snapshot
                     if !self.folder.isEmpty && !self.entries.contains(where: { $0.isFolder && $0.path == self.folder }) {
@@ -356,6 +377,116 @@ final class Workspace: ObservableObject {
         do { _ = try await attachDrive() }
         catch is CancellationError { return }
         catch { report(error) }
+    }
+
+    func startOffline(_ selection: OfflineSelection) async {
+        guard canSyncFolder, let api, copier == nil, offline == nil,
+              branch == selection.branch, tree?.commit == selection.commit,
+              folder.utf8.elementsEqual(selection.subtree.utf8) else {
+            error = "Open the current writable folder and review its latest version before syncing."
+            return
+        }
+        busy = "Opening offline folder…"
+        defer { busy = nil }
+        let helper = Companion(local: false)
+        do {
+            let first = try await helper.startOffline(selection, origin: api.origin, personal: localMode)
+            copier = helper
+            offline = OfflineCopy(selection: selection, status: first)
+            copyMonitor = Task { [weak self, weak helper] in
+                guard let helper else { return }
+                let events = helper.messages { try OfflineStatus.parse($0, key: first.key) }
+                for await state in events {
+                    guard let self, self.copier === helper, !Task.isCancelled else { return }
+                    if state.conflicts > (self.offline?.status.conflicts ?? 0) {
+                        self.notify("Check the conflict copies in your offline folder.")
+                    }
+                    if self.offline?.status.phase != .stopping { self.offline?.status = state }
+                    if state.phase == .ready {
+                        self.refreshFromSync(ref: selection.branch, commit: state.commit, viaDrive: false)
+                    }
+                }
+                guard let self, self.copier === helper, !Task.isCancelled else { return }
+                if self.offline?.status.phase == .stopping {
+                    self.offline = nil
+                } else if self.offline?.status.paused != true {
+                    self.offline?.status.phase = .blocked
+                }
+                self.copier = nil
+                self.copyMonitor = nil
+            }
+        } catch {
+            helper.stop()
+            sheet = nil
+            report(error)
+        }
+    }
+
+    @discardableResult
+    func pauseOffline() async -> Bool {
+        guard !locked else { return false }
+        busy = "Pausing offline sync…"
+        defer { busy = nil }
+        return await finishOffline()
+    }
+
+    private func finishOffline() async -> Bool {
+        guard let helper = copier else { offline = nil; return true }
+        offline?.status.phase = .stopping
+        helper.stop()
+        let deadline = ContinuousClock.now + .seconds(15)
+        while helper.process.isRunning && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !helper.process.isRunning else {
+            error = "An offline sync is still finishing. Leave Astra FS open until it pauses."
+            return false
+        }
+        copyMonitor?.cancel()
+        copyMonitor = nil
+        copier = nil
+        offline = nil
+        return true
+    }
+
+    func revealOffline(pin: Bool = false) {
+        guard let copy = offline else { return }
+        let url = copy.status.directory
+        let fd = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+        guard fd >= 0 else {
+            error = "The offline folder moved or is no longer available."
+            return
+        }
+        defer { close(fd) }
+        var info = stat()
+        var volume = statfs()
+        guard fstat(fd, &info) == 0, info.st_uid == geteuid(),
+              fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else {
+            error = "The offline folder must stay on this Mac."
+            return
+        }
+        if pin {
+            notify("In Finder, press ⌃⌘T to add Astra Offline to Favorites.")
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+                guard error != nil else { return }
+                Task { @MainActor [weak self] in self?.notify("The offline folder could not be opened.") }
+            }
+        }
+    }
+
+    func mountedItem(_ file: RemoteFile) -> URL? {
+        guard let mounted, !locked, drive?.disconnecting == false,
+              (file.isFile || file.isFolder), validPath(file.path), entries.contains(file),
+              !file.path.split(separator: "/").contains(where: { $0.hasPrefix("._") || $0 == ".DS_Store" })
+        else { return nil }
+        return mounted.appendingPathComponent(file.path, isDirectory: file.isFolder)
+    }
+
+    func revealMounted(_ file: RemoteFile) {
+        guard let url = mountedItem(file) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func showInFinder(pin: Bool = false, automatic: Bool? = nil) async {
