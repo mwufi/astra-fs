@@ -15,6 +15,8 @@ python3 tests/compat.py
 python3 tests/test_agents.py
 python3 tests/test_apply.py
 python3 tests/test_stream.py
+python3 tests/test_selection.py
+python3 tests/test_sparse.py
 python3 tests/test_cache.py
 python3 -m unittest discover -v -s tests -p test_journal.py
 python3 -m unittest -v bridges.test_mount

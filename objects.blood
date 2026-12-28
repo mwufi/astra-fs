@@ -65,9 +65,7 @@ pub fn Session.put(mut s: Session, kind: str, id: str, bytes: [u8]) needs { std.
 }
 
 // The private cache holds only immutable, verified bytes. It never holds a branch.
-pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
-    fails { std.sys.IoError, format.Invalid, store.Problem } {
-    format.check_id(id)?
+pub fn Session.lookup_bytes(mut s:Session, id:str, length:u64) -> Option<Vec<u8>> needs {std.sys.Fs} {
     if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
         if !s.cache_ready && !s.budget.is_none() {
             // Trim even if this command only reads existing cache entries.
@@ -76,9 +74,24 @@ pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64
         }
         if (s.budget ?? std.u64.MAX) > 0 && cached(s.cache,id,length) is .Some(saved) {
             s.hits += 1
-            return saved
+            return .Some(move saved)
         }
     }
+    .None
+}
+
+pub fn Session.remember(mut s:Session, id:str, bytes:[u8]) needs {std.sys.Fs} {
+    if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
+        // Caching is an optimization. A full cache disk cannot invalidate
+        // an already verified read or a successful origin write.
+        if (try cache_install(s.cache,id,bytes,s.budget,mut s.allowance)).is_err() { s.budget = .Some(0) }
+    }
+}
+
+pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    format.check_id(id)?
+    if s.lookup_bytes(id,length) is .Some(saved) { return saved }
     let bytes = if length == 0 {
         store.get(mut s.client, key)?
     } else {
@@ -89,11 +102,7 @@ pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64
     if digest(bytes) != id || (length != 0 && bytes.len() != length) {
         fail bad("corrupt object or unexpected length: $key")
     }
-    if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
-        // Caching is an optimization. A full cache disk cannot invalidate
-        // an already verified read or a successful origin write.
-        if (try cache_install(s.cache,id,bytes,s.budget,mut s.allowance)).is_err() { s.budget = .Some(0) }
-    }
+    s.remember(id,bytes)
     bytes
 }
 
@@ -147,6 +156,11 @@ pub fn Session.tree(mut s: Session, c: format.Commit) -> Vec<format.Entry> needs
 
 priv fn page_for(c: format.Commit, path: str) -> u64 fails {format.Invalid} {
     format.check_path(path)?
+    page_for_key(c, path)?
+}
+
+// Allow search keys such as "shot/" that fall between valid stored paths.
+priv fn page_for_key(c: format.Commit, path: str) -> u64 fails {format.Invalid} {
     let lo: u64 = 0
     let hi = c.pages.len()
     while lo < hi {
@@ -155,6 +169,52 @@ priv fn page_for(c: format.Commit, path: str) -> u64 fails {format.Invalid} {
     }
     if lo == 0 { fail bad("missing root page") }
     lo - 1
+}
+
+pub fn Session.selected_tree(mut s: Session, c: format.Commit, only: [str]) -> Vec<format.Entry>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let targets: Set<str> = Set.new()
+    let pages: Set<u64> = Set.new()
+    pages.insert(0)
+    for path in only {
+        if !targets.insert(path.clone()) { continue }
+        pages.insert(page_for(c, path)?)
+        for i in 0..path.len() {
+            if path.byte(i) == '/' { pages.insert(page_for_key(c, path[0..i])?) }
+        }
+    }
+
+    let rows: Vec<format.Entry> = []
+    if only.is_empty() || targets.contains("") {
+        rows = s.tree(c)?
+    } else {
+        // A child always sorts after its parent. Schedule subtree pages only
+        // for explicitly selected directories, never for incidental ancestors.
+        for i in 0..c.pages.len() {
+            if !pages.contains(i) { continue }
+            let page = s.load_page(c, i)?
+            for row in move page {
+                if !selected(row.path, only) { continue }
+                if row.kind == "dir" && targets.contains(row.path) {
+                    // "shot.note" sorts between "shot" and "shot/mesh".
+                    // The page straddling "shot/" can hold the first child.
+                    let prefix = "${row.path}/"
+                    let first = page_for_key(c, prefix)?
+                    pages.insert(first)
+                    let j = first + 1
+                    while j < c.pages.len() && c.pages[j].first.starts_with(prefix) {
+                        pages.insert(j)
+                        j += 1
+                    }
+                }
+                rows.push(move row)
+            }
+        }
+        validate_tree(rows)?
+    }
+    for path in only { let _ = file_index(rows, path)? }
+    rows
 }
 
 priv fn file_index(rows: [format.Entry], path: str) -> u64 fails {format.Invalid} {

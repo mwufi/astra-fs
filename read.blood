@@ -67,6 +67,74 @@ priv fn write_piece(file:str, pos:u64, bytes:[u8]) needs {std.sys.Fs}
     }
 }
 
+@derive(Copy)
+priv struct Span {
+    part: Slice
+    start: u64
+    end: u64
+}
+
+// Count physical bytes once, including duplicate locators. The dense fallback
+// retains whole-pack verification. Never install a partial span as a pack.
+priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:Group) -> Option<u64>
+    needs {std.sys.Fs,std.sys.Process} fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let first = g.parts[0]
+    let total = rows[first.row].chunks[first.chunk].total
+    let spans:Vec<Span> = []
+    for part in g.parts {
+        let loc = rows[part.row].chunks[part.chunk]
+        if loc.total != total { fail bad("pack length mismatch") }
+        spans.push(Span {part,start:loc.offset,end:loc.offset+loc.size})
+    }
+    spans.sort_by { a,b =>
+        if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
+    }
+    let covered:u64 = 0
+    let last:u64 = 0
+    for span in spans {
+        if span.end > last {
+            covered += span.end - std.num.max(last,span.start)
+            last = span.end
+        }
+    }
+    if covered * 2 >= total { return .None }
+
+    let missing:Vec<Span> = []
+    for span in spans {
+        let e = rows[span.part.row]
+        let loc = e.chunks[span.part.chunk]
+        if s.lookup_bytes(loc.id,loc.size) is .Some(data) {
+            write_piece(at_path(root,e.path),span.part.pos,data)?
+        } else { missing.push(span) }
+    }
+    let key = obj_key("packs",g.pack)?
+    let i:u64 = 0
+    while i < missing.len() {
+        let start = missing[i].start
+        let end = missing[i].end
+        let next = i+1
+        while next < missing.len() && missing[next].start <= end {
+            end = std.num.max(end,missing[next].end)
+            next += 1
+        }
+        let data = store.range(mut s.client,key,start,end-start)?
+        if data.len() != end-start { fail bad("short pack range") }
+        s.gets += 1
+        s.read_bytes += data.len()
+        for j in i..next {
+            let span = missing[j]
+            let e = rows[span.part.row]
+            let loc = e.chunks[span.part.chunk]
+            let bytes = data[span.start-start..span.end-start]
+            check_data(loc,bytes,false)?
+            s.remember(loc.id,bytes)
+            write_piece(at_path(root,e.path),span.part.pos,bytes)?
+        }
+        i = next
+    }
+    .Some(covered)
+}
+
 // Verify or restore in pack order. Only one whole pack is resident at a time.
 pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [str]) -> u64 needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
@@ -74,13 +142,9 @@ pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [
     let groups = group_ranges(rows, only)?
     let total: u64 = 0
     for g in groups {
-        if !verify && !only.is_empty() && g.parts.len() == 1 {
-            let part = g.parts[0]
-            let loc = rows[part.row].chunks[part.chunk]
-            if loc.size * 2 < loc.total && !s.has_pack(loc.pack)? {
-                let data = s.fetch(obj_key("packs",loc.pack)?,loc.id,loc.offset,loc.size)?
-                write_piece(at_path(root, rows[part.row].path),part.pos,data)?
-                total += data.len()
+        if !verify && !only.is_empty() && !s.has_pack(g.pack)? {
+            if s.restore_partial(rows, root, g)? is .Some(n) {
+                total += n
                 continue
             }
         }

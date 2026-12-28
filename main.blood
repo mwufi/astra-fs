@@ -196,7 +196,7 @@ priv fn dispatch(mut s:Session, a:Args)
         else { output(format.encode_index(page[i..i+1])?)? }
         return
     }
-    let rows = s.tree(c)?
+    let rows = if a.only.is_empty() { s.tree(c)? } else { s.selected_tree(c, a.only)? }
     match a.cmd {
         "summary" => output(summary(id,c,rows))?,
         "index" => output(format.encode_index(rows)?)?,
@@ -218,7 +218,6 @@ priv fn dispatch(mut s:Session, a:Args)
         "prefetch" => {
             if s.cache.is_empty() { fail bad("prefetch requires --cache") }
             if !a.metadata { let _ = s.transfer(rows,"",a.only)? }
-            else { for path in a.only { let _ = file_index(rows,path)? } }
             output(id)?
         },
         "revert" => {
