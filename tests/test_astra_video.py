@@ -156,6 +156,22 @@ class Video(unittest.TestCase):
     def meter(self):
         return json.loads(self.cli("meter"))["upload_bytes"]
 
+    def test_isolated_script_reports_missing_or_outdated_sibling(self):
+        script = self.root / "astra_video.py"
+        script.write_bytes((ROOT / "scripts" / script.name).read_bytes())
+        for expected in (b"place astra.py beside", b"same revision"):
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", script, "--help"],
+                cwd=self.root,
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn(b"Traceback", result.stderr)
+            (self.root / "astra.py").write_text("# Old client without --base-from\n")
+
     def test_attach_to_existing_original_and_repeat_both_receipts(self):
         sample(self.source, "1920x1080", audio=True)
         self.gateway()

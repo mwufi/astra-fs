@@ -25,6 +25,8 @@ else:
     spec = importlib.util.spec_from_file_location("astra", client)
     astra = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(astra)
+    if not hasattr(astra, "add_upload_base"):
+        raise SystemExit("astra-video: copy astra.py and astra_video.py from the same revision")
 
 PREVIEWS = ".astra-previews"
 SCALE = (
