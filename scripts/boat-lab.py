@@ -87,6 +87,18 @@ class Lab:
             "ssh", vm, f"set -euo pipefail; umask 077; cd {self.work}; {script}", **options
         )
 
+    def result(self, vm, script, *, log, timeout):
+        # SSH can deliver stderr after the final stdout write. Capture the
+        # command's result on the guest before either stream crosses SSH.
+        if not re.fullmatch(r"[a-z-]+\.log", log):
+            raise ValueError("invalid stage log")
+        path = f"test-results/{log}.stdout"
+        self.shell(vm, f"({script}) > {path}", log=log, timeout=timeout)
+        data = self.shell(vm, f"cat -- {path}")
+        with (self.output / log).open("ab") as stream:
+            stream.write(b"\n" + data)
+        return data.decode().strip()
+
     def launch(self, count):
         # Tag every attempt so an interrupted response can be reconciled.
         for role in range(count):
@@ -202,11 +214,10 @@ class Lab:
             print(f"Self-host {action}", flush=True)
             command = f"bash scripts/boat-selfhost.sh {action} {self.revision} " + " ".join(pins)
             log = f"selfhost-{action}.log"
-            self.shell(vm, setup + command, log=log, timeout=420)
-            last = (self.output / log).read_text().strip().splitlines()[-1]
-            if not re.fullmatch("[a-f0-9]{64}", last):
-                raise RuntimeError(f"expected a commit ID at end of {log}")
-            return last
+            result = self.result(vm, setup + command, log=log, timeout=420)
+            if not re.fullmatch("[a-f0-9]{64}", result):
+                raise RuntimeError(f"expected exactly one commit ID from {action}")
+            return result
 
         base = stage(a, "seed")
         proposed = stage(b, "build", base)
@@ -313,14 +324,14 @@ class Lab:
             def peer(vm):
                 role = "a" if vm == a else "b"
                 log = f"peer-{role}.log"
-                self.shell(
+                result = self.result(
                     vm,
                     activate + f"timeout -k 10s 8m python3 tests/two_clients.py ./drift "
                     f"--role {role} --store {uri} --workflows",
                     timeout=510,
                     log=log,
                 )
-                return json.loads((self.output / log).read_text().splitlines()[-1])
+                return json.loads(result.splitlines()[-1])
 
             peers = parallel(peer, guests)
             check_peers(peers)

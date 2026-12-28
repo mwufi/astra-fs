@@ -82,25 +82,48 @@ class Controller(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), data)
             self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
 
+    def test_result_keeps_delayed_diagnostics_out_of_machine_output(self):
+        work = self.job.output / "guest"
+        (work / "test-results").mkdir(parents=True)
+
+        def local_shell(vm, script, log=None, **options):
+            p = subprocess.run(
+                ["bash", "-euc", script], cwd=work, capture_output=True, check=True
+            )
+            if log:
+                (self.job.output / log).write_bytes(p.stdout + p.stderr)
+                return None
+            return p.stdout
+
+        with patch.object(self.job, "shell", side_effect=local_shell):
+            pin = "a" * 64
+            script = f"echo {pin}; echo verified >&2"
+            result = self.job.result("bx_a", script, log="selfhost-accept.log", timeout=1)
+            self.assertEqual(result, pin)
+            log = (self.job.output / "selfhost-accept.log").read_text()
+            self.assertEqual(log.splitlines()[-1], pin)
+            self.assertIn("verified", log)
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.job.result("bx_a", f"echo {pin}; false", log="peer-a.log", timeout=1)
+            with self.assertRaises(ValueError):
+                self.job.result("bx_a", script, log="../escape.log", timeout=1)
+
     def test_selfhost_pins_controls_and_rejects_inconsistent_peer(self):
         ids = ["1" * 64, "2" * 64, "3" * 64, "3" * 64]
         guests = ["bx_a", "bx_b"]
 
-        def stage(vm, script, log, timeout):
-            (self.job.output / log).write_text("stage diagnostics\n" + next(outputs) + "\n")
-
-        with patch.object(self.job, "shell", side_effect=stage) as shell:
-            outputs = iter(ids)
+        with patch.object(self.job, "result", side_effect=ids) as shell:
             report = self.job.selfhost(guests, "")
             self.assertEqual(list(report.values()), ids[:3])
             self.assertEqual([c.args[0] for c in shell.call_args_list], guests * 2)
             self.assertTrue(shell.call_args_list[2].args[1].endswith(ids[0] + " " + ids[1]))
-            outputs = iter(ids[:3] + ["4" * 64])
+            shell.side_effect = ids[:3] + ["4" * 64]
             with self.assertRaisesRegex(RuntimeError, "different self-host"):
                 self.job.selfhost(guests, "")
-            outputs = iter(["unrecognized result"])
-            with self.assertRaisesRegex(RuntimeError, "expected a commit"):
-                self.job.selfhost(guests, "")
+            for invalid in ("", "unrecognized result", ids[0] + "\n" + ids[1]):
+                shell.side_effect = [invalid]
+                with self.assertRaisesRegex(RuntimeError, "expected exactly one commit ID"):
+                    self.job.selfhost(guests, "")
 
     def test_compare_pins_race_result_rescue_and_integration(self):
         common = dict(
