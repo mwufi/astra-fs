@@ -1,0 +1,324 @@
+"""Exercise the real loopback gateway with --reference or DRIFT_BIN."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import contextlib
+import hashlib
+import http.client
+import io
+import json
+import os
+import random
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bridges.cloud.staging import BLOCK, Staging
+from scripts import astra_auth, astra_gateway
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class GatewayTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = self.root / "objects"
+        self.auth = self.root / "auth.json"
+        self.tokens = self.root / "tokens"
+        self.credentials("init", "--output-dir", str(self.tokens))
+        engine = (
+            ["--bin", os.environ["DRIFT_BIN"]] if os.environ.get("DRIFT_BIN") else ["--reference"]
+        )
+        self.opts = astra_gateway.options(
+            engine
+            + [
+                "--store",
+                str(self.store),
+                "--auth-file",
+                str(self.auth),
+                "--state",
+                str(self.root / "state"),
+                "--port",
+                "0",
+                "--init",
+            ]
+        )
+        self.stack = self.enter_service()
+        self.addCleanup(lambda: self.stack.close())
+        self.base = self.json("GET", "/v1/head")["commit"]
+
+    def credentials(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, astra_auth.main([*args, "--auth-file", str(self.auth)]))
+
+    def enter_service(self):
+        stack = contextlib.ExitStack()
+        self.server = stack.enter_context(astra_gateway.serve(self.opts))
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.02,))
+        thread.start()
+        stack.callback(thread.join, 5)
+        stack.callback(self.server.shutdown)
+        return stack
+
+    def restart(self):
+        self.stack.close()
+        self.stack = self.enter_service()
+
+    def request(self, method, route, body=None, *, actor="agent", headers=None, status=200):
+        header = dict(headers or {})
+        if actor:
+            header["Authorization"] = (
+                "Bearer " + (self.tokens / f"{actor}.token").read_text().strip()
+            )
+        if isinstance(body, dict):
+            header["Content-Type"] = "application/json"
+            body = json.dumps(body).encode()
+        with contextlib.closing(
+            http.client.HTTPConnection(*self.server.server_address, timeout=30)
+        ) as client:
+            client.request(method, route, body=body, headers=header)
+            reply = client.getresponse()
+            data = reply.read()
+            if status is not None:
+                self.assertEqual(reply.status, status, (method, route, data[:128]))
+            if method == "HEAD":
+                self.assertEqual(data, b"")
+            return reply, data
+
+    def json(self, *args, **kw):
+        return json.loads(self.request(*args, **kw)[1])
+
+    def spec(self, path, data, **fields):
+        return {
+            "branch": "main",
+            "path": path,
+            "base": self.base,
+            "size": len(data),
+            "message": "Publish",
+            "sha256": sha(data),
+            **fields,
+        }
+
+    def begin(self, spec, **kw):
+        return self.json("POST", "/v1/uploads", spec, **kw)
+
+    def put(self, key, offset, data, *, checksum=None, **kw):
+        return self.json(
+            "PUT",
+            f"/v1/uploads/{key}?offset={offset}",
+            data,
+            headers={"X-Astra-SHA256": checksum or sha(data)},
+            **kw,
+        )
+
+    def finish(self, key, **kw):
+        return self.json("POST", f"/v1/uploads/{key}/commit", {}, **kw)
+
+    def stage(self, spec, data, **kw):
+        key = self.begin(spec, **kw)["id"]
+        for start in range(0, len(data), BLOCK):
+            self.put(key, start, data[start : start + BLOCK], **kw)
+        return key
+
+    def publish(self, spec, data, **kw):
+        return self.finish(self.stage(spec, data, **kw), **kw)["commit"]
+
+    def test_auth_reload_and_scope(self):
+        self.request("GET", "/healthz", actor=None)
+        self.request("GET", "/v1/tree", actor=None, status=401)
+        self.request("GET", "/v1/tree", actor="viewer")
+        self.begin(self.spec("clip", b""), actor="viewer", status=403)
+        self.credentials(
+            "add",
+            "--name",
+            "render",
+            "--branch",
+            "take",
+            "--allow-fork",
+            "--subtree",
+            "work",
+            "--output-dir",
+            str(self.tokens),
+        )
+        self.json("POST", "/v1/fork", {"branch": "take", "base": self.base}, actor="render")
+        self.json(
+            "POST", "/v1/fork", {"branch": "other", "base": self.base}, actor="render", status=403
+        )
+        self.begin(self.spec("work/clip", b"x"), actor="render", status=403)
+        self.begin(self.spec("workshop/clip", b"x", branch="take"), actor="render", status=403)
+        good = self.spec("work/clip", b"x", branch="take")
+        key = self.stage(good, b"x", actor="render")
+        self.finish(key, status=404)
+        self.credentials("revoke", "--name", "render")
+        self.finish(key, actor="render", status=401)
+        self.assertEqual(self.base, self.json("GET", "/v1/head?ref=take")["commit"])
+
+    def test_input_validation(self):
+        for path in ("", ".", "..", "/x", "a/../b", "x//y", "nul\0", "x" * 256):
+            self.begin(self.spec(path, b""), status=400)
+        for patch_data in (
+            {"base": "main"},
+            {"size": True},
+            {"extra": None},
+            {"sha256": "1" * 64},
+            {"message": "a\x00"},
+            {"branch": "foo/other"},
+        ):
+            expected = 200 if "sha256" in patch_data else 400
+            self.begin(self.spec("x", b"") | patch_data, status=expected)
+        self.request(
+            "POST",
+            "/v1/uploads",
+            b'{"a":1,"a":2}',
+            status=400,
+            headers={"Content-Type": "application/json"},
+        )
+        self.request("GET", "/v1/head?ref=main&ref=other", status=400)
+        self.request("GET", "/v1/file?path=%FF", status=400)
+        self.request("GET", "/v1/log?limit=101", status=400)
+        self.request("GET", "/v1/head?ref=no-such", status=404)
+        self.request("GET", "/v1/head?ref=" + "0" * 64, status=404)
+
+    def test_ranges_and_pinning(self):
+        path = "movies/A + 日 ?.mp4"
+        data = random.Random(5).randbytes(BLOCK + 131)
+        pin = self.publish(self.spec(path, data), data)
+        url = "/v1/file?" + urlencode({"ref": pin, "path": path})
+        tree = self.json("GET", "/v1/tree")
+        self.assertEqual(tree["commit"], pin)
+        self.assertNotIn("chunks", tree["entries"][-1])
+        meta, _ = self.request("HEAD", url)
+        tag = meta.getheader("ETag")
+        self.assertEqual(meta.getheader("Accept-Ranges"), "bytes")
+        self.assertEqual(int(meta.getheader("Content-Length")), len(data))
+        self.assertEqual(meta.getheader("Content-Type"), "video/mp4")
+        self.request("GET", url, status=413)
+        self.request("GET", url, headers={"Range": "bytes=0-"}, status=413)
+        self.request("GET", url, headers={"Range": "bytes=0-1", "If-Match": '"bad"'}, status=412)
+        self.request("GET", url, headers={"If-None-Match": tag}, status=304)
+        total = 0
+        for span, a, b in (
+            ("0-0", 0, 1),
+            ("131070-131076", 131070, 131077),
+            ("-17", len(data) - 17, len(data)),
+            (f"{BLOCK}-", BLOCK, len(data)),
+            (f"{BLOCK}-99999999", BLOCK, len(data)),
+        ):
+            response, body = self.request(
+                "GET", url, headers={"Range": "bytes=" + span, "If-Match": tag}, status=206
+            )
+            self.assertEqual(body, data[a:b])
+            self.assertEqual(response.getheader("Content-Range"), f"bytes {a}-{b - 1}/{len(data)}")
+            self.assertEqual(response.getheader("X-Astra-SHA256"), sha(body))
+            total += len(body)
+        for span in ("bytes=2-1", "bytes=-0", f"bytes={len(data)}-", "bytes=0-1,3-4", "unknown"):
+            invalid, _ = self.request("GET", url, status=416, headers={"Range": span})
+            self.assertEqual(invalid.getheader("Content-Range"), f"bytes */{len(data)}")
+        self.assertEqual(self.json("GET", "/v1/meter")["file_bytes"], total)
+        newer = self.publish(self.spec(path, b"new", base=pin), b"new")
+        self.assertNotEqual(pin, newer)
+        self.assertEqual(
+            self.request("GET", url, status=206, headers={"Range": "bytes=0-2"})[1], data[:3]
+        )
+        self.assertEqual(self.request("GET", url.replace(pin, "main"))[1], b"new")
+        self.assertEqual(self.json("GET", "/v1/log?limit=1")["commits"][0]["parents"], [pin])
+
+    def test_upload_restart_interrupted_tail_and_stable_receipt(self):
+        spec = self.spec("clip", b"abcdef")
+        key = self.begin(spec)["id"]
+        self.put(key, 0, b"abc", checksum=sha(b"no"), status=422)
+        self.put(key, 0, b"abc")
+        self.put(key, 0, b"abc", status=409)
+        self.finish(key, status=409)
+        file = self.opts.state / "transfers" / key / "data"
+        with file.open("ab") as f:
+            f.write(b"unacknowledged tail")
+        self.restart()
+        self.assertEqual(3, self.begin(spec)["offset"])
+        self.put(key, 3, b"def")
+        commit = self.finish(key)["commit"]
+        self.assertFalse(file.exists())
+        self.restart()
+        self.assertEqual(commit, self.finish(key)["commit"])
+        self.assertEqual(commit, self.begin(spec)["commit"])
+        self.assertEqual(b"abcdef", self.request("GET", "/v1/file?path=clip")[1])
+        self.assertEqual(2, len(self.json("GET", "/v1/log")["commits"]))
+
+    def test_recover_lost_publication_ack_after_newer_commit(self):
+        spec = self.spec("clip", b"version1")
+        key = self.stage(spec, b"version1")
+        publish = self.server.origin.publish
+
+        def uncertain(*args):
+            publish(*args)
+            raise OSError("ambiguous acknowledgment")
+
+        with patch.object(self.server.origin, "publish", uncertain):
+            self.finish(key, status=502)
+        original = self.json("GET", "/v1/head")["commit"]
+        self.assertNotEqual(original, self.base)
+        winner = self.publish(self.spec("clip", b"version2", base=original), b"version2")
+        self.restart()
+        self.assertEqual(original, self.finish(key)["commit"])
+        self.assertEqual(winner, self.json("GET", "/v1/head")["commit"])
+
+    def test_empty_mismatch_quota_expiry_and_cancellation(self):
+        self.server.staging.max_file = 8
+        self.server.staging.max_total = 8
+        self.begin(self.spec("too-big", b"123456789"), status=413)
+        key = self.stage(self.spec("a", b"12345678"), b"abcdefgh")
+        self.finish(key, status=422)
+        self.begin(self.spec("b", b"1"), status=507)
+        self.json("DELETE", "/v1/uploads/" + key)
+        key = self.begin(self.spec("b", b"1"))["id"]
+        self.server.staging._update(key, offset=0)
+        with patch("bridges.cloud.staging.time.time", return_value=9999999999):
+            self.server.staging.collect()
+        self.put(key, 0, b"x", status=404)
+        self.publish(self.spec("empty", b""), b"")
+        self.assertEqual(self.request("GET", "/v1/file?path=empty")[1], b"")
+        self.request("GET", "/v1/file?path=empty", status=416, headers={"Range": "bytes=0-0"})
+
+    def test_competing_publications(self):
+        keys = [self.stage(self.spec("r", data), data) for data in (b"left", b"right")]
+
+        def complete(key):
+            return self.request("POST", "/v1/uploads/" + key + "/commit", {}, status=None)[0].status
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual([200, 409], sorted(pool.map(complete, keys)))
+        self.begin(self.spec("next", b"stale"), status=409)
+        self.assertIn(self.request("GET", "/v1/file?path=r")[1], (b"left", b"right"))
+
+    def test_private_staging(self):
+        with self.assertRaises(BlockingIOError):
+            Staging(self.opts.state, self.server.origin, "other")
+        self.stack.close()
+        with self.assertRaises(ValueError):
+            Staging(self.opts.state, self.server.origin, "other")
+        self.opts.state.chmod(0o755)
+        with self.assertRaises(ValueError):
+            Staging(self.opts.state, self.server.origin, "other")
+
+    def test_damage_fails_closed(self):
+        self.publish(self.spec("clip", b"original"), b"original")
+        pack = next((self.store / "packs").glob("*/*"))
+        pack.write_bytes(b"modified")
+        self.restart()
+        reply = self.json("GET", "/v1/file?path=clip", status=502)
+        self.assertNotIn("modified", str(reply))
+
+
+if __name__ == "__main__":
+    unittest.main()

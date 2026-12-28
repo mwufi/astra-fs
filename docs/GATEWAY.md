@@ -1,0 +1,54 @@
+# Connect an agent to a private Astra workspace
+
+The gateway keeps the storage credential and Linux Blood executable on the server. A Mac or agent gets a separate opaque credential and uses HTTPS. The service listens on 127.0.0.1. Connect through a private SSH tunnel or a trusted local TLS proxy. Do not expose the Python HTTP listener directly on a network.
+
+**One store is one read audience.** Every valid token can read all snapshots, including old and detached commits. A writer can publish only to its granted branch and paths. Use separate stores, processes and service credentials for different read audiences. Only the gateway and trusted administrators should have direct write access to this store. Follow the [credential guide](GATEWAY-AUTH.md) to issue, rotate and revoke access.
+
+## Try the service on a Linux host
+
+Run from this checkout with Python 3.10+ and a [built drift binary](../README.md#build-and-run). Start with an empty, private directory. Keep store, staging, credentials, caches and client files separate. Save the printed directory for the second shell.
+
+```sh
+umask 077
+work=$(mktemp -d)
+printf '%s\n' "$work"
+python3 scripts/astra_auth.py init --auth-file "$work/clients.json" --output-dir "$work/access"
+python3 scripts/astra_gateway.py --bin ./drift --store "$work/store" \
+    --state "$work/state" --auth-file "$work/clients.json" --init
+```
+
+The service creates main only if missing. Omit `--init` when serving an existing store. For a development run on macOS, substitute `--reference` for `--bin ./drift`. That option uses the Python compatibility codec, with different CPU and reuse-verification characteristics. The production candidate uses Blood's pinned reader, fork and conditional apply. Keep the gateway's staging directory on a local POSIX filesystem supporting flock, SQLite and durable fsync.
+
+For elastic capacity use a dedicated private `s3://bucket/prefix` as the store. Supply the server with the [SDK and scoped storage permissions](TEST-LAB.md#a-real-bucket-and-two-clients). Validate exact ranges, missing keys and conditional puts on your actual service first. Every stored version can incur storage, request and transfer charges. Aggregate capacity depends on that provider. Changing an endpoint, bucket, prefix or local store requires a separate state directory.
+
+## Protocol
+
+All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not put tokens in URLs. Use percent-encoded query values, including %2B for literal plus. JSON writes use Content-Type application/json and a Content-Length. The local HTTP adapter accepts up to 24 connections, 64 KiB JSON inputs, 32 MiB metadata responses, and 8 MiB binary bodies. It serves a trusted, bounded workspace. Keep the loopback-only transport behind a proxy with connection, timeout, rate, request and log controls. It does not support arbitrary untrusted tenants.
+
+| Request | Result |
+| --- | --- |
+| GET /healthz | Unauthenticated process liveness only |
+| GET /v1/branches | List the branch names visible in this workspace |
+| GET /v1/head?ref=main | Resolve to a commit |
+| GET /v1/tree?ref=main | Pin a commit with its flat index. The root is implicit. Each entry contains path, kind, mode, nanosecond mtime and file size if applicable. No file data or chunk lists |
+| GET /v1/log?ref=main&limit=20 | Up to 100 first-parent commits, newest first |
+| HEAD /v1/file?ref=ID&path=PATH | Size, strong ETag and range support, with no body |
+| GET /v1/file?ref=ID&path=PATH | One byte range, verified before responding. Pin the ID returned by tree and keep the ETag stable |
+| GET /v1/meter | Workspace-wide process counters, reset on restart |
+| POST /v1/fork | Create a new branch from an exact base ID, subject to a fork grant |
+| POST /v1/uploads | Begin or resume using branch, base, path, size, sha256 and message |
+| PUT /v1/uploads/ID?offset=N | Send the next block with X-Astra-SHA256 and Content-Length |
+| POST /v1/uploads/ID/commit | Send an empty JSON object to verify and publish |
+| DELETE /v1/uploads/ID | Cancel an unpublished stage owned by this credential |
+
+The [HTTP range protocol](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) uses inclusive start and end offsets. A successful range returns 206 and an exact Content-Range. A malformed, multiple or unsatisfiable range gets 416 with the object size. A requested transfer over 8 MiB, including an unbounded GET of a large asset, gets 413. The gateway never silently substitutes an entire large file. A single strong If-Match validator protects subsequent reads. Each response carries X-Astra-SHA256 for its body. The meter counts verified file payload bytes handed to the HTTP layer, including buffered responses that a client might cancel. This excludes metadata, TLS, protocol overhead and server-side storage reads. `--trace` logs offsets and sizes, plus native reader I/O totals on reader shutdown.
+
+## Durability and limits
+
+Each upload has a stable ID derived from its immutable request and credential. Repeat the identical initiation request to obtain the last durable offset or published commit. The stage is private to that credential. Rotating it abandons unfinished stages. Each block reaches disk before SQLite records its end offset. A crash can leave an unacknowledged tail, which the next block overwrites. The server verifies SHA-256 for the complete file and asks the engine to create missing authorized parent folders and put the file in one commit. A stale base returns 409. Never silently republish at a newer base.
+
+A receipt in the commit message permits recovery after losing the response to a successful branch update. On retry the gateway checks the first 64 first-parent commits for the matching direct child of the base and compares the published chunk hashes with the staged bytes. Beyond that history window, inspect the branch manually. A successful receipt persists before staging cleanup. Receipt records and idle uploads expire after 24 hours. Cancellation only removes local staging. It cannot undo a remote publication.
+
+Defaults allow 32 GiB per file, 64 GiB of reserved staging across 256 unfinished transfers, two simultaneous publications and four pinned readers. Lower `--max-upload-bytes` and `--max-staged-bytes` to fit available disk. Reservations are accounting limits, not preallocated space. Allow room for the complete staged file, store growth, SQLite and temporary objects. Readers index a snapshot in memory. Index and v1 page limits still apply. Use [audit and mirror](WORKFLOWS.md#retain-and-audit-history) for backup and independent recovery checks. Back up the state directory while the service is stopped if you need upload resume across a host loss. Maintain only one writer process per staging directory.
+
+Run `python3 tests/test_astra_auth.py` and `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_gateway.py` to exercise isolated credentials, range behavior, corrupt data, conflicts, restarts and a lost acknowledgment. Unset DRIFT_BIN for the reference path.
