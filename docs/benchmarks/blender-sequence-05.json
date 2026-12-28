@@ -1,0 +1,86 @@
+{
+  "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+  "blender": "5.3.1",
+  "commit": "5fb3f43c79e12e88752dd0888b99759a1414656b2ec1219275b26e6108ef550b",
+  "declared": {
+    "engine": "Cycles CPU",
+    "entry": "shots/orb.blend",
+    "frames": {
+      "101": "models/tile-0001.png",
+      "102": "models/tile-0002.png",
+      "103": "models/tile-0003.png"
+    },
+    "samples": 4,
+    "schema": 1,
+    "sha256": {
+      "models/mesh.blend": "2ea469fe545b35c6b511066ca109b952f6846cf8791545914618603a356dffdd",
+      "models/tile-0001.png": "4fb16a63552afc677b97cdde64a94b89beeca3c5842e473efe760c03859520e1",
+      "models/tile-0002.png": "8e25763240e9699a64f92977c82ff853c274ca7e6d6032ba55b6cea5857d2fec",
+      "models/tile-0003.png": "215974b5813ded60cfc6cbcd7ace103c7a4152a89fe7b9274cbe41fe7ff27dc0",
+      "shots/orb.blend": "99df22acb7f7b553c8124ff2e562e517439ec86c84481c8dc6cdf41a46a2f899"
+    }
+  },
+  "scanner": {
+    "exit_code": 3,
+    "flagged": {
+      "kind": "image",
+      "name": "checker.png",
+      "owner": "models/mesh.blend",
+      "raw": "//tile-0001.png",
+      "path": "models/tile-0001.png",
+      "source": "SEQUENCE",
+      "status": "unsupported"
+    },
+    "offline_verified": false
+  },
+  "selected": [
+    "models/mesh.blend",
+    "models/tile-0001.png",
+    "models/tile-0002.png",
+    "models/tile-0003.png",
+    "render-job.json",
+    "shots/orb.blend"
+  ],
+  "omitted": [
+    "models/checker.png",
+    "models/tile-0004.png",
+    "models/tile-0005.png",
+    "shots/checker.png"
+  ],
+  "rejected": [
+    {
+      "missing": [
+        "models/tile-0003.png"
+      ],
+      "changed": []
+    },
+    {
+      "missing": [],
+      "changed": [
+        "models/tile-0003.png"
+      ]
+    }
+  ],
+  "evaluated": {
+    "101": "models/tile-0001.png",
+    "102": "models/tile-0002.png",
+    "103": "models/tile-0003.png"
+  },
+  "frames": [
+    {
+      "frame": 101,
+      "rgb_sha256": "0d35258d76d27baf3b536d517cd274c3cb3a565011dad6eca85a10d8a56268ce",
+      "identical_pixels": 4096
+    },
+    {
+      "frame": 102,
+      "rgb_sha256": "4e2e23bcd4f95b18bec999341222a788fef6a9c0bd2a2a136b215b69f0e726db",
+      "identical_pixels": 4096
+    },
+    {
+      "frame": 103,
+      "rgb_sha256": "6c02408bb19f5c6244884ed1d5e986d677d65828c196d4ed52893a057df43d2b",
+      "identical_pixels": 4096
+    }
+  ]
+}

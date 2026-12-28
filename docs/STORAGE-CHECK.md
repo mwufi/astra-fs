@@ -97,5 +97,6 @@ objects remain separate from the peer and self-host workspaces.
 The stage requires every probe to pass. A successful run saves
 `storage-check.json` and includes the report under `storage_check` in
 `summary.json`. Check `storage-check.log` if the stage fails. The pinned
-VersityGW release supported all checks in isolated single-host Linux tests.
+VersityGW release passed the isolated single-host Linux tests and the two-peer
+[Boat checks](RESULTS.md). Production storage needs its own validation.
 The two-peer stage also exercises the private forwarding path.

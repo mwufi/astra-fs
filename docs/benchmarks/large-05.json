@@ -1,0 +1,66 @@
+{
+  "source_bytes": 536870912,
+  "address_space_limit_bytes": 268435456,
+  "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+  "original_sha256": "4b68ed0fe0ce8168207e64a3a25e19931b1349185cf1f67921356de6d302004a",
+  "push": {
+    "seconds": 2.892,
+    "gets": 0,
+    "get_bytes": 0,
+    "puts": 190,
+    "put_bytes": 537058487,
+    "cache_hits": 0
+  },
+  "verify_base": {
+    "seconds": 0.84,
+    "gets": 189,
+    "get_bytes": 537058423,
+    "puts": 0,
+    "put_bytes": 0,
+    "cache_hits": 0
+  },
+  "replace": {
+    "seconds": 1.652,
+    "gets": 189,
+    "get_bytes": 534852625,
+    "puts": 4,
+    "put_bytes": 2393511,
+    "cache_hits": 0
+  },
+  "pinned_sparse": {
+    "seconds": 0.006,
+    "gets": 3,
+    "get_bytes": 318583,
+    "puts": 0,
+    "put_bytes": 0,
+    "cache_hits": 0
+  },
+  "new_sparse": {
+    "seconds": 0.006,
+    "gets": 3,
+    "get_bytes": 318657,
+    "puts": 0,
+    "put_bytes": 0,
+    "cache_hits": 0
+  },
+  "history": {
+    "seconds": 1.65,
+    "gets": 378,
+    "get_bytes": 1074116920,
+    "puts": 0,
+    "put_bytes": 0,
+    "cache_hits": 0
+  },
+  "checkout": {
+    "seconds": 0.992,
+    "gets": 189,
+    "get_bytes": 537058497,
+    "puts": 0,
+    "put_bytes": 0,
+    "cache_hits": 0
+  },
+  "expected_sha256": "29a95e9355a872ad24f51f0127e1e8373e44d3c82e58356fc7edacac649c891a",
+  "patched_bytes": 4096,
+  "peak_child_rss_kib": 43160,
+  "outcome": "Verified both revisions and exact cold restore"
+}

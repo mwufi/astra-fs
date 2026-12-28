@@ -1,0 +1,164 @@
+{
+  "revision": "f44c79e9926030a20451203f421b5aaf9eb506cc",
+  "archive_sha256": "c9a73748eddcf00ebea9e3d883c2cdb96a5fa80bb20135806b1c4d94fe44bff2",
+  "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+  "passed": true,
+  "peers": [
+    {
+      "peer": "a",
+      "base": "5d520677405a19e07a435ac6fe610ab4de179f2a4cba6adfc2bee2b8f2ec3bc4",
+      "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "782db288b148425fdccb2a5a834cda8a9f8ba013f488685059b42005563e16e8",
+      "main": "d04bcb67255a1c9a37447cf60cad71baf0f542c925e9dbc4f1d216d9befee42f",
+      "rescue": "14331afbb6a18436b121b6de69adcc7184369ee010f37ca69d18bff3629bc139",
+      "integrated": "e709c3e30148fa91765b4025953334b8be90ac0a570b1398f27401cd6150ec82"
+    },
+    {
+      "peer": "b",
+      "base": "5d520677405a19e07a435ac6fe610ab4de179f2a4cba6adfc2bee2b8f2ec3bc4",
+      "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "782db288b148425fdccb2a5a834cda8a9f8ba013f488685059b42005563e16e8",
+      "main": "d04bcb67255a1c9a37447cf60cad71baf0f542c925e9dbc4f1d216d9befee42f",
+      "rescue": "14331afbb6a18436b121b6de69adcc7184369ee010f37ca69d18bff3629bc139",
+      "integrated": "e709c3e30148fa91765b4025953334b8be90ac0a570b1398f27401cd6150ec82"
+    }
+  ],
+  "selfhost": {
+    "source": "713ddb40294626fa6ff613e5e16da9b9ecd96cb8ecc9a531a4f76fe22cc15911",
+    "candidate": "de07f47c05039151c53fcb88fa3d293eae93ce698b052cf8f2b88a68bbbf02fa",
+    "published": "816237f0a56ce0ba7702e66cbd292d5903be6a56b59b7fdf1f23152d1ffcf04c"
+  },
+  "release": "0.5.0",
+  "date_utc": "2026-12-28",
+  "storage_check": {
+    "bytes_left": 132745,
+    "create_http": 200,
+    "duplicate_http": 412,
+    "loser_http": 412,
+    "missing_http": 404,
+    "objects_left": 10,
+    "ok": true,
+    "previous_ref_bytes": 64,
+    "range_bytes": 8,
+    "range_http": 206,
+    "stale_http": 412,
+    "step": "complete",
+    "winner_http": 200,
+    "winners": 1
+  },
+  "reports": {
+    "a": {
+      "python_tests": 191,
+      "python_suites": 20,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        18,
+        8,
+        17,
+        9,
+        6,
+        8,
+        5,
+        8,
+        8,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 65.231,
+          "warm": 46.299
+        },
+        "reference": {
+          "cold": 176.113,
+          "warm": 164.328
+        }
+      }
+    },
+    "b": {
+      "python_tests": 191,
+      "python_suites": 20,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        18,
+        8,
+        17,
+        9,
+        6,
+        8,
+        5,
+        8,
+        8,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release",
+        "asan",
+        "ubsan",
+        "guard"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        },
+        {
+          "seed": 4531,
+          "steps": 10000
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 87.683,
+          "warm": 73.612
+        },
+        "reference": {
+          "cold": 229.828,
+          "warm": 230.746
+        }
+      }
+    }
+  },
+  "packages": {
+    "astra-fs-0.5.0-linux-x86_64.tar.gz": {
+      "sha256": "1fe9a31927acfeb45a4b56df12272f881fa22cc4851598020cdfb6f5632ce235",
+      "checksummed_files": 220
+    },
+    "astra-fs-0.5.0-agent.tar.gz": {
+      "sha256": "319bfa4436ee8a8ee233a8f0180319255e9ca963d84d3624d0790d77d336892c",
+      "checksummed_files": 5
+    }
+  }
+}

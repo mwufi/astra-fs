@@ -55,7 +55,7 @@ The demo forks a tiny C project, edits one header and checks that the original b
 
 With Python and a C compiler, run `python3 scripts/agents_demo.py ./drift --agents 8` for a complete local coordination exercise. It forks sparse workspaces, publishes independent batches, compares concurrent merges with a single group publication, restores the accepted tree and runs the compiled program. Try 64 workspaces to exercise contention.
 
-The [sparse task example](docs/TASKS.md) combines a checkout budget, declared inputs, a stale proposal, compilation and an offline restore. These Python companions and the multi-frame Blender example are available in the review branch. The [Linux package](docs/TEST-LAB.md#package-a-verified-linux-build) contains the exact revision that ran on Boat. Use a checkout of this branch with that executable for the additional tools.
+The [sparse task example](docs/TASKS.md) combines a checkout budget, declared inputs, a stale proposal, compilation and an offline restore. The [0.5 Linux package](docs/TEST-LAB.md#package-a-verified-linux-build) includes those tools, the multi-frame Blender example and the exact sources that ran on Boat.
 
 Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptographic code is unaudited. Keep independent backups and use disposable test data.
 
@@ -184,7 +184,7 @@ sh scripts/check.sh
 python3 scripts/build_fixture.py "$DRIFT_BIN" > my-run.json
 ```
 
-Run the review branch’s optional companion tests separately.
+To rerun just the packaging, dependency and budget checks from that suite, use these commands.
 
 ```sh
 python3 tests/package_linux.py
@@ -202,7 +202,7 @@ The [asset guide](docs/ASSETS.md#reproduce-the-measurements) describes the optio
 | `DRIFT_TEST_VIDEO=1` | FFmpeg with libx264, AAC and fd protocol plus FFprobe |
 | `DRIFT_TEST_MCP=1` | Python 3.11+ and `bridges/requirements-mcp.txt` |
 
-Combine all four for the full guest suite. The [Boat lab guide](docs/TEST-LAB.md) includes a pinned controller that runs the tests on two guests and races clients over private forwards against an independent disk-backed S3 gateway.
+The [two-machine Boat lab](docs/TEST-LAB.md) enables FUSE, Moto, disk and MCP tests. It races clients over private forwards against a disk-backed S3 service. Add `DRIFT_TEST_VIDEO=1` to a local Linux run with FFmpeg to exercise the publisher. Use the separate [cloud media lab](docs/CLOUD-VIDEO.md#reproduce) to check decoded frames and playback from macOS.
 
 [Storage format](docs/FORMAT.md) · [Original checkout benchmark](docs/benchmark.json) · [Historical research report](docs/DriftFS-Blood-Research.html). The historical files predate 0.3.0. Use `scripts/build_fixture.py` to restore, compare, compile and run 2,049 files across 24 checkouts or `scripts/mount_fixture.py` to measure real mounted dense and sparse reads.
 

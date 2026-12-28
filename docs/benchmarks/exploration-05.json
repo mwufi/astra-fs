@@ -1,0 +1,543 @@
+{
+  "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+  "kernel": "7.0.0-44-generic",
+  "arch": "x86_64",
+  "rounds": 25,
+  "parallel_proposals": 4,
+  "proposals": 100,
+  "accepted": 25,
+  "rejected_and_recovered": 75,
+  "anchor_bytes": 65536,
+  "cold_restore": true,
+  "inventory": {
+    "release": {
+      "branches": 1,
+      "reachable": {
+        "commits": 26,
+        "pages": 26,
+        "packs": 26
+      },
+      "unreferenced": {
+        "commits": 0,
+        "pages": 0,
+        "packs": 0
+      }
+    },
+    "stage": {
+      "branches": 101,
+      "reachable": {
+        "commits": 101,
+        "pages": 101,
+        "packs": 101
+      },
+      "unreferenced": {
+        "commits": 0,
+        "pages": 0,
+        "packs": 0
+      }
+    }
+  },
+  "stats": "Synthetic four-way table extension. No model inference. Directory stores, no disk cache. Promotion counts mirror operations across both stores. In comparison mode in_store measures promote of the same ID on staging main first. Group time includes fork through full checkout and test.",
+  "trials": [
+    {
+      "round": 1,
+      "proposal_group_ms": 73.88,
+      "promotion_ms": 23.75,
+      "promotion": {
+        "gets": 12,
+        "get_bytes": 133194,
+        "puts": 7,
+        "put_bytes": 66631,
+        "cache_hits": 0
+      },
+      "in_store_ms": 3.2,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66627,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 2,
+      "proposal_group_ms": 94.92,
+      "promotion_ms": 74.37,
+      "promotion": {
+        "gets": 18,
+        "get_bytes": 199840,
+        "puts": 10,
+        "put_bytes": 67189,
+        "cache_hits": 0
+      },
+      "in_store_ms": 13.74,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66704,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 3,
+      "proposal_group_ms": 72.95,
+      "promotion_ms": 23.25,
+      "promotion": {
+        "gets": 24,
+        "get_bytes": 266499,
+        "puts": 13,
+        "put_bytes": 67756,
+        "cache_hits": 0
+      },
+      "in_store_ms": 2.99,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66713,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 4,
+      "proposal_group_ms": 59.88,
+      "promotion_ms": 23.83,
+      "promotion": {
+        "gets": 30,
+        "get_bytes": 333161,
+        "puts": 16,
+        "put_bytes": 68327,
+        "cache_hits": 0
+      },
+      "in_store_ms": 1.98,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66717,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 5,
+      "proposal_group_ms": 64.94,
+      "promotion_ms": 45.85,
+      "promotion": {
+        "gets": 36,
+        "get_bytes": 399828,
+        "puts": 19,
+        "put_bytes": 68903,
+        "cache_hits": 0
+      },
+      "in_store_ms": 4.03,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66722,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 6,
+      "proposal_group_ms": 68.65,
+      "promotion_ms": 162.52,
+      "promotion": {
+        "gets": 42,
+        "get_bytes": 466500,
+        "puts": 22,
+        "put_bytes": 69484,
+        "cache_hits": 0
+      },
+      "in_store_ms": 2.83,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66727,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 7,
+      "proposal_group_ms": 191.79,
+      "promotion_ms": 44.55,
+      "promotion": {
+        "gets": 48,
+        "get_bytes": 533175,
+        "puts": 25,
+        "put_bytes": 70069,
+        "cache_hits": 0
+      },
+      "in_store_ms": 11.08,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66731,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 8,
+      "proposal_group_ms": 43.21,
+      "promotion_ms": 34.28,
+      "promotion": {
+        "gets": 54,
+        "get_bytes": 599853,
+        "puts": 28,
+        "put_bytes": 70658,
+        "cache_hits": 0
+      },
+      "in_store_ms": 3.94,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66735,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 9,
+      "proposal_group_ms": 65.53,
+      "promotion_ms": 57.83,
+      "promotion": {
+        "gets": 60,
+        "get_bytes": 666542,
+        "puts": 31,
+        "put_bytes": 71255,
+        "cache_hits": 0
+      },
+      "in_store_ms": 5.81,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66743,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 10,
+      "proposal_group_ms": 49.17,
+      "promotion_ms": 57.77,
+      "promotion": {
+        "gets": 66,
+        "get_bytes": 733236,
+        "puts": 34,
+        "put_bytes": 71857,
+        "cache_hits": 0
+      },
+      "in_store_ms": 2.37,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66748,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 11,
+      "proposal_group_ms": 37.09,
+      "promotion_ms": 29.44,
+      "promotion": {
+        "gets": 72,
+        "get_bytes": 799933,
+        "puts": 37,
+        "put_bytes": 72463,
+        "cache_hits": 0
+      },
+      "in_store_ms": 5.27,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66752,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 12,
+      "proposal_group_ms": 39.03,
+      "promotion_ms": 38.28,
+      "promotion": {
+        "gets": 78,
+        "get_bytes": 866637,
+        "puts": 40,
+        "put_bytes": 73075,
+        "cache_hits": 0
+      },
+      "in_store_ms": 2.72,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66758,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 13,
+      "proposal_group_ms": 58.0,
+      "promotion_ms": 137.34,
+      "promotion": {
+        "gets": 84,
+        "get_bytes": 933344,
+        "puts": 43,
+        "put_bytes": 73691,
+        "cache_hits": 0
+      },
+      "in_store_ms": 5.53,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66762,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 14,
+      "proposal_group_ms": 47.69,
+      "promotion_ms": 56.23,
+      "promotion": {
+        "gets": 90,
+        "get_bytes": 1000054,
+        "puts": 46,
+        "put_bytes": 74310,
+        "cache_hits": 0
+      },
+      "in_store_ms": 4.81,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66765,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 15,
+      "proposal_group_ms": 31.6,
+      "promotion_ms": 54.01,
+      "promotion": {
+        "gets": 96,
+        "get_bytes": 1066767,
+        "puts": 49,
+        "put_bytes": 74933,
+        "cache_hits": 0
+      },
+      "in_store_ms": 1.85,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66769,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 16,
+      "proposal_group_ms": 71.04,
+      "promotion_ms": 94.14,
+      "promotion": {
+        "gets": 102,
+        "get_bytes": 1133487,
+        "puts": 52,
+        "put_bytes": 75562,
+        "cache_hits": 0
+      },
+      "in_store_ms": 12.96,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66775,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 17,
+      "proposal_group_ms": 43.56,
+      "promotion_ms": 66.57,
+      "promotion": {
+        "gets": 108,
+        "get_bytes": 1200212,
+        "puts": 55,
+        "put_bytes": 76196,
+        "cache_hits": 0
+      },
+      "in_store_ms": 4.77,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66780,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 18,
+      "proposal_group_ms": 42.69,
+      "promotion_ms": 102.32,
+      "promotion": {
+        "gets": 114,
+        "get_bytes": 1266943,
+        "puts": 58,
+        "put_bytes": 76835,
+        "cache_hits": 0
+      },
+      "in_store_ms": 2.57,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66785,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 19,
+      "proposal_group_ms": 50.03,
+      "promotion_ms": 52.4,
+      "promotion": {
+        "gets": 120,
+        "get_bytes": 1333677,
+        "puts": 61,
+        "put_bytes": 77478,
+        "cache_hits": 0
+      },
+      "in_store_ms": 5.96,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66789,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 20,
+      "proposal_group_ms": 54.94,
+      "promotion_ms": 82.91,
+      "promotion": {
+        "gets": 126,
+        "get_bytes": 1400416,
+        "puts": 64,
+        "put_bytes": 78126,
+        "cache_hits": 0
+      },
+      "in_store_ms": 4.44,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66794,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 21,
+      "proposal_group_ms": 60.13,
+      "promotion_ms": 90.8,
+      "promotion": {
+        "gets": 132,
+        "get_bytes": 1467166,
+        "puts": 67,
+        "put_bytes": 78782,
+        "cache_hits": 0
+      },
+      "in_store_ms": 5.27,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66802,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 22,
+      "proposal_group_ms": 48.58,
+      "promotion_ms": 85.35,
+      "promotion": {
+        "gets": 138,
+        "get_bytes": 1533917,
+        "puts": 70,
+        "put_bytes": 79441,
+        "cache_hits": 0
+      },
+      "in_store_ms": 2.97,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66805,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 23,
+      "proposal_group_ms": 33.81,
+      "promotion_ms": 81.83,
+      "promotion": {
+        "gets": 144,
+        "get_bytes": 1600671,
+        "puts": 73,
+        "put_bytes": 80104,
+        "cache_hits": 0
+      },
+      "in_store_ms": 4.4,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66809,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 24,
+      "proposal_group_ms": 38.25,
+      "promotion_ms": 99.47,
+      "promotion": {
+        "gets": 150,
+        "get_bytes": 1667432,
+        "puts": 76,
+        "put_bytes": 80773,
+        "cache_hits": 0
+      },
+      "in_store_ms": 14.56,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66815,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    },
+    {
+      "round": 25,
+      "proposal_group_ms": 37.41,
+      "promotion_ms": 92.42,
+      "promotion": {
+        "gets": 156,
+        "get_bytes": 1734200,
+        "puts": 79,
+        "put_bytes": 81448,
+        "cache_hits": 0
+      },
+      "in_store_ms": 4.25,
+      "in_store": {
+        "gets": 7,
+        "get_bytes": 66821,
+        "puts": 1,
+        "put_bytes": 64,
+        "cache_hits": 0
+      }
+    }
+  ]
+}

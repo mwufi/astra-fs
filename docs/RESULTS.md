@@ -1,4 +1,52 @@
-# Astra FS 0.4.0 verification
+# Astra FS verification
+
+## 0.5.0 review build
+
+The release checks use [one source revision](https://github.com/mwufi/astra-fs/commit/f44c79e9926030a20451203f421b5aaf9eb506cc). Use the [Mac guide](MAC.md) for a local trial or the [agent kit](AGENT-KIT.md) for a worker. The fixtures contain generated data. All counts below refer to this test environment.
+
+### Independent Linux clients
+
+On 28 December 2026, two x86-64 Boat guests built the same executable with Blood 0.0.25 and Ubuntu Clang 18.1.3. Each passed 21 release-mode native tests and 191 Python tests in 20 suites. Guest B also passed all 21 under ASan, UBSan and guard mode. Each guest performed 600 randomized filesystem operations against a reference tree. B completed another 10,000 and checked a cold restore. Standalone exercises included FUSE, Git, SQLite, termination after sync, full-disk recovery, lost commit replies and sparse reads through the S3 adapter.
+
+In the two-client race A won and B returned conflict status 3. Both agreed on the winning, recovered and integrated commits. During a separate compatibility check on B, the private VersityGW 1.12.0 service returned 206 with exactly eight requested bytes, accepted one competing ref update, and returned 412 to the other writer, a duplicate create and a stale update. The [preflight](STORAGE-CHECK.md) used a separate scratch prefix on that temporary service.
+
+The [two-peer report](benchmarks/boat-05.json) includes exact digests, immutable IDs, guest test counts and archive manifests. The second guest rebuilt Astra FS from a pinned FUSE mount of the complete source archive. That third build matched both independent executables byte for byte. The first guest tested and promoted the staged build, restored the mirror without storage credentials and verified its history. The second guest read back the approved binary. Both guests were stopped.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Git archive | `c9a73748eddcf00ebea9e3d883c2cdb96a5fa80bb20135806b1c4d94fe44bff2` |
+| Blood executable | `a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087` |
+| Linux distribution | `1fe9a31927acfeb45a4b56df12272f881fa22cc4851598020cdfb6f5632ce235` |
+| Python agent kit | `319bfa4436ee8a8ee233a8f0180319255e9ca963d84d3624d0790d77d336892c` |
+
+A fresh, offline Ubuntu 24.04 container without Python, Blood or a C compiler verified the Linux manifest and ran the native demo. A separate container exercised the packaged CLI, gateway, backup, media and TLS tests. On the Mac the extracted agent kit cloned metadata, published the sample with its preview, repeated publication with zero additional payload and returned a link to 12.50 seconds. A separate viewer retrieved a one-MiB excerpt matching the source.
+
+### Sparse checkout and recovery
+
+| Workload | Verified result |
+| --- | --- |
+| [A](benchmarks/checkout-a-05.json) and [B](benchmarks/checkout-b-05.json) | Each ran 24 checkouts of the same 2,049-file fixture. Blood median cold / warm times were 65.23 / 46.30 ms on A and 87.68 / 73.61 ms on B. Cold means an empty application cache. The OS cache was left intact. |
+| [Two adjacent files](benchmarks/sparse-05.json) | 8,192 payload bytes and 1,633 metadata bytes from a 3,153,920-byte pack. The direct unaligned probe on a separate 16 MiB file read one 131,072-byte verification frame. |
+| [512 MiB asset](benchmarks/large-05.json) | A 4 KiB replacement, verification of both versions and exact cold restore under a 256 MiB address-space limit. Peak child RSS was 43,160 KiB. The replacement still scans the input file. |
+| [100 proposals](benchmarks/exploration-05.json) | Twenty-five rounds of four concurrent proposals. The accepted tree restored correctly. All 75 rejected proposals were recoverable. |
+| [Blender 5.3.1](benchmarks/render-05.json) | The engine from Boat ran under local x86-64 Linux emulation. Six input tests and a full vs. sparse render passed. Changing the source altered 1,695 pixels in the control. |
+| [Three-frame Blender sequence](benchmarks/blender-sequence-05.json) | Six files selected and four omitted. Every pixel matched across 12,288 offline comparisons. Missing and mismatched final textures were rejected. |
+
+### Desktop and service checks
+
+On an Apple silicon Mac the universal installer passed disk-image, signature, executable architecture and archive checks. The local workspace, API, playback and Finder suites passed 16 tests. The Finder helper mounted a read-only snapshot and projected four links with zero content bytes during mounting and projection. Explicit reads then retrieved 4,096 asset bytes and 1,024 movie bytes. A saved local movie link still opened at 18 seconds after the app update.
+
+Ten deployment checks and six TLS proxy checks passed on macOS with the reference gateway and on x86-64 Linux with Blood. With Caddy 2.9.1 and a temporary certificate, the CLI put two blocks, the viewer requested 101 bytes across their boundary, and revocation blocked the worker on both an open TLS connection and a new connection. Nine FFmpeg publisher tests and four media fixture tests also passed with the native Linux toolchain.
+
+A [third disposable guest](benchmarks/cloud-video-release-05.json) repeated the [2.15 GB cloud trial](CLOUD-VIDEO.md) from this release. The verified cold frame at 145.84 seconds took three requests and 1,441,792 movie bytes. The preview displayed both requested frames and played 5.01 seconds in 5.34 wall seconds, receiving 1,184,546 bytes overall. Both branch histories passed offline recovery. The controller stopped the guest and a subsequent listing found no remaining Boat guests. **This fixture is silent.** It does not predict the access pattern of movies with interleaved audio.
+
+### Scope
+
+These results cover a trusted team, generated assets, one private network path and temporary disk-backed object storage. They do not establish production-provider durability, power-loss tolerance, isolation between untrusted customers, macOS notarization or execution on Intel hardware. The [rollout gates](ROADMAP.md#production-rollout-gates) document what to validate before broad deployment.
+
+---
+
+## Historical verification for Astra FS 0.4.0
 
 **Two independent Boat machines passed the [extended lab](TEST-LAB.md) on 28 December 2026.** Both built the same Linux executable. A third build from a remote Astra FS mount matched them byte for byte. The controller stopped both disposable guests. A follow-up Boat listing found zero guests with this run’s label.
 
@@ -12,7 +60,7 @@
 
 The [run report](benchmarks/boat-04.json) includes the immutable IDs, both peers’ outcomes, per-suite counts and large-file and coordination measurements. An earlier run at `7a3dbef` stopped before peer readback because SSH delivered diagnostics after a machine-readable result. The controller now captures the result separately on the guest. The Git revision identifies the tree exported with `git archive --format=tar`. The evidence and optional companion tools were added afterwards. The [package procedure](TEST-LAB.md#package-a-verified-linux-build) reproduced the same archive twice on the controller. To repeat the test with two billable guests, use the pinned revision with `python3 scripts/boat-lab.py --new 2 --extended --revision 7e77ca2a454559427cf2223e40091b29d3be1e64`.
 
-## Two machines sharing a project
+### Two machines sharing a project
 
 1. **Hold a stable input.** A kept a read-only mount open. B published a different header. A saw the new branch head while its open view and symlink still returned the original bytes.
 2. **Race and recover.** Both replaced the header from the same base. A succeeded and B returned conflict 3. In a separate conflict A synced a writable overlay before B moved the branch. A’s clean unmount could not publish. A recovered the spool to `rescue`. Both clients verified the two sets of bytes and their parent IDs.
@@ -21,7 +69,7 @@ The [run report](benchmarks/boat-04.json) includes the immutable IDs, both peers
 
 The shared service was VersityGW 1.12.0 with disk storage on A and loopback-only SSH forwards to B. Both machines also tested independent local storage and Moto. This exercise used synthetic data and the project’s own source.
 
-## Release checks
+### Release checks
 
 | Check | Result |
 | --- | --- |
@@ -32,7 +80,7 @@ The shared service was VersityGW 1.12.0 with disk storage on A and loopback-only
 | Tool access | MCP stdio with subtree and branch limits, competing edits, atomic batches and a separate cold S3 read. |
 | Distribution | Extracted into two isolated Linux environments with networking disabled. Verified the checksum manifest and ran the demo on bare Ubuntu without Python or a compiler. A second environment compiled and executed the demos, repeated the sparse and 100-proposal fixtures, and ran the documented README, [workflow](WORKFLOWS.md) and [combined review](REVIEW.md) examples. |
 
-## Read and publication costs
+### Read and publication costs
 
 - The [guest A](benchmarks/checkout-a-04.json) and [guest B](benchmarks/checkout-b-04.json) fixtures each ran 24 local checkouts across Blood and Python, cold and warm. All 48 compared every file, compiled the 2,049-file project and printed `2154794671`. Median native cold and warm checkouts took 56.7 and 50.6 ms on A, 72.5 and 53.2 ms on B. Timings exclude compilation. The OS cache was left enabled.
 - Both HTTP proxies observed one `Range: bytes=0-8191` pack request for two selected adjacent 4 KiB files. B’s directory-store fixture read 16,547 bytes in three logical GETs to export one 4 KiB file beside 32,768 unrelated files. A 4 KiB probe within a misaligned chunk used one 128 KiB verification frame.

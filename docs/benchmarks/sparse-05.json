@@ -1,0 +1,144 @@
+{
+  "arch": "x86_64",
+  "kernel": "7.0.0-44-generic",
+  "binary_sha256": "a2b9f1930dd125b7f0dd3c90a53b3f8566e4e3f5f56ce033ddf7d6ccb625e087",
+  "stats": "Logical reads on a directory store by immutable ID, no prior cache. Payload subtracts metadata for the same commit. Bridge probes exclude kernel readahead.",
+  "selected_file_bytes": 4096,
+  "frame_bytes": 131072,
+  "neighbors": {
+    "pack_bytes": 3153920,
+    "metadata": {
+      "gets": 2,
+      "get_bytes": 1633,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "checkout_one": {
+      "gets": 3,
+      "get_bytes": 5729,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0,
+      "payload_bytes": 4096
+    },
+    "checkout_two": {
+      "gets": 3,
+      "get_bytes": 9825,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0,
+      "payload_bytes": 8192
+    },
+    "bridge_two": {
+      "gets": 4,
+      "get_bytes": 9825,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0,
+      "payload_bytes": 8192
+    },
+    "prefetch_one": {
+      "gets": 3,
+      "get_bytes": 3155553,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0,
+      "payload_bytes": 3153920
+    }
+  },
+  "unaligned_chunk": {
+    "file_bytes": 16777216,
+    "chunk_start": 2057388,
+    "chunk_bytes": 660246,
+    "probe_offset": 2228224,
+    "offset_within_frame": 39764,
+    "metadata": {
+      "gets": 2,
+      "get_bytes": 5579,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "direct": {
+      "gets": 3,
+      "get_bytes": 136651,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0,
+      "payload_bytes": 131072
+    },
+    "bridge": {
+      "gets": 3,
+      "get_bytes": 136651,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0,
+      "payload_bytes": 131072
+    }
+  },
+  "path_scaling": [
+    {
+      "other_files": 64,
+      "stat": {
+        "gets": 2,
+        "get_bytes": 543,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "all_metadata": {
+        "gets": 2,
+        "get_bytes": 543,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "cat": {
+        "gets": 3,
+        "get_bytes": 4639,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "checkout_one": {
+        "gets": 3,
+        "get_bytes": 4639,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      }
+    },
+    {
+      "other_files": 32768,
+      "stat": {
+        "gets": 2,
+        "get_bytes": 12462,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "all_metadata": {
+        "gets": 137,
+        "get_bytes": 133979,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "cat": {
+        "gets": 3,
+        "get_bytes": 16558,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "checkout_one": {
+        "gets": 3,
+        "get_bytes": 16558,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      }
+    }
+  ]
+}

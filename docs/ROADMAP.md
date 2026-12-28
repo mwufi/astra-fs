@@ -1,8 +1,29 @@
 # Astra FS roadmap for agent workspaces
 
-The first target is a trusted operator running many isolated coding tasks on Linux. Each task needs a reproducible starting point, cheap access to selected files, a place to save edits and a reviewable proposal. The coordinator needs to approve exactly what was tested, survive contention and recover work after failures.
+A trusted team can share one versioned workspace across Linux workers and Mac reviewers. Each task needs a reproducible starting point, bounded access to selected inputs, a place to publish results and a reviewable proposal. A reviewer should be able to open a single frame of a large render and approve exactly the bytes that passed testing.
 
 The [design review](RESEARCH.md) separates reproducible workspaces, agent execution records and live collaboration. [Measured Blender workloads](ASSETS.md) make large binary projects part of the acceptance criteria.
+
+## 0.5.0 review build
+
+The [verification record](RESULTS.md) ties the evidence to specific commits. The [media run](CLOUD-VIDEO.md) separates source integrity, seek accuracy, playback time and byte counts. A personal workspace uses the Mac’s disk. The cloud path requires an operator-managed gateway with a durable store for as long as its versions should remain available.
+
+| Workstream | Delivered behavior | Repeatable check |
+| --- | --- | --- |
+| Mac desktop | Local sample, HTTPS workspace access, history, pinned links, previews and explicit transfers. Finder can mount a read-only view. | [Build and verify the app](MAC-BUILD.md). Verify a pinned [Finder link](FINDER.md) reads a range without fetching the full movie. |
+| Media | An optional worker-side viewing copy, exact timestamp links, quality selection and cumulative body counts. | Generate a [2 GiB movie on Boat](CLOUD-VIDEO.md#reproduce), verify two frame numbers and restore the original independently. |
+| Cloud worker | Git-like metadata clone, selected pull, byte budgets, conditional upload, resumable blocks and receipts. No bucket keys on the worker. | Use the [agent kit](AGENT-KIT.md). Exercise lost responses, interrupted transfer, stale edits and [review of a two-commit render](VIDEO-PUBLISH.md) in `tests/test_astra_cli.py`. |
+| Access | Expiring branch and directory write grants, token rotation and revocation. All clients share one read audience. | [Gateway operations](GATEWAY-OPS.md) tests include TLS upload, range reads, denied writes and revocation on an existing connection. |
+| Data integrity | Storage compatibility probe, vault capture and audited offline restoration of visible branch histories. | Run the [storage checks](STORAGE-CHECK.md) in an isolated prefix, then restore the [backup](BACKUPS.md) in a clean environment. |
+| Task inputs | Preflight transfer estimates, declared inputs, missing-name and directory dependencies, offline Blender sequence checks. | Run a [sparse agent job](TASKS.md) and the [three-frame Blender test](BLENDER-SEQUENCE.md). |
+| Distribution | The tested Linux package and a separate agent kit share the pinned revision. The Mac installer includes Apple silicon and Intel binaries. | Verify [archive manifests](TEST-LAB.md#package-a-verified-linux-build) and run the installed clients on each intended platform. |
+
+## Production rollout gates
+
+1. **Personal use on a Mac.** Start with the local sample. Test restoration from an independent backup before keeping the only copy of valuable files here. The local helper needs Python and SQLite. Finder has read-only semantics and represents movies and large files with links.
+2. **A private team sharing one read audience.** Qualify the chosen provider, workload credentials, operating system, TLS renewal, disk capacity, alerts and recovery process. Run a multi-day load and restart trial against the actual service. Record storage cost, peak staging, lost responses, sustained playback and restore time. Keep review and worker authority separate.
+3. **Distribution beyond a development Mac.** Build and notarize with the operator’s Developer ID. Test fresh installs, upgrades and removal on Apple silicon and Intel, supported OS versions, a clean Keychain and a machine without Python. Validate that a rejected app or helper never requests credentials.
+4. **Independent or mutually untrusted customers.** Keep workspaces isolated today. Per-file read policies, metering, contention controls and tenant isolation need implementation and validation before combining read audiences.
 
 ## 0.4.0 acceptance matrix
 
@@ -22,15 +43,15 @@ The [design review](RESEARCH.md) separates reproducible workspaces, agent execut
 
 These checks target trusted writers, immutable snapshots and local Linux tools. They do not establish provider-specific durability, access control for hostile tenants, universal POSIX compatibility or live coherence across machines.
 
-## Companion tools tested with the 0.4 binary
+## Companion tools introduced after 0.4
 
-The [sparse task](TASKS.md) combines the [budget planner](CHECKOUT-PLAN.md) and [declared inputs](READ-SETS.md) with the native CLI. The planner predicts cold logical transfers for exact files. A task can now flag changed file versions, previously missing files and directory listings before approval. A [multi-frame Blender exercise](BLENDER-SEQUENCE.md) verifies declared image sequence dependencies. These additions were tested separately on local Linux with the Boat binary. They are absent from the pinned source archive.
+The [sparse task](TASKS.md) combines the [budget planner](CHECKOUT-PLAN.md) and [declared inputs](READ-SETS.md) with the native CLI. The planner predicts cold logical transfers for exact files. A task can now flag changed file versions, previously missing files and directory listings before approval. A [multi-frame Blender exercise](BLENDER-SEQUENCE.md) verifies declared image sequence dependencies. These additions were tested separately with the 0.4 binary and are included in the 0.5 source tree.
 
 ## Next releases
 
 The rows within each stage can proceed independently unless a dependency is stated. Keep readers compatible with v1 fixtures. Any change to the encoded format needs a versioned reader, migration test, dry run and documented downgrade path.
 
-### Immediate work after 0.4
+### Immediate work after 0.5
 
 These workstreams can proceed in parallel. Treat the acceptance tests as release gates.
 
@@ -54,7 +75,7 @@ These workstreams can proceed in parallel. Treat the acceptance tests as release
 
 | Owner | Work | Exit criterion |
 | --- | --- | --- |
-| Access | Run credentialed storage behind a trusted broker. Give each worker short-lived grants for its task, allowed paths, byte budget and expiration. Keep merge authority with a separate reviewer. | A revoked or expired session cannot read or write further objects. Cross-task tests cover history, paths, links, logs and cached data. A worker cannot move a protected branch. |
+| Access | Extend gateway write grants with isolated read scopes and cumulative byte budgets. Preserve separate reviewer authority and make in-flight revocation semantics explicit. | A revoked or expired session cannot begin another read or publication. Cross-task tests cover history, paths, links, logs and cached data. A worker cannot move a protected branch. |
 | Review | Bind test evidence and reviewer approval to the exact base, proposal IDs, path grants and policy version. Add durable request IDs for retry reconciliation. | A changed plan, moved base or replay with different content cannot publish. A successful request with a lost response can be resolved without duplicating history. |
 | Integrity | Add authenticated branch history, rollback detection and private storage using maintained, audited libraries. Define key rotation and recovery. | Clients reject unauthorized branch moves and recover historical data across rotation. Operator docs cover backup keys and revocation. |
 | Retention | Build a pin registry for readers, workers, spools and backups. Introduce writer fencing and grace periods before any remote deletion. | Simulated sweeps retain every live root through races, restarts and delayed clients. Real deletion remains disabled until an independent backup restore passes and an operator opts in. |
