@@ -1,0 +1,132 @@
+import Darwin
+import Foundation
+import NetFS
+
+@main
+struct FinderHelper {
+    static func main() async {
+        signal(SIGPIPE, SIG_IGN)
+        let parent = getppid()
+        do {
+            let args = CommandLine.arguments
+            guard (2...4).contains(args.count), args.count < 4 || args[3] == "--safe-previews",
+                  isatty(STDIN_FILENO) == 0,
+                  let token = readLine() else { throw FinderError.configuration }
+            let ref = args.count >= 3 ? args[2] : "main"
+            let safePreviews = args.count == 4
+            guard !ref.isEmpty, !ref.hasPrefix("-"), ref.utf8.count <= 255,
+                  ref.utf8.allSatisfy({ (33...126).contains($0) }) else { throw FinderError.configuration }
+            let gateway = try Gateway(origin: args[1], token: token)
+            let snapshot = try Snapshot(gateway: gateway, ref: ref, safePreviews: safePreviews)
+            guard getppid() == parent else { return }
+            if !safePreviews {
+                let warning = "Direct mode lets Finder download entire files for previews, including nearby files. "
+                    + "Use REF --safe-previews to protect movies and files larger than 8 MiB.\n"
+                FileHandle.standardError.write(Data(warning.utf8))
+            }
+            try await run(snapshot, parent: parent)
+        } catch {
+            // Keep Foundation diagnostics and credentials out of the terminal.
+            let message: String
+            switch error {
+            case FinderError.configuration:
+                message = "Run astra-finder GATEWAY_ORIGIN [REF [--safe-previews]] with one bearer token line piped on stdin"
+            case FinderError.mount(let code): message = "NetFS mount failed (\(code))"
+            case FinderError.unmount(let code): message = "Unmount failed (\(code)). Eject the Astra volume in Finder."
+            case FinderError.socket: message = "Could not open the loopback listener"
+            case FinderError.invalidTree: message = "The gateway returned an invalid or unsupported tree"
+            case FinderError.previewName:
+                message = "A name conflicts with the reserved .astrafile suffix or exceeds the preview length limit. No volume was mounted."
+            default: message = "Could not load the snapshot. Check the gateway, ref and read access."
+            }
+            FileHandle.standardError.write(Data((message + "\n").utf8))
+            exit(1)
+        }
+    }
+
+    static func run(_ snapshot: Snapshot, parent: pid_t) async throws {
+        let stop = DispatchSemaphore(value: 0)
+        let signals = [SIGINT, SIGTERM, SIGHUP, SIGQUIT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler { stop.signal() }
+            source.resume()
+            return source
+        }
+        defer { signals.forEach { $0.cancel() } }
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-\(UUID().uuidString)", isDirectory: true)
+        let point = folder.appendingPathComponent("Astra", isDirectory: true)
+        guard mkdir(folder.path, 0o700) == 0 else { throw FinderError.mount(errno) }
+        defer { rmdir(folder.path) }
+        guard mkdir(point.path, 0o700) == 0 else { throw FinderError.mount(errno) }
+        defer { rmdir(point.path) }
+        // Foundation may shorten /private/var to /var. The mount table never does.
+        guard let resolved = realpath(point.path, nil) else { throw FinderError.mount(errno) }
+        let path = String(cString: resolved)
+        free(resolved)
+
+        let server = try Loopback(snapshot)
+        let source = "http://\(server.host)\(WebDAV.root)"
+        server.start()
+        let options: NSMutableDictionary = [
+            "UIOption": "NoUI", "AllowLoopback": true, "ForceNewSession": true, "NoUserPreferences": true
+        ]
+        let flags = MNT_RDONLY | MNT_NOEXEC | MNT_NOSUID | MNT_NODEV | MNT_DONTBROWSE | MNT_QUARANTINE
+        let mountOptions: NSMutableDictionary = ["MountFlags": flags, "MountAtMountDir": true]
+        let status = NetFSMountURLSync(URL(string: source)! as CFURL, point as CFURL,
+                                       "astra" as CFString, server.password as CFString, options, mountOptions, nil)
+        guard status == 0 else { throw FinderError.mount(status) }
+        guard let mounted = try mountFlags(path, source: source) else { throw FinderError.mount(ENOENT) }
+        let protections = UInt32(MNT_RDONLY | MNT_NOEXEC | MNT_NOSUID | MNT_NODEV)
+        guard mounted & protections == protections else {
+            try await eject(point)
+            throw FinderError.mount(EPERM)
+        }
+
+        do {
+            let ready = try JSONSerialization.data(withJSONObject: ["commit": snapshot.commit, "path": path],
+                                                   options: [.withoutEscapingSlashes])
+            try FileHandle.standardOutput.write(contentsOf: ready + Data([10]))
+        } catch {
+            try await eject(point)
+            throw FinderError.mount(EPIPE)
+        }
+        try waitForExit(stop, parent, path, source)
+        if try mountFlags(path, source: source) != nil { try await eject(point) }
+    }
+
+    static func waitForExit(_ stop: DispatchSemaphore, _ parent: pid_t, _ path: String, _ source: String) throws {
+        while stop.wait(timeout: .now() + 1) == .timedOut && getppid() == parent {
+            if try mountFlags(path, source: source) == nil { break }
+        }
+    }
+
+    static func eject(_ point: URL) async throws {
+        do {
+            try await FileManager.default.unmountVolume(at: point, options: .withoutUI)
+        } catch {
+            throw FinderError.unmount(Int32(clamping: (error as NSError).code))
+        }
+    }
+
+    static func mountFlags(_ path: String, source: String) throws -> UInt32? {
+        var list: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo_r_np(&list, MNT_NOWAIT)
+        guard count > 0, let list else { throw FinderError.unmount(errno) }
+        defer { free(list) }
+        for item in UnsafeBufferPointer(start: list, count: Int(count)) {
+            let matches = withUnsafeBytes(of: item.f_mntonname) {
+                $0.prefix(while: { $0 != 0 }).elementsEqual(path.utf8)
+            }
+            if matches {
+                let owned = withUnsafeBytes(of: item.f_mntfromname) {
+                    $0.prefix(while: { $0 != 0 }).elementsEqual(source.utf8)
+                }
+                return owned ? item.f_flags : nil
+            }
+        }
+        return nil
+    }
+}
