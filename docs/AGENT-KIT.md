@@ -58,6 +58,20 @@ tip=$(python3 -IB scripts/astra.py push render.mp4 videos/shot.mp4 --base-from j
 
 Retain the source until the reviewer checks the published version. To resume an interrupted transfer, repeat the same command with identical files, clone, credential, message and encoder. If another writer changed the branch, exit code 3 signals a conflict. Inspect the history with `python3 -IB scripts/astra.py log`. Confirm the intended inputs before rendering against a new version.
 
+## Rename and replace in one commit
+
+If an agent has finished editing a published file, it can replace the bytes and change the name together. This example assumes the branch contains `videos/rough.mp4` and the destination is free. Pin the branch before making the edit. Both paths need write permission.
+
+```sh
+python3 -IB scripts/astra.py clone edit-job
+# Complete the local edit in final.mp4 before publishing.
+tip=$(python3 -IB scripts/astra.py push final.mp4 videos/final.mp4 \
+    --move-from videos/rough.mp4 --base-from edit-job)
+python3 -IB scripts/astra.py link videos/final.mp4 --ref "$tip" --at 12.50
+```
+
+The old name and contents remain available at the previous revision. The local file and clone stay in place. For a lost reply, retry with the same clone and unchanged file. Replacing the original can require generating a new viewing copy.
+
 ## Fetch a bounded excerpt
 
 For a source with at least 1 MiB, fetch just its first MiB to a new local file. The excerpt can be useful to inspect headers. A timestamp seek also needs the movie index and nearby keyframe.

@@ -1,0 +1,175 @@
+{
+  "revision": "4e7b10c12c35dc7e1aa85f240fe8d2ad2e336369",
+  "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+  "archive_sha256": "88d9edde4fc324fe1ca0eb42bbc4aff7c409f37099b16ec583108df35443409a",
+  "commit": "b07ee64f72797fb9f4556052f968c7b1d4259f7025e07b201825b8c3ade5b3ad",
+  "preview_commit": "638d263c1cca1bcff3ef920b59a12ecd45de621dd735bc31dc040919e78964fc",
+  "preview_bytes": 18748194,
+  "upload_with_preview": {
+    "file_bytes": 0,
+    "ranges": 0,
+    "upload_bytes": 2172986806,
+    "whole_files": 0
+  },
+  "offline_restore": {
+    "action": "restore",
+    "branches": 2,
+    "commits": 3,
+    "manifest_sha256": "9f2f5b812159064e1a09582b4c7a2aa4f3501081471169a7728bda35f6d598bf",
+    "native_audit": true,
+    "object_bytes": 2174503522,
+    "packs": 746,
+    "pages": 3
+  },
+  "drive": {
+    "file": "Movies/Tide.mp4",
+    "provider": {
+      "page": {
+        "sha256": "fc4af5b2ead5384b90d13449cd7731d546d2a6c88ba34d8d1cb2f316d6d7e233",
+        "offset": 2151862272,
+        "length": 4096
+      },
+      "requested": 1,
+      "provider_commit": "7630f3ed6200287dfdeb6bfc877c409f0afd7a38c71c055884b933dec1ea18dc",
+      "mounted_domain": false,
+      "agent_commit": "4d4880f7fd62a6578f39389071d66cc73a430cbba5717d3d02ab289c8fa0650e"
+    },
+    "native_frame": {
+      "actualSeconds": 145.84,
+      "duration": 145.96,
+      "elapsed": 3.6282662916346453,
+      "frame": 3646,
+      "height": 720,
+      "lumaSHA256": "14f56d791960b891108d4ca056ae6fbfbaab051f4e1bc4b09277538de06e44f4",
+      "requestedSeconds": 145.84,
+      "size": 2154238612,
+      "width": 1280
+    },
+    "seek_bytes": 2560660,
+    "seek_requests": 20,
+    "mount_bytes": 0,
+    "patched_bytes": 12,
+    "patch_payload": 12,
+    "patch_fetch": 0,
+    "origin_patch_read": 857508,
+    "origin_patch_write": 857508,
+    "history_tip": "1203bee4f7d64b41b413eb95daa0884840651446d446519777785a8b31784e33",
+    "agent_verified_edit": true,
+    "both_directions_and_deletion": true,
+    "meter": {
+      "file_bytes": 2635135,
+      "patch_bytes": 24,
+      "patch_read_bytes": 1715016,
+      "patch_write_bytes": 1715016,
+      "patches": 2,
+      "ranges": 30,
+      "upload_bytes": 66,
+      "whole_files": 0
+    },
+    "native_history_and_sha256": true,
+    "verify": {
+      "verified": "1203bee4f7d64b41b413eb95daa0884840651446d446519777785a8b31784e33",
+      "commits": 14,
+      "pack_bytes": 28239512933
+    }
+  },
+  "verified_source_sha256": "1361e26cd44fb61dfb1cde3b9b2f1ae9fa14f5fc4ed4b27f74b36f056c7e508b",
+  "source_bytes": 2154238612,
+  "coded_video_bytes": 2154190480,
+  "upload": {
+    "file_bytes": 0,
+    "ranges": 0,
+    "upload_bytes": 2154238612,
+    "whole_files": 0
+  },
+  "measured": {
+    "decode": {
+      "bytesReceived": 1441792,
+      "frames": [
+        {
+          "actualSeconds": 145.84,
+          "bytesReceived": 1441792,
+          "centerRGB": [
+            200,
+            99,
+            140
+          ],
+          "height": 360,
+          "requestedSeconds": 145.84,
+          "thumbnailSHA256": "85dc6a4571c5229e48167cc2bfb9d86c6b994e4867a5fb9157ad8f4e7df339fd",
+          "width": 640
+        }
+      ],
+      "size": 2154238612,
+      "gatewayBytes": 1441792,
+      "requests": 3,
+      "elapsed": 1.749
+    },
+    "seek": {
+      "bytesReceived": 18219008,
+      "maxPause": 4.755379666690715,
+      "openBytes": 786432,
+      "playbackElapsed": 5.753887916682288,
+      "playedSeconds": 1.0091766670000055,
+      "quality": "original",
+      "restarts": 0,
+      "seeks": [
+        {
+          "bytesReceived": 2097152,
+          "elapsed": 0.4885366249945946,
+          "frame": 3646,
+          "name": "late",
+          "seconds": 145.84
+        },
+        {
+          "bytesReceived": 5242880,
+          "elapsed": 1.365996416658163,
+          "frame": 1824,
+          "name": "middle",
+          "seconds": 72.96
+        }
+      ],
+      "size": 2154238612,
+      "gatewayBytes": 18874368,
+      "requests": 32,
+      "elapsed": 9.063
+    },
+    "preview": {
+      "bytesReceived": 1184546,
+      "maxPause": 0.2526826666435227,
+      "openBytes": 131072,
+      "playbackElapsed": 5.255995624989737,
+      "playedSeconds": 5.00780141700001,
+      "quality": "preview",
+      "restarts": 0,
+      "seeks": [
+        {
+          "bytesReceived": 267042,
+          "elapsed": 0.5028878333396278,
+          "frame": 3646,
+          "name": "late",
+          "seconds": 145.84
+        },
+        {
+          "bytesReceived": 529186,
+          "elapsed": 0.38379612495191395,
+          "frame": 1824,
+          "name": "middle",
+          "seconds": 72.96
+        }
+      ],
+      "size": 18748194,
+      "gatewayBytes": 1708834,
+      "requests": 8,
+      "elapsed": 7.692
+    }
+  },
+  "including_inspection": {
+    "file_bytes": 22024994,
+    "requests": 43,
+    "max_offset": 2152595456,
+    "largest_response": 786432,
+    "native_get_bytes": 22593410
+  },
+  "stopped": true
+}

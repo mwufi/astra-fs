@@ -2,7 +2,32 @@
 
 ## 0.6.0 review build
 
-The fixtures used disposable data on 28 December 2026. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests and pinned revisions. Neither retained an active service.
+The fixtures used disposable data on 28 December 2026. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests. Neither retained an active service.
+
+### Build 9 with real Finder files
+
+Three temporary Boat guests built [the same revision](https://github.com/mwufi/astra-fs/commit/4e7b10c12c35dc7e1aa85f240fe8d2ad2e336369). The [two build workers](benchmarks/boat-06-build9.json) each passed 293 Python tests across 24 suites, excluding four Darwin-only tests per machine. Both passed 21 native Blood tests. The second also passed all 21 in each of ASan, UBSan and guard mode. They performed 11,200 randomized operations in total. A mounted self-hosted rebuild produced the same executable, and the publication race accepted one writer. The three guests stopped and the next inventory was empty.
+
+| Scenario | Observed result |
+| --- | --- |
+| Two live Linux FUSE clients and one Mac volume | The [nine-commit exchange](#live-mounts) transferred 655,426 file bytes in 13 ranges. Uploads beyond the 16 MiB seed totaled 27 bytes. No pending Mac writes or conflict copies remained. |
+| Seek the [2.15 GB movie](CLOUD-VIDEO.md#build-9-handoff) | The Mac opened the ordinary MP4 path and decoded frame 3,646 at 145.84 seconds with 2,560,660 file bytes. The worker verified the restored movie by SHA-256 and checked 14 commits. |
+| [Mac review](benchmarks/mac-06-build9.json) | 188 cases passed over 22 test runs on Apple silicon. The two skips were the Linux-only native CLI integration and optional legacy WebDAV mount. The installed bundle matched the read-only disk image. |
+| Finder sidebar | A Favorite saved in an earlier build still opened the local parent after upgrading. The mounted disk appeared inside as **Astra FS**. Finder showed ordinary MPEG-4 movies with their real names and sizes. The separate [Locations prototype](FINDER-LOCATIONS.md) had no registered system domain. |
+| [Standard Mac media frameworks](PLAYBACK.md#regular-files-in-macos) | Three additional local runs decoded the 38-second frame of a 91 MB movie, then played two seconds. Each Quick Look thumbnail used less than 0.5 MB on a fresh mount. |
+
+The Mac case count includes runs of the same desktop tests in two mount locations. The media framework repeats are separate. The [desktop movie counter](benchmarks/mac-06-build9.json) reported 577,882 bytes at the first seek to 38 seconds. Replaying the same segment from the cache added no traffic. Switching to the viewing copy and back added 262,144 bytes of preview data and 577,882 repeated original bytes. Final received bytes matched the gateway at 9,675,444.
+
+The extracted agent kit published a sample and repeated the command without extra data. A viewer followed a pinned reference to fetch one MiB. An agent renamed and replaced the file in a single revision, retried safely, and the viewer could still read the old name at the original revision. The Linux archive ran the demo on an offline Ubuntu system without Python or a compiler. Separate containers exercised the gateway with TLS, backup and restore, all ten mounted Linux tests, 25 shared filesystem tests and 20 rename recovery cases. The Blender trial below also passed with the same binary.
+
+| Build 9 artifact | SHA-256 |
+| --- | --- |
+| Git archive | `88d9edde4fc324fe1ca0eb42bbc4aff7c409f37099b16ec583108df35443409a` |
+| Blood executable | `7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a` |
+| Linux distribution | `c4bfbac4de023bf33ff02aad32c2210c3b067be6fd52fba4852bcdd24c16151e` |
+| Python agent kit | `7c2006411ae29ce97b7b675003f5138254e60f8d315ca0940c1eafc52df78956` |
+| Ad hoc universal Mac disk image | `6311c633c4a8c119081edcdb63efe32923cb87b2af906606f7cc3f250bb6f4d3` |
+| Ad hoc universal Mac zip | `fea185f392984de1ec94127f84d8213d53852247dc79c359086ec83ae6322d90` |
 
 ### Build 8 with a mount-free working copy
 
@@ -49,9 +74,9 @@ The gateway served 655,426 file bytes across 13 ranges with zero whole-file read
 
 ### Desktop and production limits
 
-The [reproduction steps](TEST-LAB.md) separate mounted files, ordinary folder sync and pinned review. In a separate Finder check the desktop showed regular MPEG-4 files and their actual sizes under a persistent Favorite. A visible network mount in an early build also exposed a duplicate server entry and a normal eject stalled in macOS. That is a release blocker for unattended desktop deployment. [Later changes](https://github.com/mwufi/astra-fs/commit/e02a99086c73d2db4c9445a19a75164684b2b3a0) hide the volume from the server list, track an in-progress eject and test an open editor across disconnect and reconnect. The isolated passing cases do not establish that the kernel can always finish an eject.
+The [reproduction steps](TEST-LAB.md) separate mounted files, ordinary folder sync and pinned review. A visible network mount in an early build exposed a duplicate server entry and a normal eject stalled in macOS. The eject completed after about 71 minutes without a force eject or restart. That stall remains a release blocker for unattended desktop deployment. [Later builds](https://github.com/mwufi/astra-fs/commit/7a6d572d2255d8cd630b0c1e43562bd20111ad33) hide the volume from the server list, keep the helper available during eject, refuse an overlapping mount and preserve warnings about unconfirmed saves. The isolated passing cases cannot establish that the kernel will always finish an eject promptly.
 
-The Mac desktop fixture exercised four ways to create a Foundation bookmark and two ways to resolve it. All eight failed when the volume mounted directly over a bookmarked local folder. Build 7 keeps the parent on the local disk and mounts at [Astra FS → Files](FINDER.md). All eight combinations resolved before, during and after reconnect in a temporary tree and in a second isolated directory under the home folder. The tests checked the visible child, a regular document’s name, type, size and content, and access to a read-only revision. Finder’s own sidebar still needs a post-upgrade check on a Mac with a clean eject.
+The Mac desktop fixture exercised four ways to create a Foundation bookmark and two ways to resolve it. All eight failed when the volume mounted directly over a bookmarked local folder. Build 7 keeps the parent on the local disk and mounts at [Astra FS → Files](FINDER.md). All eight combinations resolved before, during and after reconnect in a temporary tree and in a second isolated directory under the home folder. The tests checked the visible child, a regular document’s name, type, size and content, and access to a read-only revision. The build 9 sidebar check above exercised the actual Favorite on a Mac after an upgrade. The installer is ad hoc signed. Notarization and runtime validation on Intel remain open.
 
 On Linux, Blender 5.3.1 rendered the linked scene with Cycles CPU. All 4,096 pixels matched after selective checkout. In the [sequence check](BLENDER-SEQUENCE.md), the automatic scanner correctly flagged an unresolved sequence. An explicit manifest selected the late frames. Each of the three offline renders matched all 4,096 pixels and a missing or modified input failed preflight.
 

@@ -1,0 +1,147 @@
+{
+  "date_utc": "2026-12-28",
+  "platform": "27.3.1",
+  "cpu": "arm64",
+  "runtime_revision": "4e7b10c12c35dc7e1aa85f240fe8d2ad2e336369",
+  "test": "mac/Drive/test_media_apps.py --mount",
+  "runs": [
+    {
+      "gateway": {
+        "file_bytes": 7596790,
+        "ranges": 59,
+        "upload_bytes": 91288955,
+        "whole_files": 0
+      },
+      "player": {
+        "events": [
+          {
+            "event": "open",
+            "received": 193915
+          },
+          {
+            "event": "seek",
+            "lumaSHA256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+            "received": 456059,
+            "time": 38
+          },
+          {
+            "elapsed": 2.167371916642878,
+            "event": "play",
+            "received": 7140731,
+            "time": 40.016711042
+          }
+        ],
+        "received": 7140731,
+        "requests": 55,
+        "unique": 7140731
+      },
+      "reference_luma_sha256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+      "source_bytes": 91288955,
+      "thumbnail": {
+        "events": [
+          {
+            "event": "thumbnail",
+            "height": 270,
+            "received": 456059,
+            "width": 480
+          }
+        ],
+        "received": 456059,
+        "requests": 4,
+        "unique": 456059
+      }
+    },
+    {
+      "gateway": {
+        "file_bytes": 7456676,
+        "ranges": 58,
+        "upload_bytes": 91284434,
+        "whole_files": 0
+      },
+      "player": {
+        "events": [
+          {
+            "event": "open",
+            "received": 189394
+          },
+          {
+            "event": "seek",
+            "lumaSHA256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+            "received": 451538,
+            "time": 38
+          },
+          {
+            "elapsed": 2.145392249978613,
+            "event": "play",
+            "received": 7136210,
+            "time": 40.009999917
+          }
+        ],
+        "received": 7136210,
+        "requests": 55,
+        "unique": 7136210
+      },
+      "reference_luma_sha256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+      "source_bytes": 91284434,
+      "thumbnail": {
+        "events": [
+          {
+            "event": "thumbnail",
+            "height": 270,
+            "received": 320466,
+            "width": 480
+          }
+        ],
+        "received": 320466,
+        "requests": 3,
+        "unique": 320466
+      }
+    },
+    {
+      "gateway": {
+        "file_bytes": 7457364,
+        "ranges": 58,
+        "upload_bytes": 91284778,
+        "whole_files": 0
+      },
+      "player": {
+        "events": [
+          {
+            "event": "open",
+            "received": 189738
+          },
+          {
+            "event": "seek",
+            "lumaSHA256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+            "received": 451882,
+            "time": 38
+          },
+          {
+            "elapsed": 2.1282301250030287,
+            "event": "play",
+            "received": 7136554,
+            "time": 40.009830875
+          }
+        ],
+        "received": 7136554,
+        "requests": 55,
+        "unique": 7136554
+      },
+      "reference_luma_sha256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+      "source_bytes": 91284778,
+      "thumbnail": {
+        "events": [
+          {
+            "event": "thumbnail",
+            "height": 270,
+            "received": 320810,
+            "width": 480
+          }
+        ],
+        "received": 320810,
+        "requests": 3,
+        "unique": 320810
+      }
+    }
+  ]
+}

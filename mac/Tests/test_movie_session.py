@@ -23,6 +23,20 @@ def coverage(ranges):
     return covered
 
 
+def encode_interleaved(run):
+    # A real, closely interleaved AAC track. Silent fixtures do not exercise the audio scan.
+    run(
+        shutil.which("ffmpeg") or "ffmpeg", "-n", "-loglevel", "error", "-nostdin",
+        "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=54",
+        "-f", "lavfi", "-i", "anoisesrc=c=pink:d=54:r=48000:s=405:a=0.001",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "3", "-pix_fmt", "yuv420p",
+        "-b:v", "13360k", "-minrate", "13360k", "-maxrate", "13360k", "-bufsize", "6680k",
+        "-g", "60", "-bf", "2", "-x264-params", "nal-hrd=cbr:force-cfr=1:scenecut=0",
+        "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-t", "54",
+        "-map_metadata", "-1", "master.mp4",
+    )
+
+
 @unittest.skipUnless(sys.platform == "darwin", "Requires macOS and AVFoundation")
 class MovieSession(unittest.TestCase):
     def test_agent_to_player(self):
@@ -51,17 +65,7 @@ class MovieSession(unittest.TestCase):
                 *(mac / f"App/{name}.swift" for name in ("Helpers", "Offline", "Workspace", "WorkspaceAPI", "FileLink", "Preview")),
                 HERE / "MovieSessionChecks.swift", "-o", home / "checks",
             )
-            # A real, closely interleaved AAC track. Silent fixtures do not exercise the audio scan.
-            run(
-                shutil.which("ffmpeg") or "ffmpeg", "-n", "-loglevel", "error", "-nostdin",
-                "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=54",
-                "-f", "lavfi", "-i", "anoisesrc=c=pink:d=54:r=48000:s=405:a=0.001",
-                "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "3", "-pix_fmt", "yuv420p",
-                "-b:v", "13360k", "-minrate", "13360k", "-maxrate", "13360k", "-bufsize", "6680k",
-                "-g", "60", "-bf", "2", "-x264-params", "nal-hrd=cbr:force-cfr=1:scenecut=0",
-                "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-t", "54",
-                "-map_metadata", "-1", "master.mp4",
-            )
+            encode_interleaved(run)
             with gateway(home, env, max_upload=128 << 20) as port:
                 url = f"http://127.0.0.1:{port}"
                 auth = dict(env, ASTRA_URL=url, ASTRA_TOKEN_FILE=str(home / "tokens/agent.token"))

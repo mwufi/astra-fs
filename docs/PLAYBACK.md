@@ -53,6 +53,20 @@ An AAC sample can be a few hundred bytes surrounded by much larger video samples
 
 Run `python3 -IB mac/Tests/test_movie_session.py` to generate a 54-second movie with noise in its AAC track, publish it and its preview, and use the desktop's actual MovieSession. The player is muted. The test verifies seeks against decoded frames, exercises three replays, switches quality twice and compares counts against the gateway's recorded range union. In [one measured run](benchmarks/av-session-051.json) a cold seek to 38 seconds received 578,641 of 91,280,465 original bytes. Returning from the preview produced 578,641 bytes of repeated reads, shown separately.
 
+## Regular files in macOS
+
+Run `python3 -IB mac/Drive/test_media_apps.py --mount` on a test Mac with Xcode, FFmpeg, libx264 and AAC. It creates a 54-second H.264/AAC movie with the same settings as the desktop test, publishes it to a disposable local gateway and removes the input copy. A separate [Swift program](../mac/Drive/MediaReader.swift) receives a regular file path on a read-only volume. Its process has no gateway token and uses the system media frameworks directly. The harness compares the decoded luma at 38 seconds with FFmpeg, plays two seconds while muted, then mounts again for a Quick Look thumbnail. It checks each drive counter against the gateway trace.
+
+Across [three runs on Apple silicon](benchmarks/mac-readers-06.json), each movie was about 91.3 MB. The first two rows below are cumulative. The third starts from an independent mount.
+
+| Task | File data received |
+| --- | ---: |
+| Open the MP4 in AVPlayer and decode the frame at 0:38 | 451,538 to 456,059 bytes |
+| Continue playing until 0:40 | 7,136,210 to 7,140,731 bytes |
+| Generate a 480 × 270 Quick Look thumbnail | 320,466 to 456,059 bytes |
+
+These local measurements show what these clients requested for this particular encoding. OS versions, media indexes, keyframe spacing, extra tracks, network conditions and active previews can all change the result. The [separate 2.15 GB cloud trial](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) used a different encoding and a mounted AVAssetReader.
+
 ## Cancellation and accounting
 
 AVFoundation can supersede a seek before it cancels the corresponding resource request. The delegate removes cancelled requests and cancels their active HTTP task, keeping the slot until the task completes. Late responses cannot finish a different request. Explicit `video.cancel()` is terminal and idempotent. It clears the cache, fails outstanding live requests and invalidates the session. Already delivered frames can still be held by a player or generator. Detach the old player item and ignore obsolete UI completions when switching movies.

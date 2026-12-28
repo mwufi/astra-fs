@@ -76,6 +76,10 @@ python3 -IB mac/Drive/test_mounted.py --mount
 python3 -IB mac/Drive/test_drive.py --mount
 python3 -IB mac/Drive/test_drive.py --mount --home-mount
 python3 -IB mac/Drive/test_seek.py --mount
+python3 -IB mac/Drive/test_media_apps.py --mount
+python3 -IB mac/Drive/test_handoff.py --mount
 ```
+
+The [native media test](PLAYBACK.md#regular-files-in-macos) measures an AVPlayer seek, two seconds of playback and a Quick Look thumbnail from separate fresh mounts. The handoff test adds a small patch, a second writer, a remote rename and a partial read using the [File Provider callbacks](FINDER-LOCATIONS.md). It never registers an extension with macOS.
 
 The [old WebDAV bridge](FINDER-WEBDAV.md) is retained for historical and compatibility checks. The desktop uses the live volume.

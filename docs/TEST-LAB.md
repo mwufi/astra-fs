@@ -37,7 +37,7 @@ python3 scripts/package_linux.py test-results/astra-REPLACE-WITH-RUN-ID
 python3 scripts/package_linux.py test-results/astra-REPLACE-WITH-RUN-ID --agent
 ```
 
-The second command builds a portable [agent kit](AGENT-KIT.md) from the same archive. It contains only the two Python clients, a guide, the license, revision and checksums. Give each worker a separate private token through its secret manager.
+The second command builds a portable [agent kit](AGENT-KIT.md) from the same archive. The kit includes a CLI, video publisher, folder sync script, two guides, the license, revision and checksums. Give each worker a separate private token through its secret manager.
 
 Compare the archive with its published digest before extracting into a fresh Linux directory. Follow `QUICKSTART.md` inside the directory. Scripts added after the tested Git revision are available separately in the review branch. Run `python3 tests/package_linux.py` for offline packaging tests.
 

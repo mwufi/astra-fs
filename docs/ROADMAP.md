@@ -6,16 +6,16 @@ The [design review](RESEARCH.md) separates reproducible workspaces, agent execut
 
 ## 0.6.0 review build
 
-The [three-client test](RESULTS.md#live-mounts) covers two Linux workers and a Mac on one branch. The [Smol Machines comparison](research/SMOL-MACHINES.md) explains how this fits alongside immutable review. The application can work locally or connect to an existing remote gateway. A local workspace consumes local storage.
+The [recorded build 9 checks](RESULTS.md#build-9-with-real-finder-files) cover two Linux workers and a Mac on one branch, an actual Finder Favorite after an update, and a separate 2.15 GB video handoff. The [Smol Machines comparison](research/SMOL-MACHINES.md) explains how this fits alongside immutable review. The application can work locally or connect to an existing remote gateway. A local workspace consumes local storage.
 
 | Workstream | Delivered behavior | Remaining production gate |
 | --- | --- | --- |
 | Finder | Regular writable files at a stable [Favorite](FINDER.md), read-only history, on-demand ranges and an optional [offline folder](FINDER.md#keep-an-offline-working-copy). | Qualify mount, sleep, eject and reconnect on real Macs with editors, Finder and Quick Look open. Reproduce and prevent the observed stalled kernel eject. |
 | Finder Locations | [Swift 6 host and File Provider extension](FINDER-LOCATIONS.md) with range reads, identity history, conditional writes and a signed-domain test plan. | Verify installation and updates with a real team, shared Keychain, supported versions of macOS, OS-level eviction, external renames, restart and recovery of pending edits. |
-| Cloud agents | [Live FUSE mounts](LIVE-MOUNT.md), [two-way folder sync](SYNC.md) and the [portable CLI](AGENT-KIT.md). | Exercise large shared directories with worker churn, prolonged partitions, overlapping renames and stale open files. |
+| Cloud agents | [Live FUSE mounts](LIVE-MOUNT.md), [two-way folder sync](SYNC.md) and [conditional publication with a rename](AGENT-KIT.md#rename-and-replace-in-one-commit). | Exercise large shared directories with worker churn, prolonged partitions, overlapping renames and stale open files. |
 | Sparse writes | Journal dirty pages locally. The gateway can accept small range edits, checking the branch before publication. | Reduce backend read and write amplification. Bound local staging space during long offline periods. |
 | Recovery | Recover uncertain saves, preserve divergent edits and report conflict siblings. | Document and test every failure boundary for create, replace, rename, remove and remount. Regular-file renames now use bounded history. Directory moves and ambiguous outcomes can still require manual reconciliation. |
-| Video | [Seek a 2.15 GB original through a normal file path](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit). Show unique and repeated transfer bytes. | Measure sustained playback in several applications, across representative networks and after cache eviction. |
+| Video | [Seek a 2.15 GB original through a normal file path](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit). Measure [AVPlayer and Quick Look](PLAYBACK.md#regular-files-in-macos). Show unique and repeated transfer bytes in the app. | Measure sustained playback in several applications, across representative networks and after cache eviction. |
 
 ## 0.5.0 historical build
 

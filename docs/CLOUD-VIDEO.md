@@ -6,6 +6,24 @@ A worker on a disposable x86-64 Linux [Boat guest](TEST-LAB.md) generated a real
 
 ## Mounted file and cross-machine edit
 
+### Build 9 handoff
+
+The [test at 4e7b10c](benchmarks/media-06-build9.json) used the same Git archive and Blood executable as the [three-client test](RESULTS.md#build-9-with-real-finder-files). The MP4 was 2,154,238,612 bytes. Mounting the writable branch used zero file data. A standalone AVAssetReader opened the file by path, decoded frame 3,646 at 145.84 seconds of 145.96 seconds and matched the source luma. That took 3.63 seconds and 20 reads totaling 2,560,660 bytes, or 0.119% of the original.
+
+The Mac changed 12 bytes near the end of the movie. The gateway received 12 bytes and rebuilt 857,508 bytes. The worker checked that change. The Mac then restored the original bytes. The clients exchanged a note and tested two successive renames with new contents. The [File Provider prototype](FINDER-LOCATIONS.md) and [CLI](CLOUD-CLI.md) each performed one conditional rename and replacement. The mounted volume saw the new names and contents. The worker confirmed the final deletion.
+
+A File Provider callback requested a single byte near the end of the movie and verified the resulting 4,096-byte aligned page at offset 2,151,862,272 against the worker’s digest. This check ran without registering the extension in Finder. The mounted drive and callback phase used 30 ranges and zero full-file requests. Blood verified all 14 commits on Linux. The guest hashed the complete restored movie and matched the original. An earlier offline restore verified both source branches and three commits without the remote store.
+
+| Astra app measurement | Original | Viewing copy |
+| --- | ---: | ---: |
+| Received through the late seek | 2,097,152 bytes | 267,042 bytes |
+| Playback progress | 1.01 s | 5.01 s |
+| Elapsed while playing | 5.75 s | 5.26 s |
+
+The original stalled during playback. Use the worker’s compact copy for sustained viewing on slower links. The direct image-generator test separately decoded the late frame after 1,441,792 bytes. Each measurement starts from its own reader. Counts exclude transport overhead.
+
+### Earlier mounted run
+
 The [0.6 lab](https://github.com/mwufi/astra-fs/commit/a862203c73852883deb709289f334ffc7eed9b4d) opened `Movies/Tide.mp4` through the [native Mac volume](FINDER.md). A standalone AVFoundation process received only a local file URL. It had no gateway credential, transfer client or custom resource loader. The Linux guest held both the original video and the S3-compatible store. [The recorded measurements](benchmarks/media-06.json) include the source hash, decoded frame and separate client and server counters.
 
 | Operation | Observed result |
