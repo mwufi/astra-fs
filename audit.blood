@@ -9,13 +9,13 @@ priv struct Reachable {
 
 // Every distinct descriptor is checked once. Every snapshot's spans and
 // frame hashes are checked even when several revisions share a pack.
-priv fn walk(mut s:Session, move todo:Vec<str>) -> Reachable
+priv fn walk(mut s:Session, move todo:Vec<str>, boundary:str) -> Reachable
     needs {std.sys.Fs,std.sys.Process}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let live = Reachable {commits:Set.new(),pages:Set.new(),packs:Set.new()}
     while !todo.is_empty() {
         let current = todo.pop() ?? ""
-        if !live.commits.insert(current.clone()) { continue }
+        if current == boundary || !live.commits.insert(current.clone()) { continue }
         let c = s.commit(current)?
         for p in c.parents { todo.push(p.clone()) }
         for page in c.pages { live.pages.insert(page.id.clone()) }
@@ -31,7 +31,7 @@ priv fn walk(mut s:Session, move todo:Vec<str>) -> Reachable
 pub fn Session.verify_history(mut s:Session, id:str)
     needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
-    let live = walk(mut s,[id.clone()])?
+    let live = walk(mut s,[id.clone()],"")?
     output("{\"verified\":\"$id\",\"commits\":${live.commits.len()},\"pack_bytes\":${live.bytes}}")?
 }
 
@@ -69,7 +69,7 @@ pub fn Session.audit(mut s:Session,pins:[str],inventory:bool)
         heads.push(BranchHead {branch:branch.clone(),id})
     }
     if todo.is_empty() { fail bad("no branch heads or pinned commits to audit") }
-    let live = walk(mut s,move todo)?
+    let live = walk(mut s,move todo,"")?
     let reachable = Counts {commits:live.commits.len(),pages:live.pages.len(),packs:live.packs.len()}
     let report = Audit {heads,pins:std.slice.to_vec(pins),reachable,checked_pack_bytes:live.bytes}
     if inventory {
@@ -90,4 +90,34 @@ pub fn Session.audit(mut s:Session,pins:[str],inventory:bool)
         }
     }
     output(std.json.encode(report))?
+}
+
+// Publish the exact tested commit. A first-parent continuation lets existing
+// change cursors resume without losing or replaying earlier releases.
+pub fn Session.promote(mut s:Session, branch:str, base:str, id:str, dry:bool) -> str
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    format.check_id(id)?
+    format.check_id(base)?
+    if s.head(branch)? != base { fail store.Problem {reason:"conflict: stale destination"} }
+    if id == base { fail store.Problem {reason:"conflict: candidate is already the base"} }
+    let _ = s.commit(base)?
+    let cursor = id.clone()
+    let seen:Set<str> = Set.new()
+    while cursor != base {
+        if !seen.insert(cursor.clone()) { fail bad("cycle in candidate history") }
+        let c = s.commit(cursor)?
+        if c.parents.is_empty() {
+            fail store.Problem {reason:"conflict: expected base on candidate first-parent chain"}
+        }
+        cursor = c.parents[0].clone()
+    }
+    // All new snapshots, including any staged merge parents, must be
+    // readable directly from the origin. The existing base is a checkpoint.
+    let live = walk(mut s,[id.clone()],base)?
+    if dry {
+        return "{\"status\":\"clean\",\"base\":\"$base\",\"candidate\":\"$id\",\"verified_commits\":${live.commits.len()}}"
+    }
+    s.publish_candidate(branch,base,id)?
+    id.clone()
 }

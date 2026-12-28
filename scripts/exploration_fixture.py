@@ -22,7 +22,7 @@ def rate(index):
     return (17 * index * index + 11 * index + 13) % 1009
 
 
-def exercise(binary, work, rounds):
+def exercise(binary, work, rounds, compare=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("DRIFT_")}
     release = work / "release"
     stage = work / "stage"
@@ -89,6 +89,20 @@ def exercise(binary, work, rounds):
                     winners.append(pin)
             require(len(winners) == 1, "selection was not unique")
             require(cli(release, "head", "main") == base, "proposal moved release")
+            in_store = {}
+            if compare:
+                require(cli(stage, "head", "main") == base, "proposal moved staging main")
+                start = time.monotonic()
+                moved, counters = measured(stage, "promote", winners[0], "--base", base)
+                in_store = dict(
+                    in_store_ms=round(1000 * (time.monotonic() - start), 2),
+                    in_store=counters,
+                )
+                require(
+                    moved == winners[0] == cli(stage, "head", "main"), "untested commit promoted"
+                )
+                require((counters["puts"], counters["put_bytes"]) == (1, 64), "extra writes")
+                require(cli(release, "head", "main") == base, "wrong store changed")
             start = time.monotonic()
             result, stats = measured(stage, "mirror", winners[0], release, "--base", base)
             promotion = time.monotonic() - start
@@ -101,12 +115,16 @@ def exercise(binary, work, rounds):
                     proposal_group_ms=round(1000 * duration, 2),
                     promotion_ms=round(1000 * promotion, 2),
                     promotion=stats,
+                    **in_store,
                 )
             )
 
     history = json.loads(cli(release, "log", "main", "-n", str(rounds + 2), "--json"))
     require([row["id"] for row in history] == accepted[::-1], "unexpected release history")
     require(json.loads(cli(release, "branches")) == ["main"], "leaked proposal branch")
+    if compare:
+        reviewed = json.loads(cli(stage, "log", "main", "-n", str(rounds + 2), "--json"))
+        require(reviewed == history, "different approved histories")
     require(
         json.loads(cli(release, "verify", "main", "--history"))["commits"] == rounds + 1,
         "unexpected ancestry",
@@ -148,8 +166,9 @@ def exercise(binary, work, rounds):
         cold_restore=True,
         inventory=counts,
         stats="Synthetic four-way table extension. No model inference. Directory stores, "
-        "no disk cache. Each promotion uses mirror, including source and destination "
-        "logical operations. Group time includes fork through full checkout and test.",
+        "no disk cache. Promotion counts mirror operations across both stores. In comparison mode "
+        "in_store measures promote of the same ID on staging main first. "
+        "Group time includes fork through full checkout and test.",
         trials=runs,
     )
 
@@ -158,9 +177,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--rounds", type=int, default=25)
+    parser.add_argument(
+        "--compare", action="store_true", help="also measure 0.4 in-store promotion"
+    )
     args = parser.parse_args()
     if not 1 <= args.rounds <= 64:
         parser.error("choose 1..64 rounds")
     with tempfile.TemporaryDirectory() as tmp:
-        result = exercise(args.binary.resolve(strict=True), Path(tmp), args.rounds)
+        result = exercise(args.binary.resolve(strict=True), Path(tmp), args.rounds, args.compare)
         print(json.dumps(result, indent=2))

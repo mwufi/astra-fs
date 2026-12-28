@@ -30,6 +30,8 @@ class Proxy(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length", 0))
         if is_ref:
             state.publications += 1
+        if self.command == "GET" and "/packs/" in self.path:
+            state.pack_ranges.append(self.headers.get("Range"))
         if state.fault == "disconnect" and is_pack:
             self.rfile.read(min(512, size))
             state.seen += 1
@@ -122,6 +124,7 @@ def exercise(binary, root, proxy):
 
     proxy.fault = "none"
     proxy.publications = 0
+    proxy.pack_ranges = []
     base = run("push", src).stdout.strip()
     verify(base, b"good")
     for fault in ["disconnect", "busy", "timeout", "delay", "lost_ack"]:
@@ -205,6 +208,44 @@ def exercise(binary, root, proxy):
     run("verify", candidate[1], "--history")
     run("verify", winning, "--history")
     print("passed intervening writer, rejected batch remains recoverable by ID", flush=True)
+
+    run("fork", winning, "review")
+    checked = run("replace", "key", src / "key", "--base", winning, "-b", "review").stdout.strip()
+    args = ("promote", checked, "--base", winning)
+    proxy.publications = 0
+    preview = json.loads(run(*args, "--dry-run").stdout)
+    if proxy.publications or preview["candidate"].encode() != checked:
+        raise AssertionError("promotion preview wrote a ref or returned the wrong candidate")
+    proxy.fault, proxy.seen = "lost_ack", 0
+    uncertain = run(*args, status=1)
+    proxy.fault = "none"
+    if (
+        proxy.seen != 1
+        or proxy.publications != 1
+        or b"Candidate commit: " + checked not in uncertain.stderr
+    ):
+        raise AssertionError("ambiguous promotion must report its ID with no replay")
+    verify(checked, b"good")
+    run(*args, status=3)
+    if proxy.publications != 1:
+        raise AssertionError("retry changed an already moved head")
+    print("passed exact promotion, dropped acknowledgement and no replay", flush=True)
+
+    tiles = root / "tiles"
+    tiles.mkdir()
+    for name, value in [("a", b"a"), ("b", b"b"), ("z", b"z")]:
+        (tiles / name).write_bytes(value * (4096 if name != "z" else 262144))
+    revision = run("push", tiles, "-b", "tiles").stdout.strip()
+    selected = root / "selected"
+    proxy.pack_ranges.clear()
+    run("checkout", revision, selected, "--only", "b", "--only", "a")
+    if proxy.pack_ranges != ["bytes=0-8191"]:
+        raise AssertionError(f"unexpected sparse HTTP requests: {proxy.pack_ranges}")
+    if {p.name: p.read_bytes() for p in selected.iterdir()} != {
+        p: (tiles / p).read_bytes() for p in "ab"
+    }:
+        raise AssertionError("bad sparse selection")
+    print("passed sparse two-file checkout, one HTTP range bytes=0-8191", flush=True)
 
 
 def main():

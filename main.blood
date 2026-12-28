@@ -1,7 +1,7 @@
 namespace drift
 
 priv const USAGE: str = """
-Astra FS 0.3  |  Blood 0.0.25  |  v1 storage
+Astra FS 0.4  |  Blood 0.0.25  |  v1 storage
 drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
 
   push DIR [-b BRANCH] [--base ID] [-m MESSAGE]   Capture a complete tree
@@ -11,6 +11,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   diff REV REV [--json]                          Compare logical paths
   merge REV --base ID [-b BRANCH] [--dry-run]    Merge or preview all conflicts
   integrate PLAN --base ID [-b BRANCH] [--dry-run]  Publish reviewed proposals together
+  promote ID --base ID [-b BRANCH] [--dry-run]    Advance to a tested first-parent descendant
   checkout REV NEWDIR [--only PATH]              Extract to a new directory
   cat REV PATH [--offset N] [--length N]          Read a verified byte range
   ls REV                                         List without reading packs
@@ -116,17 +117,19 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     if a.root.is_empty() { fail bad("set DRIFT_STORE or use --store") }
     let n:u64 = match a.cmd {
         "branches" | "cache" | "audit" => 0,
-        "integrate" | "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
+        "promote" | "integrate" | "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
         "mirror" | "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
         _ => fail bad("unknown command: ${a.cmd}")
     }
     if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
     if !has_message && a.cmd == "apply" { a.message = "apply changes" }
-    let update = a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
+    let update = a.cmd == "promote" || a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
     if update && a.base.is_empty() { fail bad("${a.cmd} requires --base ID") }
     if a.cmd == "changes" && a.since.is_empty() { fail bad("changes requires --since ID") }
     if a.json && a.cmd != "log" && a.cmd != "diff" { fail bad("--json requires log or diff") }
-    if a.dry && a.cmd != "merge" && a.cmd != "integrate" { fail bad("--dry-run requires merge or integrate") }
+    if a.dry && a.cmd != "merge" && a.cmd != "integrate" && a.cmd != "promote" {
+        fail bad("--dry-run requires merge, integrate or promote")
+    }
     if a.inventory && a.cmd != "audit" { fail bad("--inventory requires audit") }
     if a.history && a.cmd != "verify" { fail bad("--history requires verify") }
     if a.prefetch_packs && a.cmd != "serve" { fail bad("--prefetch-packs requires serve") }
@@ -172,6 +175,7 @@ priv fn dispatch(mut s:Session, a:Args)
     if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
     if a.cmd == "integrate" { output(s.integrate(a.branch,a.base,first,a.dry)?)?; return }
+    if a.cmd == "promote" { output(s.promote(a.branch,a.base,first,a.dry)?)?; return }
     if a.cmd == "merge" { output(s.merge(a.branch,a.base,first,a.dry,a.allowed)?)?; return }
     let id = s.resolve(first)?
     if a.cmd == "mirror" { s.mirror(id,a.items[1],a.branch,a.base)?; return }
@@ -244,7 +248,7 @@ priv fn store_root(path:str) -> str needs {std.sys.Fs} fails {format.Invalid,std
 priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     let a = parse_args(std.os.args())?
     if a.cmd == "help" { output(USAGE)?; return }
-    if a.cmd == "version" { output("Astra FS 0.3.0 (drift, storage v1)")?; return }
+    if a.cmd == "version" { output("Astra FS 0.4.0 (drift, storage v1)")?; return }
     let root = store_root(a.root)?
     let cache = ""
     let budget:Option<u64> = .None

@@ -146,7 +146,8 @@ class Peer:
                 )
             integration = self.work / "integration.json"
             integration.write_text(json.dumps({"v": 1, "proposals": items}))
-            args = ("integrate", integration, "--base", base)
+            self.cli("fork", base, "review")
+            args = ("integrate", integration, "--base", base, "-b", "review")
             plan = json.loads(self.cli(*args, "--dry-run"))
             require(
                 plan["status"] == "clean" and len(plan["changes"]) == 6, "unexpected batch preview"
@@ -156,9 +157,29 @@ class Peer:
             self.meet("merged", cursor)
         else:
             cursor = self.meet("merged")
+        require(self.head() == base and self.head("review") == cursor, "premature publication")
+        # Each peer tests the exact staged candidate through a sparse export.
+        selected = self.work / "selected"
+        self.cli("checkout", cursor, selected, "--only", "agent-a", "--only", "agent-b")
+        require({p.name for p in selected.iterdir()} == {"agent-a", "agent-b"}, "selection leaked")
+        for role in "ab":
+            link = selected / f"agent-{role}" / "latest"
+            require(link.is_symlink() and link.read_bytes() == role.encode() * 4096, "bad review")
+        require(self.meet("tested", cursor) == cursor, "different tested IDs")
+        if self.local == "a":
+            promote = ("promote", cursor, "--base", base)
+            preview = json.loads(self.cli(*promote, "--dry-run"))
+            require(
+                preview["candidate"] == cursor and preview["verified_commits"] == 4,
+                "incomplete promotion preview",
+            )
+            require(self.head() == base, "promotion preview moved main")
+            require(self.cli(*promote).decode().strip() == cursor, "published untested commit")
+            self.cli(*promote, expect=3)
+        self.meet("promoted")
         require(self.head() == cursor, "wrong merged head")
         require(
-            json.loads(self.cli("branches")) == ["agent-a", "agent-b", "main", "rescue"],
+            json.loads(self.cli("branches")) == ["agent-a", "agent-b", "main", "rescue", "review"],
             "missing agent branch",
         )
         page = json.loads(self.cli("changes", cursor, "--since", base, "-n", "1"))
@@ -184,7 +205,7 @@ class Peer:
         self.cli("verify", cursor)
         if self.local == "a":
             report = json.loads(self.cli("audit", "--inventory"))
-            require(len(report["heads"]) == 4, "unexpected branch count")
+            require(len(report["heads"]) == 5, "unexpected branch count")
             backup = self.work / "backup"
             self.cli("mirror", cursor, backup)
             # A separate process must read all parents from local storage.
