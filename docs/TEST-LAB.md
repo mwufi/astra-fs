@@ -1,6 +1,26 @@
 # Astra FS test lab on Boat
 
-Start with one disposable [default sandbox](https://docs.boat.dev/machines) on Boat. Its 4 shared vCPUs, 8 GB RAM, 51 GB disk and x86-64 Ubuntu guest should be enough for the included workload. A usable [FUSE device](https://www.kernel.org/doc/html/latest/filesystems/fuse/fuse.html) is the first thing to check. A dedicated benchmarking server is unnecessary for the first correctness run.
+Use an empty [default sandbox](https://docs.boat.dev/machines) with x86-64 Linux, unprivileged user namespaces and a working [FUSE device](https://www.kernel.org/doc/html/latest/filesystems/fuse/fuse.html). One guest covers the engine, adapters, mounted applications and fault injection. A second guest adds independent clients, cross-machine races and conflict recovery.
+
+## Run a trusted commit from the controller
+
+Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-reference) on the controller. Commit any changes to a local review branch first. The controller sends only the Git archive of the specified revision. The guest receives neither the controller's checkout nor its Boat credentials.
+
+**This command starts two billable VMs.** Each runs with `--no-env --no-snapshots --ttl 3600`. The controller sets a separate 55-minute deadline and tries to stop its own guests on exit. Stopping these VMs erases their disks.
+
+```sh
+python3 scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --new 2
+```
+
+Use `--new 1` for the single-machine suite. To reuse two existing **disposable** guests instead, run the following. Their owner remains responsible for stopping them. Each guest retains a separate checkout under `/home/user/astra-*` until the guest is discarded.
+
+```sh
+python3 scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --guests "$VM_A" "$VM_B"
+```
+
+Read `test-results/astra-*/summary.json`, the per-guest logs and benchmark JSON, and both peer logs. A successful two-guest run requires matching executable hashes, complete checkout reports, one winning conditional write and agreement on the original, winning, recovered and integrated commits. An exit 3 in the deliberate race and a full scratch volume are expected. A failed command, missing final report or unexpected test failure needs investigation. Check `boat list` after any interrupted launch. The controller labels its new guests with `astra-run` and the local result directory name.
+
+The two-machine stage starts a disposable, disk-backed [VersityGW v1.12.0](https://github.com/versity/versitygw/releases/tag/v1.12.0) instance on guest A. Its release archive is pinned by SHA-256. Both endpoints bind to loopback and guest B uses private SSH forwards through the controller. Generated credentials live in private memory-backed files on the guests and are removed during cleanup. The server uses a dedicated directory for generated objects, with request, connection, bandwidth and runtime limits. No cloud storage account is needed. Results cover this service and Moto. See the separate real-bucket procedure for provider validation.
 
 ## One machine with no cloud storage credentials
 
@@ -17,6 +37,7 @@ test -c /dev/fuse || sudo modprobe fuse
 test -c /dev/fuse && ls -l /dev/fuse
 git clone https://github.com/mwufi/astra-fs.git
 cd astra-fs
+# Select the trusted revision to test, or use the archive controller above.
 bash scripts/boat-test.sh --probe
 ```
 
@@ -24,21 +45,37 @@ After a successful probe, install the system prerequisites in the guest and run 
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential clang curl ca-certificates fuse3 libfuse3-3 python3-venv
+sudo apt-get install -y build-essential clang curl ca-certificates fuse3 libfuse3-3 git sed util-linux python3-venv
 timeout -k 30s 30m bash scripts/boat-test.sh
 ```
 
-The script checks the pinned Blood 0.0.25 release archive against a fixed SHA-256, creates a temporary Python environment and runs the following checks. It uses only generated files and a loopback S3 emulator. It does not call Boat, create a real bucket or require a GitHub token.
+Use Ubuntu 24.04 with Python 3.11 or newer and SQLite support. The disk exhaustion test requires an unprivileged mount namespace and a 2 MiB tmpfs. The script checks the pinned Blood 0.0.25 release archive against a fixed SHA-256, creates a temporary Python environment and runs the following checks. It uses only generated files and a loopback S3 emulator. It does not call Boat, create a real bucket or require a GitHub token.
 
 | Stage | Evidence of success |
 | --- | --- |
 | Native build and compatibility | Blood tests pass, two codecs read each other's snapshots, one of eight publishers wins and seven stale updates fail |
+| Agent coordination | Competing scoped plans, stale edits, cursor paging, batch publication, cold history checks, audit, mirror and compiled output agree |
+| MCP | Real stdio calls on a fixed branch and subtree, binary writes, stale conflicts and an independent Moto-backed checkout |
+| Storage failures | A full tmpfs, interrupted uploads, service delays, HTTP 503, lost responses and a write between ETag read and publication leave acknowledged data readable |
 | CLI with Moto | The SDK handles a fork, conditional writes, a cross-frame read and verification |
 | Overlay with Moto | A simulated FUSE event loop edits, syncs, renames and seals via the S3 bridge |
 | Kernel FUSE with Moto and with a directory | Both real mounts read and rewrite a header, compile and execute on the mount, then unmount and verify from a cold reader |
+| Filesystem recovery | A killed writer restores its last synced namespace. Git, SQLite, Linux rename flags and seeded random edits agree after cold checkout |
 | Local build fixture | Each client restores the same 2,049 files with cold and warm caches, compares all files and builds and runs the program |
 
 The fixture timings measure local checkout. Record actual mounted build times separately. A probe alone does not establish that mounting is permitted. Treat a denied mount as a failed run. Keep the stdout and stderr, Git SHA and JSON under `test-results/`. From the controller, use [Boat file transfer](https://docs.boat.dev/ssh-access) to collect the files. Run `boat stop SANDBOX_ID` when done. The one-hour auto-stop is a backstop. An external controller should also stop the guest on timeout or failure.
+
+## Measure the mount separately
+
+Use the built executable in a guest with GCC, FUSE 3 and a Python environment containing mfusepy. The first command uses a local directory. The second writes generated data to two fresh children of a trusted scratch prefix and needs the S3 SDK. Objects remain in that prefix for the operator's retention policy.
+
+```sh
+python3 scripts/mount_fixture.py ./drift --headers 2048 --trials 3 > local-mounted.json
+python3 scripts/mount_fixture.py ./drift --headers 48 --trials 3 \
+    --s3-scratch s3://YOUR-TEST-BUCKET/astra-ci > gateway-mounted.json
+```
+
+The fixture rotates reader order across trials. Every trial starts a fresh mount without an application disk cache. Dense trials compile the program, execute it and compare the entire input tree. Sparse trials compare 192 sampled bytes in a 3 MiB file. Each report records time to mount, time to first file, end-to-end time, native reader count, logical GETs and bytes. Compare modes within one workload and backend. The header counts differ to bound the cost of the legacy process-per-read control.
 
 ## A real bucket and two clients
 
@@ -63,17 +100,27 @@ export DRIFT_CACHE="$(mktemp -d)"
 ./drift head main
 ```
 
-1. Confirm both read the same head and save that ID as `base` on both machines before either writes. Start a read-only mount on A. Publish a change from B. The old mount on A must remain pinned, while a fresh lookup should see the new commit.
-2. Take a fresh common base. Create different local files named `edit` outside any mount. Race `./drift replace header.h edit --base "$base"` on both VMs. Require one success and one exit code 3. Both cold readers must agree on the winning bytes. Verify the original ID still resolves.
-3. Test a writable mount on A. Advance its branch on B before unmounting A. The failed publish should leave pending.json on A. Use the [recovery procedure](../README.md#optional-linux-mount) on a fresh branch. Verify both histories before discarding the VM.
-4. Try interrupted uploads, a full scratch disk, network delays and service timeouts in a disposable environment. Record the last acknowledged commit and verify it from a clean reader. Unpublished mount changes can be lost on a crash. The current overlay has no crash-safe namespace journal.
+Run the two commands below concurrently, one per VM, with the exact same fresh store URI. Give each trial a new run prefix. The test writes coordination keys to `_test/` with create-only semantics and waits up to 90 seconds for a peer at each barrier.
+
+```sh
+# Guest A
+python3 tests/two_clients.py ./drift --role a --store "$DRIFT_STORE" --workflows
+# Guest B
+python3 tests/two_clients.py ./drift --role b --store "$DRIFT_STORE" --workflows
+```
+
+1. Both guests verify the same base, bytes and executable. A read-only mount on A stays pinned as B advances the branch. A fresh resolution sees B’s new head.
+2. Both guests race a replacement from a common base. Exactly one succeeds. The loser exits 3. Both read the winning bytes and reverify the original ID.
+3. A checkpoints a writable mount. B advances its branch before A unmounts. A rescues the conflicting [local spool](RECOVERY.md) to a new branch. Both verify the two outcomes and their parentage.
+4. Each guest publishes an independent directory, file and symlink. A reviews exact pins and integrates both with path grants. Both page through the resulting history, check a fresh checkout and agree on the head. A audits the store and verifies an independent local mirror.
+5. Run fault injection against the isolated loopback service only. The full guest suite exercises the SDK and storage failures without touching an external bucket. Acknowledged local syncs require the complete spool to survive.
 
 Apply a retention policy only to disposable test prefixes. The test client never deletes remote objects. Use a separate cleanup identity if needed.
 
 ## Bounded autonomous iteration
 
-A trusted controller must be able to run a pinned revision, inspect logs, and open a PR. The script provides the test job. It does not provision infrastructure, schedule runs, merge changes or grant access. Keep Boat control credentials and repository write access on the controller, outside the VMs. Prefer a [restricted, expiring Boat key](https://docs.boat.dev/cli-reference) and a separate short-lived role for real storage. If using GitHub Actions, restrict [AWS OIDC](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) to a trusted ref or protected environment. Avoid a persistent self-hosted runner exposed to [public pull requests](https://docs.github.com/en/actions/reference/security/secure-use).
+The controller runs a pinned revision and retains logs locally. Publishing a branch or opening a PR is a separate review decision. Keep Boat control credentials and repository write access on the controller, outside the VMs. Prefer a [restricted, expiring Boat key](https://docs.boat.dev/cli-reference) and a separate short-lived role for real storage. If using GitHub Actions, restrict [AWS OIDC](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) to a trusted ref or protected environment. Avoid a persistent self-hosted runner exposed to [public pull requests](https://docs.github.com/en/actions/reference/security/secure-use).
 
 For a first automated experiment, cap runs at two VMs and an hour per guest. Enforce an independent controller deadline and a limit on launches, storage, requests and egress. Compare a baseline and one change on the same guest, alternating order. Record host CPU, kernel, compiler, code SHA, cache state, request counts, bytes, time to first file and full build time. Measure repeated trials and inspect outliers. Shared CPU scheduling is noisy.
 
-Stop on any incorrect byte, lost acknowledged write, unexpected conflict outcome, runaway resource use or inconclusive result. Keep changes on a review branch. Prioritize the cost of spawning a CLI and SDK worker on each cold FUSE read, then test bounded prefetch on dense compiler workloads and sparse asset reads separately.
+Stop on any incorrect byte, lost acknowledged write, unexpected conflict outcome, runaway resource use or inconclusive result. Keep changes on a review branch. Measure the persistent range reader against the legacy control and opt-in whole-pack reads. Keep sparse byte cost visible alongside compiler wall time.

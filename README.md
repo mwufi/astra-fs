@@ -2,17 +2,25 @@
 
 **Branchable workspaces for coding agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
 
-Astra FS 0.2.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
+Astra FS 0.3.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
-[Boat test lab](docs/TEST-LAB.md) · [Storage format](docs/FORMAT.md) · [Benchmark data](docs/benchmark.json) · [Interactive research report](docs/DriftFS-Blood-Research.html) (open the HTML file locally)
+[Agent workflow](docs/WORKFLOWS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Roadmap](docs/ROADMAP.md)
+
+| When you want to… | Start here |
+| --- | --- |
+| Give several agents a common base | Pin `head main`, then `fork ID NAME` per agent. Each branch has its own conditional updates. |
+| Change several files in one operation | Use [`apply`](docs/APPLY.md) with a versioned manifest or the [stdio MCP server](docs/MCP.md) with a branch and optional subtree. |
+| Approve the proposed changes | Run `diff`, review exact IDs with path grants, then [publish a group](docs/WORKFLOWS.md) with `integrate`. |
+| Work in a shell, editor or compiler | Use a [pinned Linux mount](docs/STREAM.md) or `checkout REV DIR --only PATH`. |
+| Catch up after being offline | Page through `changes REV --since ID` and inspect the net changes. |
+| Validate and preserve the result | Use `verify REV --history`, `mirror REV DEST` and `audit --inventory`. |
 
 ## Build and run
 
-The tested configuration is x86-64 Linux with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 19. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
+The tested configuration is x86-64 Linux with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
 
 ```sh
-git clone https://github.com/mwufi/astra-fs.git
-cd astra-fs
+# From the root of the 0.3.0 source checkout
 blood --version
 blood check
 blood test --release --engine native
@@ -23,22 +31,27 @@ sh scripts/demo.sh
 
 The demo forks a tiny C project, edits one header and checks that the original branch still says 41. If a C compiler is available, it builds the proposed branch and checks for 42. It then merges, verifies both revisions and removes the temporary workspace. This local workflow runs without Python, a FUSE device or cloud credentials.
 
+With Python and a C compiler, run `python3 scripts/agents_demo.py ./drift --agents 8` for a complete local coordination exercise. It forks sparse workspaces, publishes independent batches, compares concurrent merges with a single group publication, restores the accepted tree and runs the compiled program. Try 64 workspaces to exercise contention.
+
 Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptographic code is unaudited. Keep independent backups and use disposable test data.
 
 ## Where the implementation lives
 
 | Source | Responsibility |
 | --- | --- |
-| main.blood, objects.blood | CLI, verified disk cache, lookup and logical I/O counters |
+| main.blood, objects.blood, cache.blood | CLI, verified disk cache, lookup, admission limits and logical I/O counters |
 | chunk/ | Normalized Gear chunking and stable boundary tests |
 | format/ | Canonical JSON, compressed pages, locators and overlay validation |
 | write.blood | File capture, deduplication, packing, snapshots, one-file changes, sealing |
-| read.blood, perm.blood | Verified sparse reads, checkout by pack, Linux file modes |
-| history.blood | Diff and three-way merge through both parents |
+| read.blood, stream.blood, perm.blood | Verified sparse reads, persistent pipe reader, checkout by pack, Linux file modes |
+| apply.blood, history.blood | Ordered operations, path review, three-way merges and atomic integration |
+| changes.blood, inspect.blood | First-parent change cursors and machine-readable metadata |
+| audit.blood, mirror.blood | Reachability, full-history validation and verified copies |
 | store/*.blood | Local object operations, durable ref replacement, process transport |
 | engine_tests.blood | End-to-end native test with a fork, a stale edit and a restore |
-| store/s3_bridge.py | Optional S3 SDK worker with one connection pool per command |
-| bridges/mount.py | Optional FUSE adapter and local writable overlay |
+| store/s3_bridge.py | Optional S3 SDK worker and conditional branch updates |
+| bridges/mount.py | Optional FUSE adapter, pinned Blood reader and local writable overlay |
+| bridges/agent_mcp.py | Optional stdio MCP adapter with a fixed branch and optional subtree |
 | reference/driftfs/ | Python v1 compatibility oracle, SDK adapter and FUSE operations |
 
 The local CLI and engine compile from Blood. Blood's libc binding supplies fchmod. No original C chunker or Python runtime is needed for local use. The optional Python adapters use the reference store and overlay modules. The Python CLI is bundled to measure and verify both implementations against the same bytes.
@@ -64,8 +77,8 @@ code=$("$d" replace engine/version "$work/code-edit" -b renderer --base "$base")
 art=$("$d" replace assets/sky "$work/art-edit" -b art --base "$base")
 "$d" diff "$base" "$code"
 "$d" diff "$base" "$art"
-first=$("$d" merge "$code" --base "$base")
-second=$("$d" merge "$art" --base "$first")
+first=$("$d" merge "$code" --base "$base" --allow-path engine)
+second=$("$d" merge "$art" --base "$first" --allow-path assets)
 "$d" verify "$second"
 "$d" --stats checkout main "$work/build"
 "$d" --stats checkout main "$work/build-again"
@@ -74,10 +87,10 @@ printf '\nWorkspace retained in %s\n' "$work"
 ```
 
 - A revision can be a branch or a full commit ID. Use the exact ID to reproduce a build. Writes default to main.
-- **A full push captures every file, including hidden files, credentials and .git.** Use a clean export and stop concurrent changes. It memory-maps regular files. Truncating one during a push can terminate the process. Keep the store, cache and checkout in separate trusted directories.
-- To update a full checkout, pass its original commit ID to `push DIR --base ID`. Never push a partial checkout as a complete tree. Omitted paths become deletions. Use `replace PATH FILE --base ID` for an existing regular file. It preserves that path's mode.
-- `checkout REV NEWDIR --only engine --only assets/sky` extracts selected paths. The target must be absent. `prefetch REV --metadata` warms the index. Omit the flag to fetch full packs. The optional private disk cache has no size limit or automated eviction.
-- `merge` combines disjoint file changes and equal edits. It rejects divergent changes to a path, unrelated histories and ambiguous merge bases. It does no line merging. `revert REV --base ID` appends a commit restoring a previous tree.
+- **A full push captures every file, including hidden files, credentials and .git.** Use a clean export and stop concurrent changes. Capture uses bounded reads of up to 32 MiB and checks each open file for changes during the read. There is no atomic snapshot of a changing source directory. Keep the store, cache and checkout in separate trusted directories.
+- To update a full checkout, pass its original commit ID to `push DIR --base ID`. Never push a partial checkout as a complete tree. Omitted paths become deletions. Use `replace PATH FILE --base ID` for an existing regular file. It preserves that path's mode. For a sparse workspace, [apply only the edited paths](docs/APPLY.md).
+- `checkout REV NEWDIR --only engine --only assets/sky` extracts selected paths. The target must be absent. `prefetch REV --metadata` warms the index. Use `prefetch REV --only engine` to warm the packs covering those paths. The [disk cache](docs/CACHE.md) accepts an optional `DRIFT_CACHE_BYTES` budget. Inspect it with `cache` and trim with `cache --limit BYTES`.
+- `merge` combines disjoint file changes and equal edits. It rejects divergent changes to a path, unrelated histories and ambiguous merge bases. Use `--dry-run` for JSON conflict details and repeat `--allow-path` to restrict the incoming changes. Merge works at path granularity. `revert REV --base ID` appends a commit restoring a previous tree.
 - Exit status 3 means conflict. Re-read the head and review competing changes. A failed final update can leave a valid unpublished commit. If you receive a candidate ID after a lost response, inspect `head BRANCH` and `log BRANCH` before retrying.
 - `--stats` emits JSON on stderr. Counts represent successful logical object operations. They exclude failed lookups, SDK retries, transport details and the S3 adapter's conditional-write validator read.
 
@@ -102,7 +115,7 @@ export DRIFT_STORE="s3://YOUR-BUCKET/driftfs/test-prefix"
 "$d" verify main
 ```
 
-The worker reuses a single boto3 client over pipes and handles requests serially. The service must support consistent reads, exact byte ranges, ETags, conditional PUT using If-Match and If-None-Match, and meaningful missing-key responses. Verify these on a disposable prefix. Keep credentials outside jobs running untrusted code. Branches share storage and are not access boundaries. Avoid lifecycle expiry on reachable objects.
+The worker handles requests serially over pipes with a reusable boto3 client for reads and immutable uploads. Conditional branch writes use a separate client with automatic retries disabled. A lost response can hide a successful update. Inspect the branch before retrying. Set `DRIFT_S3_TIMEOUT` to change the SDK read timeout in seconds, from 1 to 300 with a default of 30. The service must support consistent reads, exact byte ranges, ETags, conditional PUT using If-Match and If-None-Match, and meaningful missing-key responses. Verify these on a disposable prefix. Keep credentials outside jobs running untrusted code. Branches share storage and are not access boundaries. Avoid lifecycle expiry on reachable objects.
 
 ## Optional Linux mount
 
@@ -115,9 +128,11 @@ mkdir "$work/mnt"
 python3 bridges/mount.py --bin "$d" --store "$DRIFT_STORE" mount session "$work/mnt" --spool "$work/pending"
 ```
 
-Omit --spool to mount read-only. Use a new, private spool outside the mount. From another shell, close all open files, leave the mount and run `fusermount3 -u /absolute/path/to/mnt` using the actual mount path. Wait for the first process to exit successfully. A mount pins one commit. The adapter loads all metadata, caches up to 512 frames, invokes the Blood CLI on misses and copies a file into the spool on its first non-truncating edit.
+Omit `--spool` to mount read-only. Choose a new, private spool outside the mount, store and cache. After closing files and leaving the mount, run `fusermount3 -u /absolute/path/to/mnt` in another shell. Wait for the foreground process to exit successfully.
 
-**Remote publication occurs on clean unmount.** Local fsync covers the spool file. Changes to names and open handles remain in RAM. A crash can lose edits. If publication fails after writing pending.json, retain the spool. To rescue a conflict in the local example, use the original base from the manifest and a new branch.
+A mount pins one commit, loads its metadata, keeps up to 512 verified frames and shares one [persistent native reader](docs/STREAM.md) across file accesses. Default range reads keep sparse access economical. Add `--prefetch-packs` for dense compiler workloads. Use `--stats` to see the reader’s logical object requests and bytes.
+
+**Remote publication occurs on clean unmount.** Successful file and directory syncs checkpoint the current namespace and local data to the private spool. Later edits use copy-on-write. Unsynced changes can be lost on a crash. Preserve the entire spool, including `pending.json` and `checks-v1/`. Read the [recovery procedure](docs/RECOVERY.md) before retrying an ambiguous update. To rescue a confirmed conflict, choose an unused branch at the original base.
 
 ```sh
 base=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base"])' "$work/pending/pending.json")
@@ -136,16 +151,23 @@ sh scripts/check.sh
 python3 scripts/build_fixture.py "$DRIFT_BIN" > my-run.json
 ```
 
-The checks cover both writer-reader directions, concurrent publishers, merges, malicious paths and locators, corrupted cache and origin bytes, verified ranges, partial checkouts and the mount overlay. The default bridge tests substitute the kernel event loop. For the opt-in real mount test run `DRIFT_TEST_FUSE=1 sh scripts/check.sh` on a suitable host. To exercise S3 entirely on loopback, install `python3 -m pip install 'moto[server]>=5.2,<6' 'boto3>=1.36,<2'` inside the virtual environment and run `DRIFT_TEST_MOTO=1 sh scripts/check.sh`.
+The default suite exercises native and Python compatibility, multi-agent integration, merge conflicts, corruption, cache limits, recovery, sparse reads and a simulated FUSE loop. The optional suites exercise real devices and SDKs.
 
-For a full Linux test, combine the two switches with `DRIFT_TEST_MOTO=1 DRIFT_TEST_FUSE=1 sh scripts/check.sh`. This also runs a real FUSE mount against loopback S3. See the [test lab guide](docs/TEST-LAB.md) for a disposable Boat VM, an optional real-bucket test and two-client race checks.
+| Flag | Extra prerequisites |
+| --- | --- |
+| `DRIFT_TEST_FUSE=1` | Linux FUSE 3, `/dev/fuse`, fusermount3, mfusepy, Git, sed and Python SQLite support |
+| `DRIFT_TEST_MOTO=1` | boto3 and moto[server] for S3 and HTTP fault tests |
+| `DRIFT_TEST_DISK=1` | Unprivileged user and mount namespaces for a disposable 2 MiB tmpfs |
+| `DRIFT_TEST_MCP=1` | Python 3.11+ and `bridges/requirements-mcp.txt` |
 
-The [recorded run](docs/benchmark.json) used a local backend and GCC. Six trials alternate the order of the clients. Each of the 24 checkouts launches a new process, restores 2,049 files, verifies every file and compiles and runs a program. The empty-cache and warm-cache measurements use different output directories. The OS cache is left alone. The original Python test with a simulated delay appears separately in the report. No live AWS, kernel mount or direct SpaceFS performance measurement is claimed.
+Combine all four for the full guest suite. The [Boat lab guide](docs/TEST-LAB.md) includes a pinned controller that runs the tests on two guests and races clients over private forwards against an independent disk-backed S3 gateway.
+
+[Storage format](docs/FORMAT.md) · [Original checkout benchmark](docs/benchmark.json) · [Historical research report](docs/DriftFS-Blood-Research.html). The historical files predate 0.3.0. Use `scripts/build_fixture.py` to restore, compare, compile and run 2,049 files across 24 checkouts or `scripts/mount_fixture.py` to measure real mounted dense and sparse reads.
 
 ## Limits and licensing
 
-The format supports UTF-8 paths, regular files, directories, low nine permission bits, nanosecond mtime and restricted relative symlinks. Absolute links and targets containing a parent component are rejected. Hard-link identity, sparse extents, ACLs, xattrs, ownership and special files are unsupported. Full tree operations require metadata to fit in memory. A single file manifest must fit in a 64 MiB metadata page. Command-level I/O is serial. Mounts have no live cross-client coherence.
+The format supports UTF-8 paths, regular files, directories, low nine permission bits, nanosecond mtime and restricted relative symlinks. Absolute links and targets containing a parent component are rejected. Hard-link identity, sparse extents, ACLs, xattrs, ownership and special files are unsupported. Full tree operations require metadata to fit in memory. A single file manifest must fit in a 64 MiB metadata page. Command-level I/O is serial. Mounts pin their starting revision. Metadata calls on an unlinked open handle can return `ESTALE` even when data I/O still works.
 
-The store assumes trusted writers. SHA-256 identifies bytes and detects accidental corruption. It does not authenticate branches or prevent rollback. Names and contents are plaintext. There is no garbage collector. Old, failed and abandoned writes consume space. Use a disposable store and keep your own backups.
+The store assumes trusted writers. Scope flags constrain the operations available through a particular tool. Keep the underlying store and credentials inaccessible to untrusted agents. SHA-256 identifies bytes and detects accidental corruption. It does not authenticate branches or prevent rollback. Names and contents are plaintext. There is no garbage collector. Old, failed and abandoned writes consume space. Use a disposable store and keep your own backups.
 
 The project is distributed under [MIT](LICENSE). The Blood runtime notices are in [legal/](legal/). No compiler or third-party Python packages are bundled.
