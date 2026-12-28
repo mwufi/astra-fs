@@ -26,9 +26,11 @@ prepare)
     curl -fsSL --retry 2 --max-time 180 --proto '=https' --proto-redir '=https' \
         https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tgz
     echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tgz" | sha256sum -c -
-    mkdir compiler
-    tar xzf blood.tgz -C compiler
-    export PATH="$PWD/compiler:$PATH" BLOOD_HOME="$PWD/.blood-home" BLOOD_CPU=generic
+    # Blood discovers every *.blood file below the working directory.
+    tools=$(mktemp -d)
+    trap 'rm -rf -- "$tools"' EXIT
+    tar xzf blood.tgz -C "$tools"
+    export PATH="$tools:$PATH" BLOOD_HOME="$tools/home" BLOOD_CPU=generic
     blood --version
     blood check
     blood test --release --engine native
