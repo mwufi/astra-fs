@@ -30,6 +30,15 @@ ID = re.compile("[a-f0-9]{64}")
 BRANCH = re.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
+def content_id(entry):
+    """Name the file's ordered chunks independently of placement or metadata."""
+    digest = hashlib.sha256(b"astra-content-v1\x00")
+    for chunk, size, *_ in entry["chunks"]:
+        digest.update(bytes.fromhex(chunk))
+        digest.update(size.to_bytes(8, "big"))
+    return digest.hexdigest()
+
+
 class Error(Exception):
     """A public error, safe for the client. Keep paths and diagnostics private."""
 
@@ -224,6 +233,7 @@ class Origin:
                 {
                     "path": path,
                     **{k: info[k] for k in ("kind", "mode", "mtime", "size") if k in info},
+                    **({"content_id": content_id(info)} if info["kind"] == "file" else {}),
                 }
                 for path, info in view.entries.items()
                 if path

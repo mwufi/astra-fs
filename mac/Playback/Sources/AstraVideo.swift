@@ -10,7 +10,7 @@ public final class AstraVideo {
     private let loader: VideoRangeLoader
 
     public init(url: URL, token: String, size: Int64, filename: String) {
-        let ext = (filename as NSString).pathExtension.lowercased()
+        let ext = (("video-" + (filename as NSString).lastPathComponent) as NSString).pathExtension.lowercased()
         let type = UTType(filenameExtension: ext, conformingTo: .movie)
         let source = URL(string: "astra-video://asset/\(UUID().uuidString)")!
             .appendingPathExtension(type?.preferredFilenameExtension ?? "mp4")
@@ -66,8 +66,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         var body = Data()
 
         var validBody: Bool {
-            guard body.count == range.count else { return false }
-            guard let digest else { return true }
+            guard body.count == range.count, let digest else { return false }
             return SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined() == digest
         }
 
@@ -236,7 +235,9 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
               http.value(forHTTPHeaderField: "Transfer-Encoding") == nil,
               (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity",
               http.mimeType?.hasPrefix("multipart/") != true,
-              let commit, (http.value(forHTTPHeaderField: "X-Astra-Commit") ?? commit) == commit,
+              let commit, http.value(forHTTPHeaderField: "X-Astra-Commit") == commit,
+              let digest = http.value(forHTTPHeaderField: "X-Astra-SHA256"),
+              digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               let tag = http.value(forHTTPHeaderField: "ETag"),
               tag.hasPrefix("\""), tag.hasSuffix("\""), tag.utf8.count > 2,
               tag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) }),
@@ -246,7 +247,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
             return
         }
         active.tag = tag
-        active.digest = http.value(forHTTPHeaderField: "X-Astra-SHA256")
+        active.digest = digest
         completionHandler(.allow)
     }
 

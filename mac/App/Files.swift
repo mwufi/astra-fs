@@ -95,7 +95,7 @@ struct Summary: View {
     @ObservedObject var model: Workspace
     var body: some View {
         let files = model.entries.filter(\.isFile)
-        let recent = files.sorted { $0.mtime > $1.mtime }.prefix(4)
+        let recent = files.filter { !$0.isVideoCompanion }.sorted { $0.mtime > $1.mtime }.prefix(4)
         let size = files.reduce(Int64(0)) { partial, item in
             let sum = partial.addingReportingOverflow(item.size ?? 0)
             return sum.overflow ? Int64.max : sum.partialValue

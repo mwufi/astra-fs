@@ -70,9 +70,9 @@ final class Workspace: ObservableObject {
             switch library {
             case .files:
                 return term.isEmpty ? item.parent == folder : (folder.isEmpty || item.path.hasPrefix(folder + "/"))
-            case .video: return item.isVideo
+            case .video: return item.isVideo && !item.isVideoCompanion
             case .images: return item.isImage
-            case .recent: return item.isFile
+            case .recent: return item.isFile && !item.isVideoCompanion
             }
         }
         if library == .recent { return Array(filtered.sorted { $0.mtime > $1.mtime }.prefix(50)) }
@@ -130,7 +130,8 @@ final class Workspace: ObservableObject {
                 source = try SessionOrigin(address: address, token: password)
             }
             let client = WorkspaceAPI(origin: source)
-            try await load(client, ref: branch, newBranch: branch)
+            let startingBranch = localMode ? "main" : branch
+            try await load(client, ref: startingBranch, newBranch: startingBranch)
             local = helper
             api = client
             if !localMode {

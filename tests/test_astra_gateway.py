@@ -313,6 +313,26 @@ class GatewayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Staging(self.opts.state, self.server.origin, "other")
 
+    def test_content_identity_changes_only_with_the_file_chunks(self):
+        def snapshot():
+            return {item["path"]: item for item in self.json("GET", "/v1/tree")["entries"]}
+
+        path = "Movies/shot.mp4"
+        copy = "Movies/second.mov"
+        data = b"frame 1"
+        self.base = self.publish(self.spec(path, data), data)
+        tree = snapshot()
+        self.assertNotIn("content_id", tree["Movies"])
+        expected = sha(b"astra-content-v1\x00" + hashlib.sha256(data).digest() + len(data).to_bytes(8, "big"))
+        self.assertEqual(tree[path]["content_id"], expected)
+        self.base = self.publish(self.spec(copy, data), data)
+        self.assertEqual(snapshot()[copy]["content_id"], expected)
+        self.base = self.publish(self.spec(path, b"frame 2"), b"frame 2")
+        tree = snapshot()
+        self.assertEqual(tree[copy]["content_id"], expected)
+        self.assertNotEqual(tree[path]["content_id"], expected)
+        self.assertEqual(self.json("GET", "/v1/meter")["file_bytes"], 0)
+
     def test_failed_checksum_can_resume_from_zero(self):
         spec = self.spec("video", b"before")
         key = self.stage(spec, b"after!")

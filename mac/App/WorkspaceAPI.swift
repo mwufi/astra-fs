@@ -30,13 +30,18 @@ struct RemoteFile: Decodable, Identifiable, Hashable, Sendable {
     let mtime: Int64
     let mode: Int
     let size: Int64?
+    var content_id: String? = nil
     var id: String { path }
     var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     var parent: String { path.lastIndex(of: "/").map { String(path[..<$0]) } ?? "" }
     var ext: String { (name as NSString).pathExtension.lowercased() }
     var isFolder: Bool { kind == "dir" }
     var isFile: Bool { kind == "file" }
-    var isVideo: Bool { isFile && ["mov", "mp4", "m4v"].contains(ext) }
+    var isVideo: Bool { isFile && [".mov", ".mp4", ".m4v"].contains(name.suffix(4).lowercased()) }
+    var isVideoCompanion: Bool {
+        isVideo && parent.split(separator: "/").last == ".astra-previews"
+            && name.hasSuffix(".mp4") && validID(String(name.dropLast(4)))
+    }
     var isImage: Bool { isFile && ["png", "jpg", "jpeg", "heic", "webp", "gif", "tiff"].contains(ext) }
     var isText: Bool {
         isFile && ["md", "markdown", "txt", "json", "csv", "toml", "ini", "py", "swift", "rs", "blood",
@@ -49,6 +54,18 @@ struct FileTree: Decodable, Sendable {
     let commit: String
     let entries: [RemoteFile]
 
+    // Match a companion in the same immutable snapshot by source bytes. A
+    // replacement at the original path must never inherit the old preview.
+    func preview(for file: RemoteFile) -> RemoteFile? {
+        guard file.isVideo, !file.isVideoCompanion, let digest = file.content_id,
+              validID(digest), entries.contains(file) else { return nil }
+        let prefix = file.parent.isEmpty ? "" : file.parent + "/"
+        let path = prefix + ".astra-previews/" + digest + ".mp4"
+        return entries.first {
+            $0.path.utf8.elementsEqual(path.utf8) && $0.isFile && ($0.size ?? 0) > 0
+        }
+    }
+
     func validated(ref: String) throws -> Self {
         guard validID(commit), !validID(ref) || ref == commit else { throw AstraError("Unexpected workspace revision.") }
         var dirs: Set<String> = [""]
@@ -56,6 +73,7 @@ struct FileTree: Decodable, Sendable {
         for entry in entries {
             guard validPath(entry.path), paths.insert(entry.path).inserted,
                   ["file", "dir", "link"].contains(entry.kind),
+                  entry.content_id.map({ entry.isFile && validID($0) }) ?? true,
                   !entry.isFile || (entry.size ?? -1) >= 0 else {
                 throw AstraError("The snapshot contains an invalid or duplicate path.")
             }

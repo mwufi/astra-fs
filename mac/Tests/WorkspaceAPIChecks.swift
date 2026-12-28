@@ -59,6 +59,22 @@ struct WorkspaceAPIChecks {
         for broken in [[item, item], [orphan]] {
             try await rejected("malformed tree") { _ = try FileTree(commit: pin, entries: broken).validated(ref: pin) }
         }
+        let movie = RemoteFile(path: "film.mp4", kind: "file", mtime: 1, mode: 420, size: 1 << 31, content_id: pin)
+        let folder = RemoteFile(path: ".astra-previews", kind: "dir", mtime: 1, mode: 493, size: nil)
+        let preview = RemoteFile(path: folder.path + "/" + pin + ".mp4", kind: "file", mtime: 2, mode: 420, size: 1024)
+        let tree = try FileTree(commit: pin, entries: [movie, folder, preview]).validated(ref: pin)
+        try check(tree.preview(for: movie) == preview && preview.isVideoCompanion, "preview by chunk identity")
+        try check(tree.preview(for: preview) == nil, "no recursive preview")
+        var replacement = movie
+        replacement.content_id = String(repeating: "b", count: 64)
+        let next = FileTree(commit: pin, entries: [replacement, folder, preview])
+        try check(next.preview(for: replacement) == nil && next.preview(for: movie) == nil, "stale preview")
+        replacement.content_id = nil
+        try check(FileTree(commit: pin, entries: [replacement, folder, preview]).preview(for: replacement) == nil,
+                  "legacy tree uses original")
+        replacement.content_id = "../untrusted"
+        let malformed = FileTree(commit: pin, entries: [replacement])
+        try await rejected("malformed content ID") { _ = try malformed.validated(ref: pin) }
     }
 
     static func live(_ address: String) async throws {

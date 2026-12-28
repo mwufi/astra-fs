@@ -37,20 +37,32 @@ func seconds(_ text: String) -> Double? {
 
 @MainActor
 final class MovieSession: ObservableObject {
-    let player = AVPlayer()
+    private(set) var player = AVPlayer()
     private(set) var source: AstraVideo?
+    private var priorBytes: Int64 = 0
+    private var resumeAt: Double?
+    private var resumePlaying = false
     @Published var downloaded: Int64 = 0
     @Published var duration: Double = 0
     @Published var current: Double = 0
     @Published var failure: String?
     @Published var ready = false
 
-    func open(_ origin: SessionOrigin, _ item: RemoteFile, at commit: String) {
+    func open(_ origin: SessionOrigin, _ item: RemoteFile, at commit: String, continuing: Bool = false) {
+        let position = resumeAt ?? player.currentTime().seconds
+        let play = resumePlaying || player.rate > 0
+        let total = priorBytes + (source?.bytesReceived ?? 0)
         close()
+        if player.status == .failed { player = AVPlayer() }
+        priorBytes = continuing ? total : 0
+        if continuing && position.isFinite && position >= 0 {
+            resumeAt = position
+            resumePlaying = play
+        }
         failure = nil
-        downloaded = 0
+        downloaded = priorBytes
         duration = 0
-        current = 0
+        current = resumeAt ?? 0
         guard let size = item.size, size > 0 else {
             failure = "This video is empty."
             return
@@ -67,14 +79,21 @@ final class MovieSession: ObservableObject {
 
     func update() {
         guard let source, let clip = player.currentItem else { return }
-        downloaded = source.bytesReceived
+        downloaded = priorBytes + source.bytesReceived
         if clip.status == .failed || player.status == .failed {
             failure = "Playback stopped. Check your connection, access token and video format."
             return
         }
         if clip.duration.seconds.isFinite { duration = clip.duration.seconds }
-        if player.currentTime().seconds.isFinite { current = player.currentTime().seconds }
         ready = clip.status == .readyToPlay
+        if let point = resumeAt {
+            if ready && duration > 0 {
+                resumeAt = nil
+                seek(min(point, max(0, duration - 0.001)))
+                if resumePlaying { player.play() }
+                resumePlaying = false
+            }
+        } else if player.currentTime().seconds.isFinite { current = player.currentTime().seconds }
     }
 
     func seek(_ value: Double) {
@@ -84,6 +103,8 @@ final class MovieSession: ObservableObject {
 
     func close() {
         ready = false
+        resumeAt = nil
+        resumePlaying = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         source?.cancel()
@@ -93,11 +114,14 @@ final class MovieSession: ObservableObject {
 
 struct MoviePreview: View {
     let item: RemoteFile
+    let preview: RemoteFile?
     let commit: String
     let origin: SessionOrigin
     @StateObject private var movie = MovieSession()
     @State private var time = ""
     @State private var invalid = false
+    @State private var useOriginal = false
+    private var playing: RemoteFile { useOriginal ? item : preview ?? item }
 
     private func seek() {
         guard let point = seconds(time), point < movie.duration else { invalid = true; return }
@@ -107,13 +131,25 @@ struct MoviePreview: View {
 
     var body: some View {
         VStack(spacing: 16) {
+            if let preview {
+                Picker("Video quality", selection: $useOriginal) {
+                    Text("Preview · \(fileBytes(preview.size ?? 0))").tag(false)
+                    Text("Original · \(fileBytes(item.size ?? 0))").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help("Switch at the current time. Download always saves the original.")
+                .onChange(of: useOriginal) {
+                    movie.open(origin, playing, at: commit, continuing: true)
+                }
+            }
             ZStack {
                 Color.black
                 if let problem = movie.failure {
                     VStack(spacing: 14) {
                         Image(systemName: "play.slash").font(.largeTitle)
                         Text(problem).multilineTextAlignment(.center)
-                        Button("Try again") { movie.open(origin, item, at: commit) }
+                        Button("Try again") { movie.open(origin, playing, at: commit, continuing: true) }
                     }.foregroundStyle(.white).padding()
                 } else {
                     NativePlayer(player: movie.player)
@@ -141,16 +177,18 @@ struct MoviePreview: View {
                 Image(systemName: "arrow.down.circle").foregroundStyle(Color.accentColor).font(.title3)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(fileBytes(movie.downloaded)) received").font(.headline).monospacedDigit()
-                    Text("Video data transferred during this preview").font(.caption).foregroundStyle(.secondary)
+                    Text(preview == nil ? "Video data transferred during this preview" : "Total across both video qualities")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("\(fileBytes(item.size ?? 0)) file").foregroundStyle(.secondary)
+                Text(preview == nil ? "\(fileBytes(item.size ?? 0)) file" : useOriginal ? "Original" : "Preview")
+                    .foregroundStyle(.secondary)
             }
             .padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
             .help("\(movie.downloaded) video bytes, including repeated reads. Metadata and transport overhead are excluded.")
         }
         .task {
-            movie.open(origin, item, at: commit)
+            movie.open(origin, playing, at: commit)
             while !Task.isCancelled {
                 movie.update()
                 try? await Task.sleep(for: .milliseconds(250))
@@ -288,7 +326,7 @@ struct Preview: View {
                 }
             }
             if item.isVideo {
-                MoviePreview(item: item, commit: commit, origin: api.origin)
+                MoviePreview(item: item, preview: model.tree?.preview(for: item), commit: commit, origin: api.origin)
             } else if item.isText || (item.isImage && (item.size ?? 0) <= Int64(8 << 20)) {
                 DocumentPreview(item: item, api: api, commit: commit)
             } else {

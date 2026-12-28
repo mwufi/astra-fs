@@ -68,6 +68,10 @@ class Gateway(BaseHTTPRequestHandler):
             headers["Content-Encoding"] = "gzip"
         elif fault == "commit":
             headers["X-Astra-Commit"] = "0" * 64
+        elif fault == "no-commit":
+            del headers["X-Astra-Commit"]
+        elif fault == "no-checksum":
+            del headers["X-Astra-SHA256"]
         elif fault == "corrupt":
             body = body[:-1] + bytes([body[-1] ^ 1])
         elif fault == "missing":
@@ -195,7 +199,7 @@ class PlaybackTests(unittest.TestCase):
 
     def test_reject_responses(self):
         for fault in ("redirect", "whole", "range", "total", "length", "encoding",
-                      "missing", "weak", "changed", "short", "commit", "corrupt"):
+                      "missing", "weak", "changed", "short", "commit", "no-commit", "no-checksum", "corrupt"):
             with self.subTest(fault=fault):
                 result = self.run_tool(self.proof, "2", fault=fault, success=False)
                 self.assertEqual(len(self.server.reads), 2 if fault == "changed" else 1)
