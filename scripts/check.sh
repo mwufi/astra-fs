@@ -1,5 +1,5 @@
 #!/bin/sh
-# Execute from the repository root. No cloud account or kernel mount.
+# Execute from the repository root. Optional suites are enabled explicitly.
 set -eu
 DRIFT_BIN="${DRIFT_BIN:-$PWD/drift}"
 if [ ! -x "$DRIFT_BIN" ]; then
@@ -7,11 +7,23 @@ if [ ! -x "$DRIFT_BIN" ]; then
     exit 1
 fi
 export DRIFT_BIN
-unset DRIFT_STORE DRIFT_CACHE
+unset DRIFT_STORE DRIFT_CACHE DRIFT_CACHE_BYTES
 sh scripts/demo.sh
 python3 tests/compat.py
+python3 tests/test_agents.py
+python3 tests/test_apply.py
+python3 tests/test_stream.py
+python3 tests/test_cache.py
+python3 -m unittest discover -v -s tests -p test_journal.py
 python3 -m unittest -v bridges.test_mount
+if [ "${DRIFT_TEST_MCP:-0}" = 1 ]; then
+    python3 tests/test_mcp.py
+fi
+if [ "${DRIFT_TEST_DISK:-0}" = 1 ]; then
+    sh tests/full_disk.sh
+fi
 if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
+    python3 tests/s3_faults.py "$DRIFT_BIN"
     if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
         python3 store/s3_test.py "$DRIFT_BIN" --mount
     else
@@ -20,4 +32,6 @@ if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
 fi
 if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
     python3 tests/live_mount.py "$DRIFT_BIN"
+    python3 tests/live_recovery.py "$DRIFT_BIN"
+    python3 tests/live_posix.py "$DRIFT_BIN"
 fi

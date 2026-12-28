@@ -25,7 +25,7 @@ if [[ $# != 0 ]]; then echo "Usage: bash scripts/boat-test.sh [--probe]" >&2; ex
 for tool in cc clang curl sha256sum tar fusermount3 timeout git; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. See docs/TEST-LAB.md." >&2; exit 1; }
 done
-unset DRIFT_BIN DRIFT_CACHE DRIFT_STORE DRIFT_S3_BRIDGE PYTHONPATH
+unset DRIFT_BIN DRIFT_CACHE DRIFT_CACHE_BYTES DRIFT_STORE DRIFT_S3_BRIDGE DRIFT_S3_TIMEOUT PYTHONPATH
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 archive=blood-0.0.25-linux-x86_64.tar.gz
@@ -39,8 +39,15 @@ export PATH="$tmp/tool:$PATH" BLOOD_HOME="$tmp/blood-home"
 python3 -m venv "$tmp/venv"
 source "$tmp/venv/bin/activate"
 python3 -m pip install --disable-pip-version-check --quiet \
-    'mfusepy==3.2.0' 'boto3==1.45.8' 'moto[server]==5.2.7'
-git rev-parse HEAD
+    'mfusepy==3.2.0' 'boto3==1.45.8' 'moto[server]==5.2.7' -r bridges/requirements-mcp.txt
+if [[ -d .git || -f .git ]]; then
+    git rev-parse HEAD
+elif [[ ${ASTRA_TEST_REVISION:-} =~ ^[a-f0-9]{40}$ ]]; then
+    echo "$ASTRA_TEST_REVISION"
+else
+    echo "Expected a checkout or a verified archive from scripts/boat-lab.py" >&2
+    exit 1
+fi
 uname -srm
 blood --version
 clang --version
@@ -49,7 +56,9 @@ blood check
 blood test --release --engine native
 BLOOD_CPU=generic blood build --release -o drift
 export DRIFT_BIN="$PWD/drift"
-DRIFT_TEST_MOTO=1 DRIFT_TEST_FUSE=1 timeout -k 20s 10m sh scripts/check.sh
+sha256sum "$DRIFT_BIN"
+DRIFT_TEST_MOTO=1 DRIFT_TEST_FUSE=1 DRIFT_TEST_DISK=1 DRIFT_TEST_MCP=1 \
+    timeout -k 20s 15m sh scripts/check.sh
 timeout -k 10s 5m python3 scripts/build_fixture.py "$DRIFT_BIN" > "$tmp/result.json"
 python3 - "$tmp/result.json" <<'PY'
 import json, sys
