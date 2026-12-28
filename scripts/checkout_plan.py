@@ -1,4 +1,4 @@
-"""Preview cold Astra FS 0.4 checkout costs for exact files at a trusted commit."""
+"""Preview cold Astra FS checkout costs for exact files at a trusted commit."""
 
 import argparse
 import json

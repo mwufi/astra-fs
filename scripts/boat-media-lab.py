@@ -53,7 +53,7 @@ def wait_ready(tunnel, port):
     raise TimeoutError("gateway did not answer")
 
 
-def exercise(lab, vm, archive, temp, mib, inspect):
+def exercise(lab, vm, archive, temp, mib, inspect, recovery):
     print("Installing pinned toolchain, checking archive and building Blood", flush=True)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     lab.call("ssh", vm, f"umask 077; mkdir {lab.work}")
@@ -96,6 +96,28 @@ def exercise(lab, vm, archive, temp, mib, inspect):
     pin = fetch("pin").decode().strip()
     require(re.fullmatch("[0-9a-f]{64}", pin), "unexpected commit ID")
     uploaded = json.loads(fetch("upload.json"))
+    preview_pin = fetch("preview-pin").decode().strip()
+    tree = json.loads(fetch("tree.json"))
+    require(
+        re.fullmatch("[0-9a-f]{64}", preview_pin)
+        and preview_pin != pin and tree["commit"] == preview_pin, "invalid preview commit",
+    )
+    files = {entry["path"]: entry for entry in tree["entries"] if entry["kind"] == "file"}
+    original = files["Movies/Tide.mp4"]
+    preview_size = files[f"Movies/.astra-previews/{original['content_id']}.mp4"]["size"]
+    combined = json.loads(fetch("pair-upload.json"))
+    location = fetch("location").decode().strip()
+    middle = next(s["seconds"] for s in source["samples"] if s["name"] == "middle")
+    require(
+        location == f"astrafs://view/{preview_pin}?path=Movies%2FTide.mp4&at={middle}",
+        "agent link is not pinned to the viewing copy",
+    )
+    require(
+        original["size"] == source["file_bytes"]
+        and 0 < preview_size < source["file_bytes"]
+        and combined["upload_bytes"] == source["file_bytes"] + preview_size
+        and combined["file_bytes"] == 0, "unexpected preview upload or original sent twice",
+    )
     require(
         source["video_bytes"] >= mib << 20
         and uploaded["upload_bytes"] == source["file_bytes"]
@@ -108,6 +130,20 @@ def exercise(lab, vm, archive, temp, mib, inspect):
     require(
         fetch("recovered.sha256").decode().split()[0] == source["sha256"], "restore hash mismatch"
     )
+    restored = None
+    if recovery:
+        print("Backing up both branches and checking an offline restore", flush=True)
+        run("recover", 850)
+        backup = json.loads(fetch("backup.json"))
+        restored = json.loads(fetch("restore.json"))
+        require(
+            restored["branches"] == 2
+            and restored["native_audit"] and backup["native_audit"]
+            and restored["manifest_sha256"] == backup["manifest_sha256"]
+            and restored["object_bytes"] == backup["object_bytes"]
+            and fetch("offline.sha256").decode().split()[0] == source["sha256"],
+            "offline recovery mismatch",
+        )
     launch("reader")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -146,10 +182,13 @@ def exercise(lab, vm, archive, temp, mib, inspect):
             lab.output / "source.json",
             temp / "tools",
             lab.output,
+            preview_pin=preview_pin,
+            preview_size=preview_size,
         )
         if inspect:
             marker = lab.output / "finish"
             print(f"Manual inspection on branch media via {origin}, choose {token}", flush=True)
+            print("Agent link for manual review", location, flush=True)
             print(f"Close the session early by creating {marker}", flush=True)
             until = min(time.monotonic() + inspect, lab.deadline - 120)
             while time.monotonic() < until and not marker.exists():
@@ -166,6 +205,10 @@ def exercise(lab, vm, archive, temp, mib, inspect):
             "no confirmed reads beyond the target",
         )
         require(max(r["length"] for r in reads) <= 1 << 20, "oversized read")
+        proxy_bytes = sum(r["length"] for r in reads if r["size"] == preview_size)
+        require(proxy_bytes >= measured["preview"]["gatewayBytes"], "preview read evidence missing")
+        if not inspect:
+            require(proxy_bytes == measured["preview"]["gatewayBytes"], "unexpected preview traffic")
         total = sum(r["length"] for r in reads)
         require(total >= sum(r["gatewayBytes"] for r in measured.values()), "missing read trace")
         if not inspect:
@@ -179,6 +222,10 @@ def exercise(lab, vm, archive, temp, mib, inspect):
         "binary_sha256": binary,
         "archive_sha256": digest,
         "commit": pin,
+        "preview_commit": preview_pin,
+        "preview_bytes": preview_size,
+        "upload_with_preview": combined,
+        "offline_restore": restored,
         "verified_source_sha256": source["sha256"],
         "source_bytes": source["file_bytes"],
         "coded_video_bytes": source["video_bytes"],
@@ -200,6 +247,7 @@ def main():
         "--new", type=int, required=True, choices=[1], help="start one billable guest"
     )
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--recovery", action="store_true", help="also exercise a full offline restore")
     parser.add_argument("--mib", default=2048, type=int, choices=[64, 2048])
     parser.add_argument(
         "--inspect", default=0, type=int, help="optional manual Mac app interval, seconds"
@@ -242,7 +290,7 @@ def main():
         subprocess.run(["bash", "mac/Tests/build-proofs.sh", temp / "tools"], check=True)
         try:
             (vm,) = lab.launch(1)
-            summary = exercise(lab, vm, archive, temp, args.mib, args.inspect)
+            summary = exercise(lab, vm, archive, temp, args.mib, args.inspect, args.recovery)
         except BaseException:
             if lab.owned:
                 with contextlib.suppress(Exception):

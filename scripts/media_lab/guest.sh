@@ -36,6 +36,7 @@ prepare)
     blood test --release --engine native
     blood build --release -o drift
     sha256sum drift
+    DRIFT_BIN="$PWD/drift" python3 tests/test_astra_video.py
     python3 scripts/astra_auth.py init --auth-file "$private/clients" --output-dir "$private/tokens" --expires-in 3600
     python3 scripts/astra_auth.py add --auth-file "$private/clients" --output-dir "$private/tokens" \
         --branch media --subtree Movies --allow-fork --name renderer --expires-in 3600
@@ -94,17 +95,44 @@ render)
     python3 scripts/astra.py meter > test-results/upload.json
     printf '%s\n' "$pin" > test-results/pin
     echo "Verified independent main and media tips and an idempotent push"
+    # Reuse the original receipt when adding a bandwidth-efficient viewing copy.
+    preview=$(python3 scripts/astra_video.py source/Tide.mp4 Movies/Tide.mp4 --base "$base" -m 'Render Tide')
+    test "$preview" = "$(python3 scripts/astra.py head)"
+    test "$base" = "$(python3 scripts/astra.py head main)"
+    python3 scripts/astra.py ls Movies --ref "$preview" > test-results/tree.json
+    seconds=$(python3 -c 'import json; print(next(s["seconds"] for s in json.load(open("test-results/source.json"))["samples"] if s["name"] == "middle"))')
+    python3 scripts/astra.py link Movies/Tide.mp4 --at "$seconds" --ref "$preview" > test-results/location
+    python3 scripts/astra.py meter > test-results/pair-upload.json
+    printf '%s\n' "$preview" > test-results/preview-pin
+    echo "Published a seekable companion and preserved the original"
     ;;
 verify)
     source "$private/sdk"
     source .venv/bin/activate
     export DRIFT_S3_BRIDGE="$PWD/store/s3_bridge.py" DRIFT_STORE="$store"
-    pin=$(cat test-results/pin)
+    pin=$(cat test-results/preview-pin)
     test "$pin" = "$(./drift head media)"
     ./drift verify "$pin" --history
     ./drift checkout "$pin" recovered --only Movies/Tide.mp4
     cmp recovered/Movies/Tide.mp4 source/Tide.mp4
     sha256sum recovered/Movies/Tide.mp4 > test-results/recovered.sha256
+    ;;
+recover)
+    # Verify a complete, independent copy of both branch histories. The
+    # restoration process and its native reader have no S3 settings.
+    size=$(stat -c%s source/Tide.mp4)
+    test "$(df -PB1 . | tail -1 | awk '{print $4}')" -ge "$((2 * size + 1000000000))"
+    (
+        source "$private/sdk"
+        .venv/bin/python3 scripts/astra_backup.py create --store "$store" backup --bin ./drift \
+            >test-results/backup.json
+    )
+    digest=$(python3 -c 'import json; print(json.load(open("test-results/backup.json"))["manifest_sha256"])')
+    env -i PATH=/usr/bin:/bin /usr/bin/python3 scripts/astra_backup.py restore backup restored \
+        --bin ./drift --expect "$digest" >test-results/restore.json
+    test "$(env -i ./drift --store restored head media)" = "$(cat test-results/preview-pin)"
+    env -i ./drift --store restored cat media Movies/Tide.mp4 | sha256sum > test-results/offline.sha256
+    echo "Audited and restored both branches, then streamed the original with an empty environment"
     ;;
 *) exit 2 ;;
 esac

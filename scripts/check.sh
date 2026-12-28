@@ -16,6 +16,12 @@ python3 tests/test_agents.py
 python3 tests/test_astra_auth.py
 python3 tests/test_astra_gateway.py
 python3 tests/test_astra_cli.py
+ASTRA_BACKUP_MOTO="${DRIFT_TEST_MOTO:-0}" python3 tests/test_astra_backup.py
+python3 tests/checkout_plan.py "$DRIFT_BIN"
+python3 tests/read_set.py "$DRIFT_BIN"
+if [ "${DRIFT_TEST_VIDEO:-0}" = 1 ]; then
+    python3 tests/test_astra_video.py
+fi
 python3 tests/test_promote.py
 python3 tests/test_apply.py
 python3 tests/test_stream.py

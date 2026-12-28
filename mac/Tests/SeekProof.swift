@@ -36,14 +36,18 @@ struct SeekProof {
     @MainActor
     static func run() async throws {
         let args = CommandLine.arguments
-        guard args.count == 5, let token = readLine() else {
-            throw AstraError("Pass ORIGIN COMMIT PATH MANIFEST and one token line on stdin.")
+        let usePreview = args.count == 6 && args[5] == "--preview"
+        guard args.count == 5 || usePreview, let token = readLine() else {
+            throw AstraError("Pass ORIGIN COMMIT PATH MANIFEST [--preview] and one token line on stdin.")
         }
         let proof = try JSONDecoder().decode(Source.self, from: Data(contentsOf: URL(fileURLWithPath: args[4])))
         let api = WorkspaceAPI(origin: try SessionOrigin(address: args[1], token: token))
         let tree = try await api.tree(args[2])
-        guard let file = tree.entries.first(where: { $0.path == args[3] }), file.isVideo,
-              file.size == proof.file_bytes, proof.fps == 25 else { throw AstraError("Unexpected file.") }
+        guard let original = tree.entries.first(where: { $0.path == args[3] }), original.isVideo,
+              original.size == proof.file_bytes, proof.fps == 25 else { throw AstraError("Unexpected file.") }
+        guard let file = usePreview ? tree.preview(for: original) : original, let size = file.size else {
+            throw AstraError("The published version has no matching preview.")
+        }
         let movie = MovieSession()
         movie.open(api.origin, file, at: tree.commit)
         defer { movie.close() }
@@ -80,12 +84,25 @@ struct SeekProof {
         }
         let position = movie.player.currentTime().seconds
         let then = ProcessInfo.processInfo.systemUptime
-        let interval = min(1.0, (item.duration.seconds - position) * 0.5)
+        let interval = min(usePreview ? 5.0 : 1.0, (item.duration.seconds - position) * 0.5)
         guard interval > 0 else { throw AstraError("Insufficient video to play.") }
+        var restarts = 0
+        var last = position
+        var lastAdvance = then
+        var longestPause = 0.0
         movie.player.play()
         while movie.player.currentTime().seconds < position + interval {
             try await check()
-            if movie.player.rate == 0 && !item.isPlaybackBufferEmpty { movie.player.play() }
+            let now = ProcessInfo.processInfo.systemUptime
+            if movie.player.currentTime().seconds > last {
+                longestPause = max(longestPause, now - lastAdvance)
+                lastAdvance = now
+                last = movie.player.currentTime().seconds
+            }
+            if movie.player.rate == 0 && !item.isPlaybackBufferEmpty {
+                restarts += 1
+                movie.player.play()
+            }
         }
         movie.player.pause()
         let advanced = movie.player.currentTime().seconds - position
@@ -93,7 +110,8 @@ struct SeekProof {
         guard advanced >= interval else { throw AstraError("Player did not advance.") }
         movie.close()
         let result: [String: Any] = [
-            "size": proof.file_bytes, "openBytes": opened, "seeks": seeks, "playedSeconds": advanced,
+            "size": size, "quality": usePreview ? "preview" : "original", "openBytes": opened,
+            "seeks": seeks, "playedSeconds": advanced, "restarts": restarts, "maxPause": longestPause,
             "playbackElapsed": elapsed, "bytesReceived": source.bytesReceived
         ]
         print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self))

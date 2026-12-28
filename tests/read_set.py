@@ -1,4 +1,4 @@
-"""Exercise the optional read-set check against a real 0.4 native CLI."""
+"""Exercise the read-set check against the native CLI."""
 
 import json
 import os

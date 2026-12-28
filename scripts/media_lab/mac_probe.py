@@ -18,7 +18,7 @@ def check(ok, why):
         raise RuntimeError(why)
 
 
-def measure(origin, token_file, pin, path, manifest, tools, out):
+def measure(origin, token_file, pin, path, manifest, tools, out, preview_pin=None, preview_size=None):
     proof = json.loads(manifest.read_bytes())
     movie_size = proof["file_bytes"]
     late = next(sample for sample in proof["samples"] if sample["name"] == "late")
@@ -43,7 +43,8 @@ def measure(origin, token_file, pin, path, manifest, tools, out):
         finally:
             conn.close()
 
-    def tool(name, *args):
+    def tool(name, *args, quality=None):
+        expected_size = preview_size if quality == "preview" else movie_size
         before = meter()
         start = time.monotonic()
         result = subprocess.run(
@@ -52,7 +53,9 @@ def measure(origin, token_file, pin, path, manifest, tools, out):
         elapsed = time.monotonic() - start
         report = json.loads(result.stdout)
         after = meter()
-        check(report["size"] == movie_size, "player size mismatch")
+        check(report["size"] == expected_size, "player size mismatch")
+        if quality:
+            check(report["quality"] == quality, "unexpected playback quality")
         report["gatewayBytes"] = after["file_bytes"] - before["file_bytes"]
         report["requests"] = after["ranges"] - before["ranges"]
         report["elapsed"] = round(elapsed, 3)
@@ -64,7 +67,8 @@ def measure(origin, token_file, pin, path, manifest, tools, out):
             0 < report["bytesReceived"] <= report["gatewayBytes"] < movie_size,
             "transfer accounting failed",
         )
-        (out / (name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
+        filename = "preview" if quality == "preview" else name
+        (out / (filename + ".json")).write_text(json.dumps(report, indent=2) + "\n")
         return report
 
     url = origin + "/v1/file?" + urlencode({"ref": pin, "path": path})
@@ -85,12 +89,25 @@ def measure(origin, token_file, pin, path, manifest, tools, out):
         f"Verified late frame {late['frame']} at {late['seconds']} s with {decoder['bytesReceived']} bytes",
         flush=True,
     )
-    player = tool("seek", origin, pin, path, manifest)
+    player = tool("seek", origin, pin, path, manifest, quality="original")
     if proof["target_bytes"] >= 2 << 30:
         check(decoder["gatewayBytes"] < movie_size / 100, "cold late seek exceeded 1% of source")
         check(player["gatewayBytes"] < movie_size / 10, "two seeks plus playback exceeded 10%")
     print("Verified displayed frame markers and playback", player, flush=True)
-    return {"decode": decoder, "seek": player}
+    results = {"decode": decoder, "seek": player}
+    if preview_pin:
+        check(0 < preview_size < movie_size, "preview was not smaller than the test source")
+        preview = tool(
+            "seek", origin, preview_pin, path, manifest, "--preview", quality="preview"
+        )
+        print("Verified the same frame markers on the viewing copy", preview, flush=True)
+        if proof["target_bytes"] >= 2 << 30:
+            check(preview["playedSeconds"] >= 5, "preview did not advance through the segment")
+            check(preview["playbackElapsed"] < 6.25, "the five-second preview stalled")
+            check(preview["gatewayBytes"] < min(preview_size, movie_size / 100),
+                  "preview exceeded its transfer budget")
+        results["preview"] = preview
+    return results
 
 
 if __name__ == "__main__":
@@ -102,4 +119,6 @@ if __name__ == "__main__":
     parser.add_argument("manifest", type=Path)
     parser.add_argument("tools", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--preview-pin")
+    parser.add_argument("--preview-size", type=int)
     measure(**vars(parser.parse_args()))

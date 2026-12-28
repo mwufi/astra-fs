@@ -1,4 +1,4 @@
-"""Run against the frozen 0.4 CLI with python3 tests/checkout_plan.py ./drift."""
+"""Run against the built CLI with python3 tests/checkout_plan.py ./drift."""
 
 import json
 import os
