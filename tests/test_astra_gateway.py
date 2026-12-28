@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 import contextlib
 import hashlib
@@ -21,6 +22,7 @@ from urllib.parse import urlencode
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bridges.cloud.staging import BLOCK, Staging
+from reference.driftfs.layout import FRAME, Packer
 from scripts import astra_auth, astra_gateway
 
 
@@ -319,6 +321,254 @@ class GatewayTest(unittest.TestCase):
         topic = self.json("GET", "/v1/tree?ref=topic")
         self.assertEqual((pin, 256), (topic["commit"], len(topic["entries"])))
         self.assertEqual(self.base, self.json("GET", "/v1/head")["commit"])
+
+    def patch_body(self, base, size, keep, *parts, path="file"):
+        return {
+            "branch": "main",
+            "base": base,
+            "path": path,
+            "message": "Save changes",
+            "size": size,
+            "keep": keep,
+            "parts": [
+                {"offset": n, "data": base64.b64encode(data).decode("ascii")} for n, data in parts
+            ],
+        }
+
+    def test_patch_two_gib_moves_only_six_client_bytes(self):
+        # A real deduplicated v1 file. One 16 MiB pack supplies all 128 logical chunks.
+        chunk, size = 16 << 20, 2 << 30
+        repo = self.server.origin.repo
+        packer = Packer({}, repo.io.put)
+        loc = packer.add(b"a" * chunk)
+        packer.flush()
+        rows = repo.snapshot(self.base).entries.copy()
+        rows["file"] = {
+            "kind": "file",
+            "mode": 0o640,
+            "mtime": 1,
+            "size": size,
+            "chunks": [loc] * (size // chunk),
+        }
+        base = repo.publish("main", self.base, rows, {}).id
+        offset = chunk * 103 + 23
+        spec = self.patch_body(base, size, size, (offset, b"edited"))
+        self.assertLess(len(json.dumps(spec)), 512)
+        self.assertEqual(self.json("GET", "/v1/access")["patch_max"], 4 << 20)
+        self.assertNotIn("patch_bytes", self.json("GET", "/v1/meter"))
+        with (
+            patch.object(repo.io, "get", wraps=repo.io.get) as get,
+            patch.object(repo.io, "put", wraps=repo.io.put) as put,
+        ):
+            # Reject read amplification before accessing any source packs.
+            sparse = self.patch_body(base, size, size, *((i * chunk, b"b") for i in range(5)))
+            self.request("POST", "/v1/patch", sparse, status=413)
+            reply = self.json("POST", "/v1/patch", spec)
+            self.request("POST", "/v1/patch", spec, status=409)
+            reads = [c.args[1:] for c in get.call_args_list if c.args[0].startswith("packs/")]
+            writes = [len(c.args[1]) for c in put.call_args_list if c.args[0].startswith("packs/")]
+        self.assertEqual(reads, [(0, chunk)])
+        self.assertEqual(writes, [chunk])
+        self.assertEqual(reply.keys(), {"commit"})
+        pin = reply["commit"]
+        new = repo.snapshot(pin).entry("file")
+        self.assertEqual((new["size"], new["mode"]), (size, 0o640))
+        self.assertGreater(new["mtime"], 1)
+        self.assertEqual(len(new["chunks"]), 128)
+        self.assertEqual([i for i, c in enumerate(new["chunks"]) if c != loc], [103])
+        meter = self.json("GET", "/v1/meter")
+        self.assertEqual((meter["patches"], meter["upload_bytes"], meter["patch_bytes"]), (1, 6, 6))
+        self.assertEqual((meter["patch_read_bytes"], meter["patch_write_bytes"]), (chunk, chunk))
+        self.assertEqual(meter["file_bytes"], 0)
+        self.restart()
+        for ref, data in ((base, b"a" * 8), (pin, b"aediteda")):
+            url = "/v1/file?path=file&ref=" + ref
+            headers = {"Range": f"bytes={offset - 1}-{offset + 6}"}
+            self.assertEqual(self.request("GET", url, headers=headers, status=206)[1], data)
+        self.assertEqual(self.json("GET", "/v1/head"), reply)
+
+    def test_patch_pages_crossing_chunks_and_truncate_regrow(self):
+        initial = b"a" * FRAME
+        pin = self.publish(self.spec("file", initial), initial)
+
+        def save(keep, expected, *parts):
+            nonlocal pin
+            body = self.patch_body(pin, len(expected), keep, *parts)
+            previous = pin
+            pin = self.json("POST", "/v1/patch", body)["commit"]
+            self.assertEqual(self.json("GET", "/v1/head"), {"commit": pin})
+            commit = self.json("GET", "/v1/log?limit=1")["commits"][0]
+            self.assertEqual((commit["parents"], commit["message"]), ([previous], body["message"]))
+            self.assertEqual(self.request("GET", "/v1/file?path=file")[1], expected)
+
+        save(FRAME, initial + b"b" * FRAME, (FRAME, b"b" * FRAME))
+        save(2 * FRAME, initial[:-2] + b"ABCDEF" + b"b" * (FRAME - 4), (FRAME - 2, b"ABCDEF"))
+        save(2 * FRAME, b"x" * FRAME + b"y" * FRAME, (0, b"x" * FRAME), (FRAME, b"y" * FRAME))
+        save(7, b"xxxxABCDEFG" + b"\0" * 5 + b"Z", (4, b"ABCDEFG"), (16, b"Z"))
+        save(12, b"xxxxABCDEFG\0")
+        save(3, b"xxx" + b"\0" * 9)
+        save(0, b"")
+        save(0, b"\0" * 200 + b"tail", (200, b"tail"))
+        save(204, b"\0" * 200 + b"tail!", (204, b"!"))
+        if self.server.origin.engine:
+            self.server.origin.engine.run("verify", "--history", "--", pin)
+
+    def test_patch_grants_require_existing_file_without_links(self):
+        seed = self.root / "seed"
+        (seed / "work/dir").mkdir(parents=True)
+        (seed / "work/dir/file").write_bytes(b"abcd")
+        (seed / "work/alias").symlink_to("dir")
+        (seed / "work/link").symlink_to("dir/file")
+        base = self.server.origin.repo.push("main", seed, self.base).id
+        self.credentials(
+            "add",
+            "--name",
+            "editor",
+            "--branch",
+            "main",
+            "--subtree",
+            "work",
+            "--output-dir",
+            str(self.tokens),
+        )
+        body = self.patch_body(base, 4, 4, (0, b"X"), path="work/dir/file")
+        self.request("POST", "/v1/patch", body, actor=None, status=401)
+        self.request("POST", "/v1/patch", body, actor="viewer", status=403)
+        for fields, status in (
+            ({"branch": "other"}, 403),
+            ({"path": "workshop/file"}, 403),
+            ({"path": "work/dir"}, 409),
+            ({"path": "work/link"}, 409),
+            ({"path": "work/alias/file"}, 409),
+            ({"path": "work/missing"}, 409),
+            ({"base": self.base}, 409),
+        ):
+            self.request("POST", "/v1/patch", body | fields, actor="editor", status=status)
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], base)
+        self.request("POST", "/v1/patch", body, actor="editor")
+        self.assertEqual(self.request("GET", "/v1/file?path=work/dir/file")[1], b"Xbcd")
+
+    def test_patch_strict_json_and_range_validation(self):
+        pin = self.publish(self.spec("file", b"abc"), b"abc")
+        body = self.patch_body(pin, 3, 3, (1, b"x"))
+        part = body["parts"][0]
+        for change in (
+            {"branch": "../main"},
+            {"path": "../file"},
+            {"base": "main"},
+            {"message": None},
+            {"message": "fake\n\nAstra-Upload: " + "a" * 32},
+            {"source": "local"},
+            {"size": True},
+            {"size": 1 << 63},
+            {"keep": 1.0},
+            {"keep": -1},
+            {"size": 2},
+            {"keep": 4, "size": 4},
+            {"parts": []},
+            {"parts": None},
+            {"parts": [None]},
+            {"parts": [part] * 257},
+            {"parts": [part, part]},
+            {"parts": [part, part | {"offset": 0}]},
+            {"parts": [part | {"data": "eXk="}, part | {"offset": 2}]},
+        ):
+            with self.subTest(change=change):
+                self.request("POST", "/v1/patch", body | change, status=400)
+        for change in (
+            {"offset": True},
+            {"offset": -1},
+            {"offset": 3},
+            {"offset": 1.5},
+            {"data": ""},
+            {"data": False},
+            {"data": "α"},
+            {"data": "!!!!"},
+            {"data": "eA"},
+            {"data": "eA==\n"},
+            {"data": "YR=="},
+            {"data": "YWJj"},
+            {"locator": []},
+        ):
+            with self.subTest(change=change):
+                self.request("POST", "/v1/patch", body | {"parts": [part | change]}, status=400)
+        for raw in (
+            json.dumps(body).replace('"offset": 1', '"offset": 0, "offset": 1').encode(),
+            b'{"parts":[' + b"{}," * 10000 + b"{}]}",
+        ):
+            self.request(
+                "POST", "/v1/patch", raw, headers={"Content-Type": "application/json"}, status=400
+            )
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], pin)
+        self.assertEqual(self.json("GET", "/v1/meter")["upload_bytes"], 3)
+
+    def test_patch_quotas_and_accepted_raw_limit(self):
+        pin = self.publish(self.spec("file", b"a"), b"a")
+        limit = self.json("GET", "/v1/access")["patch_max"]
+        with patch.object(self.server.staging, "max_file", 1):
+            self.request("POST", "/v1/patch", self.patch_body(pin, 2, 1), status=413)
+        self.request("POST", "/v1/patch", self.patch_body(pin, 1 << 34, 1), status=413)
+        self.request(
+            "POST",
+            "/v1/patch",
+            self.patch_body(pin, 2, 1),
+            headers={"Content-Length": str(BLOCK + 1)},
+            status=413,
+        )
+        data = b"b" * limit
+        excess = self.patch_body(pin, limit + 1, 1, (0, data), (limit, b"x"))
+        self.request("POST", "/v1/patch", excess, status=413)
+        self.request("POST", "/v1/patch", self.patch_body(pin, limit, 0, (0, data)))
+        meter = self.json("GET", "/v1/meter")
+        self.assertEqual((meter["patch_bytes"], meter["patch_read_bytes"]), (limit, 0))
+        self.assertEqual(self.request("GET", "/v1/file?path=file")[1], data)
+
+    def test_patch_verifies_input_even_with_warm_reader(self):
+        pin = self.publish(self.spec("file", b"abc"), b"abc")
+        self.assertEqual(self.request("GET", "/v1/file?path=file")[1], b"abc")
+        next((self.store / "packs").glob("*/*")).write_bytes(b"bad")
+        body = self.patch_body(pin, 3, 3, (1, b"B"))
+        self.request("POST", "/v1/patch", body, status=502)
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], pin)
+        self.assertNotIn("patches", self.json("GET", "/v1/meter"))
+
+    def test_patch_conditional_race_and_lost_ack(self):
+        pin = self.publish(self.spec("file", b"abc"), b"abc")
+        bodies = [self.patch_body(pin, 3, 3, (1, data)) for data in (b"1", b"2")]
+        with self.server.patch_slots, self.server.patch_slots:
+            self.request("POST", "/v1/patch", bodies[0], status=503)
+        io = self.server.origin.repo.io
+        cas = io.cas
+        barrier = threading.Barrier(2, timeout=10)
+
+        def compete(*args):
+            barrier.wait()
+            return cas(*args)
+
+        def post(body):
+            return self.request("POST", "/v1/patch", body, status=None)[0].status
+
+        with (
+            patch.object(io, "cas", side_effect=compete),
+            concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            results = list(pool.map(post, bodies))
+        self.assertEqual(sorted(results), [200, 409])
+        winner = results.index(200)
+        self.assertEqual(self.request("GET", "/v1/file?path=file")[1], (b"a1c", b"a2c")[winner])
+        self.assertEqual(self.json("GET", "/v1/meter")["patches"], 1)
+        head = self.json("GET", "/v1/head")["commit"]
+        body = self.patch_body(head, 3, 3, (0, b"new"))
+
+        def lost_ack(*args):
+            cas(*args)
+            raise OSError("lost acknowledgment")
+
+        with patch.object(io, "cas", side_effect=lost_ack):
+            self.request("POST", "/v1/patch", body, status=502)
+        self.request("POST", "/v1/patch", body, status=409)
+        self.assertNotEqual(self.json("GET", "/v1/head")["commit"], head)
+        self.assertEqual(self.request("GET", "/v1/file?path=file")[1], b"new")
 
     def test_auth_reload_and_scope(self):
         self.request("GET", "/healthz", actor=None)

@@ -14,7 +14,15 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
-from bridges.cloud.origin import Error, NamespaceEdit, Upload, branch_name, file_path
+from bridges.cloud.origin import (
+    PATCH_MAX,
+    Error,
+    NamespaceEdit,
+    Patch,
+    Upload,
+    branch_name,
+    file_path,
+)
 from bridges.cloud.staging import BLOCK
 from reference.driftfs.layout import encode
 from reference.driftfs.store import Conflict, Missing
@@ -73,6 +81,7 @@ class Gateway(ThreadingHTTPServer):
     def __init__(self, address, origin, staging, auth_file, *, clients=24, trace=False):
         self.origin, self.staging, self.auth_file = origin, staging, auth_file
         self.slots = threading.BoundedSemaphore(clients)
+        self.patch_slots = threading.BoundedSemaphore(2)
         self.meter_lock = threading.Lock()
         self.meter = Counter(file_bytes=0, ranges=0, whole_files=0, upload_bytes=0)
         self.trace = trace
@@ -162,16 +171,42 @@ class Handler(BaseHTTPRequestHandler):
             raise Error(400, "short request body")
         return data
 
-    def _body(self):
+    def _body(self, limit=JSON_LIMIT):
         if self.one("Content-Type", "").split(";")[0].lower() != "application/json":
             raise Error(415, "send application/json")
+        raw = self._read(limit)
+        # Large patches contain base64, a bounded number of objects and at
+        # most 8 KiB of path and message. Avoid expanding huge arrays in RAM.
+        if limit > JSON_LIMIT and sum(raw.count(token) for token in (b"[", b"{", b",")) > 16384:
+            raise Error(400, "too many JSON elements")
         try:
-            obj = json.loads(self._read(JSON_LIMIT).decode("utf8"), object_pairs_hook=unique)
+            obj = json.loads(raw.decode("utf8"), object_pairs_hook=unique)
         except (ValueError, RecursionError):
             raise Error(400, "invalid JSON") from None
         if not isinstance(obj, dict):
             raise Error(400, "expected a JSON object")
         return obj
+
+    def _patch(self, actor):
+        if not self.server.patch_slots.acquire(blocking=False):
+            raise Error(503, "patch requests busy", **{"Retry-After": "2"})
+        try:
+            spec = Patch.parse(self._body(BLOCK))
+            commit, read, written = self.server.origin.patch(
+                spec, actor, self.server.staging.max_file
+            )
+        finally:
+            self.server.patch_slots.release()
+        count = sum(len(data) for _, data in spec.parts)
+        with self.server.meter_lock:
+            self.server.meter.update(
+                patches=1,
+                patch_bytes=count,
+                upload_bytes=count,
+                patch_read_bytes=read,
+                patch_write_bytes=written,
+            )
+        self._json({"commit": commit})
 
     def _file(self, ref, path):
         file_path(path)
@@ -253,10 +288,16 @@ class Handler(BaseHTTPRequestHandler):
         method = self.command
         if method in {"GET", "HEAD"}:
             if route == "/v1/access" and not params:
-                return self._json({
-                    "branch": actor.branch, "subtree": actor.subtree, "fork": actor.allow_fork,
-                    "expires": actor.expires_at, "max_upload": stages.max_file,
-                })
+                return self._json(
+                    {
+                        "branch": actor.branch,
+                        "subtree": actor.subtree,
+                        "fork": actor.allow_fork,
+                        "expires": actor.expires_at,
+                        "max_upload": stages.max_file,
+                        "patch_max": PATCH_MAX,
+                    }
+                )
             if route == "/v1/branches" and not params:
                 return self._json({"branches": origin.branches()})
             if route == "/v1/meter" and not params:
@@ -286,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/v1/apply":
                 edit = NamespaceEdit.parse(self._body())
                 return self._json({"commit": origin.apply(edit, actor)})
+            if route == "/v1/patch":
+                return self._patch(actor)
             if route == "/v1/uploads":
                 return self._json(stages.begin(actor, Upload.parse(self._body())))
         match = re.fullmatch(r"/v1/uploads/([a-f0-9]{32})(/commit)?", route)

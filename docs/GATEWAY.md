@@ -28,12 +28,12 @@ For elastic capacity use a dedicated private `s3://bucket/prefix` as the store. 
 
 ## Protocol
 
-All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not put tokens in URLs. Use percent-encoded query values, including %2B for literal plus. JSON writes use Content-Type application/json and a Content-Length. The local HTTP adapter accepts up to 24 connections, 64 KiB JSON inputs, 32 MiB metadata responses, and 8 MiB binary bodies. It serves a trusted, bounded workspace. Keep the loopback-only transport behind a proxy with connection, timeout, rate, request and log controls. It does not support arbitrary untrusted tenants.
+All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not put tokens in URLs. Use percent-encoded query values, including %2B for literal plus. JSON writes use Content-Type application/json and a Content-Length. The local HTTP adapter accepts up to 24 connections, 64 KiB JSON inputs, 32 MiB metadata responses, and 8 MiB binary bodies. The one larger JSON route, `POST /v1/patch`, accepts up to 8 MiB including base64. The service targets trusted, bounded workspaces. Keep the loopback-only transport behind a proxy with connection, timeout, rate, request and log controls. It does not support arbitrary untrusted tenants.
 
 | Request | Result |
 | --- | --- |
 | GET /healthz | Unauthenticated process liveness only |
-| GET /v1/access | This credential’s write branch and subtree, fork permission, expiry and per-file upload limit. Null branch means read only |
+| GET /v1/access | This credential’s write branch and subtree, fork permission, expiry, per-file upload limit and optional patch limit. Null branch means read only |
 | GET /v1/branches | List the branch names visible in this workspace |
 | GET /v1/head?ref=main | Resolve to a commit |
 | GET /v1/tree?ref=main | Pin a commit with its flat index. The root is implicit. Each entry contains path, kind, mode, nanosecond mtime and, for regular files, size and content_id. No file data or chunk lists |
@@ -43,6 +43,7 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | GET /v1/meter | Workspace-wide process counters, reset on restart |
 | POST /v1/fork | Create a new branch from an exact base ID, subject to a fork grant |
 | POST /v1/apply | Publish ordered folder, rename, delete or permission changes in one conditional commit |
+| POST /v1/patch | Change byte ranges or resize one existing regular file at an exact commit |
 | POST /v1/uploads | Begin or resume using branch, base, path, size, sha256 and message |
 | PUT /v1/uploads/ID?offset=N | Send the next block with X-Astra-SHA256 and Content-Length |
 | POST /v1/uploads/ID/commit | Send an empty JSON object to verify and publish |
@@ -81,6 +82,32 @@ Both `path` and `to` must be nonempty workspace-relative paths within the write 
 
 Malformed requests return 400, oversized bodies 413 and writes outside the grant 403. A stale base, missing parent, occupied destination or other unmet file precondition returns 409 without publishing the batch. After a conflict or lost reply, inspect the branch tree and log before deciding what remains to do. This endpoint has no upload receipt. Replaying a successful request with its original base returns 409. Never blindly retry edits against a newer commit.
 
+## Edit part of a large file
+
+Check `GET /v1/access` for `patch_max` before using `POST /v1/patch`. A server without this field may require a full upload. The following example replaces six bytes with `edited` halfway through an existing 2 GiB file. Substitute the commit ID from `GET /v1/tree?ref=main`.
+
+```json
+{
+  "branch": "main",
+  "base": "<commit from tree>",
+  "path": "renders/scene.bin",
+  "size": 2147483648,
+  "message": "Update the scene marker",
+  "keep": 2147483648,
+  "parts": [{"offset": 1073741824, "data": "ZWRpdGVk"}]
+}
+```
+
+Set `size` to the final length in bytes. Set `keep` to the smallest of the original length, the final length and every intervening truncate length. The server starts with the first `keep` original bytes, fills the remaining space up to `size` with zeros, then overlays the supplied parts. For example, shrinking to 10 bytes and later extending to 20 requires `keep: 10`, even if the original file was larger. This prevents discarded bytes from reappearing.
+
+- Send up to 256 parts in ascending offset order. Each part has a nonnegative integer offset and nonempty canonical standard base64 with required padding. Parts must fit inside the final length and cannot overlap. Exact byte spans and complete 128 KiB dirty pages both work. Clip the final page at EOF. An empty array is valid for a resize or truncate followed by regrowth.
+- The path, grant, message and exact base checks from `/v1/apply` apply here. The target must be an existing regular file. The commit preserves its permission bits, updates its modification time and returns HTTP 200 with `{"commit":"<new ID>"}`. A stale base or missing file returns 409. After an uncertain reply, check the branch head and inspect the pinned changes before retrying. There is no separate patch receipt.
+- The final length must fit `max_upload`. Decoded data and the new suffix length (`size - keep`) must each fit `patch_max`, currently 4 MiB. At most 64 MiB of source chunks may need rebuilding. Exceeding a size limit returns 413. Reconsider the edit or use a conditional whole-file upload if the complete data is available. Never turn a conflict into an unconditional overwrite.
+
+Both gateway modes use the v1 reference writer for patches. It carries forward unchanged locators from the verified index and verifies affected source chunks and frames directly at storage. It works one chunk at a time without staging a full file. Appends can extend a short tail under 128 KiB. Patches preserve existing chunk boundaries where possible, so a fresh whole-file ingest of identical bytes may produce a different `content_id`. The gateway admits two patch requests at a time and shares publication capacity with uploads.
+
+After the first successful patch, `GET /v1/meter` includes `patches`, `patch_bytes` (decoded payload also counted in `upload_bytes`), `patch_read_bytes` (source chunk bytes) and `patch_write_bytes` (pack bytes submitted). These counters cover acknowledged publications and exclude JSON, base64 overhead, metadata, retries and storage-provider overhead. In the synthetic 2 GiB gateway test a six-byte edit sends six payload bytes and rebuilds one 16 MiB chunk. The other 127 locators carry forward unchanged.
+
 ## Durability and limits
 
 Each upload has a stable ID derived from its immutable request and credential. Repeat the identical initiation request to obtain the last durable offset or published commit. The stage is private to that credential. Rotating it abandons unfinished stages. Each block reaches disk before SQLite records its end offset. A crash can leave an unacknowledged tail, which the next block overwrites. The server verifies SHA-256 for the complete file and asks the engine to create missing authorized parent folders and put the file in one commit. A stale base returns 409. Never silently republish at a newer base.
@@ -89,4 +116,4 @@ A receipt in the commit message permits recovery after losing the response to a 
 
 Defaults allow 32 GiB per file, 64 GiB of reserved staging across 256 unfinished transfers, two simultaneous publications and four pinned readers. Lower `--max-upload-bytes` and `--max-staged-bytes` to fit available disk. Reservations are accounting limits, not preallocated space. Allow room for the complete staged file, store growth, SQLite and temporary objects. Readers index a snapshot in memory. Concurrent first opens of the same commit share a reader. Opening another commit does not hold the reader table lock during storage I/O. Requests by branch always resolve the current head. Index and v1 page limits still apply. Use [audit and mirror](WORKFLOWS.md#retain-and-audit-history) for backup and independent recovery checks. Back up the state directory while the service is stopped if you need upload resume across a host loss. Maintain only one writer process per staging directory.
 
-Run `python3 tests/test_astra_auth.py` and `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_gateway.py` to exercise isolated credentials, range behavior, atomic edits, corrupt data, conflicts, restarts and a lost acknowledgment. Unset DRIFT_BIN for the reference path.
+Run `python3 tests/test_astra_auth.py` and `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_gateway.py` to exercise isolated credentials, range behavior, atomic edits, sparse writes, corrupt data, conflicts, restarts and a lost acknowledgment. Unset DRIFT_BIN for the reference path.

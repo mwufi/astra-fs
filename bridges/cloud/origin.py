@@ -1,12 +1,13 @@
 """The data plane uses Blood's pinned reader and conditional batch writer.
 
-The reference codec reads small descriptors and mutable heads without
-launching an SDK process per request. The explicit reference-only mode is
-for development on machines without the Linux binary.
+The reference codec reads small descriptors and mutable heads, and writes
+sparse file patches in both modes. The explicit reference-only mode is for
+development on machines without the Linux binary.
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -17,19 +18,23 @@ import subprocess
 import tempfile
 import threading
 import time
+from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
 from bridges.mount import Engine, Snapshot, revision_id
-from reference.driftfs.layout import check_path, encode
+from reference.driftfs.cache import Corrupt, digest
+from reference.driftfs.layout import FRAME, Packer, check_path, encode, key
 from reference.driftfs.repo import Repo
 from reference.driftfs.store import Conflict, LocalStore, Missing
 from store.s3_bridge import execute
 
 ID = re.compile("[a-f0-9]{64}")
 BRANCH = re.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+PATCH_MAX = 4 << 20
+PATCH_READ_MAX = 64 << 20
 
 
 def content_id(entry):
@@ -75,6 +80,15 @@ def check_message(message):
         raise Error(400, "invalid commit message")
 
 
+def check_edit(branch, base, message):
+    branch_name(branch)
+    if not isinstance(base, str) or not ID.fullmatch(base):
+        raise Error(400, "expected a base commit")
+    check_message(message)
+    if re.search(r"\n\nAstra-Upload: [a-f0-9]{32}\Z", message):
+        raise Error(400, "reserved upload receipt")
+
+
 @dataclass(frozen=True)
 class Upload:
     branch: str
@@ -114,12 +128,7 @@ class NamespaceEdit:
         if fields.keys() != cls.__annotations__.keys():
             raise Error(400, "expected branch, base, message and ops")
         spec = cls(**fields)
-        branch_name(spec.branch)
-        if not isinstance(spec.base, str) or not ID.fullmatch(spec.base):
-            raise Error(400, "expected a base commit")
-        check_message(spec.message)
-        if re.search(r"\n\nAstra-Upload: [a-f0-9]{32}\Z", spec.message):
-            raise Error(400, "reserved upload receipt")
+        check_edit(spec.branch, spec.base, spec.message)
         if not isinstance(spec.ops, list) or not 1 <= len(spec.ops) <= 256:
             raise Error(400, "expected 1 to 256 operations")
         for op in spec.ops:
@@ -179,14 +188,145 @@ class NamespaceEdit:
                     raise Error(409, "invalid rename destination")
                 touch_parent(target)
                 if row["kind"] == "dir":
-                    for child in [key for key in entries if key.startswith(prefix)]:
+                    for child in [name for name in entries if name.startswith(prefix)]:
                         new_path = file_path(target + child[len(path) :])
                         entries[new_path] = entries.pop(child)
                 entries[target] = row
-            elif row["kind"] == "dir" and any(key.startswith(prefix) for key in entries):
+            elif row["kind"] == "dir" and any(name.startswith(prefix) for name in entries):
                 raise Error(409, "directory is not empty")
             del entries[path]
         return entries
+
+
+@dataclass(frozen=True)
+class Patch:
+    """A bounded overlay on one exact file. Only the base supplies object addresses."""
+
+    branch: str
+    base: str
+    path: str
+    size: int
+    message: str
+    keep: int
+    parts: tuple[tuple[int, bytes], ...]
+
+    @classmethod
+    def parse(cls, fields):
+        if fields.keys() != cls.__annotations__.keys():
+            raise Error(400, "expected branch, base, path, size, message, keep and parts")
+        check_edit(fields["branch"], fields["base"], fields["message"])
+        file_path(fields["path"])
+        size, keep = fields["size"], fields["keep"]
+        if type(size) is not int or type(keep) is not int or not 0 <= keep <= size < 1 << 63:
+            raise Error(400, "invalid patch lengths")
+        if size - keep > PATCH_MAX:
+            raise Error(413, "new suffix exceeds patch limit")
+        if not isinstance(fields["parts"], list) or len(fields["parts"]) > 256:
+            raise Error(400, "expected an array of up to 256 parts")
+        parts = []
+        previous = total = 0
+        for part in fields["parts"]:
+            if not isinstance(part, dict) or part.keys() != {"offset", "data"}:
+                raise Error(400, "expected offset and data")
+            offset, payload = part["offset"], part["data"]
+            if type(offset) is not int or not previous <= offset < size:
+                raise Error(400, "expected ordered nonoverlapping parts inside the file")
+            if not isinstance(payload, str) or not payload:
+                raise Error(400, "expected nonempty base64 data")
+            try:
+                data = base64.b64decode(payload, validate=True)
+            except ValueError:
+                raise Error(400, "invalid base64 data") from None
+            total += len(data)
+            if total > PATCH_MAX:
+                raise Error(413, "decoded data exceeds patch limit")
+            if base64.b64encode(data).decode("ascii") != payload:
+                raise Error(400, "noncanonical base64 data")
+            previous = offset + len(data)
+            if previous > size:
+                raise Error(400, "part extends past the new file size")
+            parts.append((offset, data))
+        return cls(**(fields | {"parts": tuple(parts)}))
+
+    def plan(self, entry):
+        """Bound the complete read set before writing any packs, even for tiny sparse edits."""
+        if self.keep > entry["size"]:
+            raise Error(400, "cannot preserve bytes past the original file")
+        if not self.parts and self.keep == self.size == entry["size"]:
+            raise Error(400, "empty patch")
+        ends = [offset + len(data) for offset, data in self.parts]
+        chunks, edits = [], []
+        start = touched = 0
+        for loc in entry["chunks"]:
+            if start >= self.keep:
+                break
+            end = min(start + loc[1], self.keep)
+            # Consolidate tiny appends so repeated writes don't add a locator per byte.
+            if end == self.keep and end - start < FRAME:
+                end = self.size
+            first = bisect_right(ends, start)
+            if (
+                end > self.keep
+                or end < start + loc[1]
+                or (first < len(self.parts) and self.parts[first][0] < end)
+            ):
+                touched += loc[1]
+                if touched > PATCH_READ_MAX:
+                    raise Error(413, "patch touches too many source bytes")
+                edits.append((len(chunks), start, end, first))
+            chunks.append(loc)
+            start = end
+        if start < self.size:
+            edits.append((len(chunks), start, self.size, bisect_right(ends, start)))
+            chunks.append(None)
+        return chunks, edits, touched
+
+    def rewrite(self, repo, entry):
+        chunks, edits, touched = self.plan(entry)
+        written = 0
+
+        def submit(name, data):
+            nonlocal written
+            repo.io.put(name, data)
+            written += len(data)
+
+        # Unchanged locators come from a verified pinned index. Only deduplicate
+        # fresh writes against this request, never against unverified parent data.
+        packer = Packer({}, submit)
+        for index, start, end, first in edits:
+            data = bytearray(end - start)
+            loc = chunks[index]
+            original = _read_chunk(repo, loc) if loc is not None else None
+            if original is not None:
+                kept = min(self.keep, end) - start
+                data[:kept] = memoryview(original)[:kept]
+            for offset, payload in self.parts[first:]:
+                if offset >= end:
+                    break
+                lo, hi = max(start, offset), min(end, offset + len(payload))
+                data[lo - start : hi - start] = memoryview(payload)[lo - offset : hi - offset]
+            unchanged = original == data
+            del original
+            if not unchanged:
+                chunks[index] = packer.add(data)
+        packer.flush()
+        changed = dict(entry, chunks=chunks, size=self.size, mtime=time.time_ns())
+        return changed, touched, written
+
+
+def _read_chunk(repo, loc):
+    """Read the exact source span at the origin, bypassing potentially warm readers."""
+    chunk, size, pack, offset, _, frames = loc
+    try:
+        raw = repo.io.get(key("packs", pack), offset, size)
+    except Missing:
+        raise Corrupt("missing patch input") from None
+    if len(raw) != size or digest(raw) != chunk:
+        raise Corrupt("invalid patch input")
+    for i, expected in enumerate(frames):
+        if digest(memoryview(raw)[i * FRAME : (i + 1) * FRAME]) != expected:
+            raise Corrupt("invalid patch frame")
+    return raw
 
 
 class Native(Engine):
@@ -433,6 +573,25 @@ class Origin:
                 with tempfile.TemporaryDirectory(prefix="astra-apply-") as private:
                     return self._native_apply(spec, spec.ops, spec.message, Path(private))
             return self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
+
+    def patch(self, spec, actor, max_file):
+        if not actor.can_write(spec.branch, spec.path):
+            raise Error(403, "patch outside write grant")
+        if spec.size > max_file:
+            raise Error(413, "file exceeds the configured upload limit")
+        with self._publication():
+            if self.repo.head(spec.branch)[0] != spec.base:
+                raise Conflict()
+            with self.view(spec.base) as view:
+                entries = view.entries.copy()
+            original = entries.get(spec.path)
+            if not original or original["kind"] != "file":
+                raise Error(409, "expected an existing file")
+            entries[spec.path], read, written = spec.rewrite(self.repo, original)
+            # Both reader implementations consume the v1 locators directly.
+            # publish() checks the base again and compares the ref atomically.
+            commit = self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
+            return commit, read, written
 
     def publish(self, spec, actor, upload_id, data):
         with self._publication():
