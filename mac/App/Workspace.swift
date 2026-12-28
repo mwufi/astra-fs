@@ -337,17 +337,17 @@ final class Workspace: ObservableObject {
     }
 
     func copyAgent() {
-        guard let api else { return }
+        guard let api, let tree else { return }
         var commands = ["export ASTRA_URL=\(quoted(api.origin.url.absoluteString))",
-                        "export ASTRA_BRANCH=\(quoted(branch))"]
+                        "export ASTRA_PIN=\(quoted(tree.commit))"]
+        if !isPast { commands.append("export ASTRA_BRANCH=\(quoted(branch))") }
         if localMode, let resources = Companion.workspace, let python = Companion.python {
             let secret = Companion.home.appendingPathComponent("access/agent.token").path
             let client = resources.deletingLastPathComponent().appendingPathComponent("scripts/astra.py").path
             commands.append("export ASTRA_TOKEN_FILE=\(quoted(secret))")
-            commands.append("\(quoted(python.path)) -I -B \(quoted(client)) ls")
+            commands.append("\(quoted(python.path)) -I -B \(quoted(client)) ls --ref \"$ASTRA_PIN\"")
         } else {
-            commands.append("# Set ASTRA_TOKEN_FILE to your agent’s private token file.")
-            commands.append("python3 scripts/astra.py ls")
+            commands.append(#"python3 scripts/astra.py ls --ref "$ASTRA_PIN""#)
         }
         clipboard(commands.joined(separator: "\n"))
         notify("Copied commands without token contents")

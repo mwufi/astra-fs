@@ -109,7 +109,7 @@ struct Summary: View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: model.localMode ? "internaldrive" : "icloud")
                 .font(.system(size: 36, weight: .light)).foregroundStyle(Color.accentColor)
-            Text(model.isPast ? "Past version" : model.title).font(.system(size: 25, weight: .semibold))
+            Text(model.isPast ? "Pinned version" : model.title).font(.system(size: 25, weight: .semibold))
             Text("\(files.count) \(files.count == 1 ? "file" : "files")  ·  \(fileBytes(size)) in this version")
                 .foregroundStyle(.secondary)
             Divider()
@@ -239,7 +239,7 @@ struct ConnectionInfo: View {
                     Text(model.api?.origin.url.absoluteString ?? "").lineLimit(2).textSelection(.enabled)
                 }
                 GridRow {
-                    Text("Branch").foregroundStyle(.secondary)
+                    Text(model.isPast ? "Return branch" : "Branch").foregroundStyle(.secondary)
                     Text(model.branch).textSelection(.enabled)
                 }
                 GridRow {
@@ -261,7 +261,12 @@ struct ConnectionInfo: View {
             if model.localMode {
                 Text("This workspace uses local storage. Agents on this Mac can connect while the workspace is open.")
             } else {
-                Text("Give each cloud agent its own scoped token file. Copied commands contain the address and branch only.")
+                Text("Set ASTRA_TOKEN_FILE to the agent’s own private token file. Copied commands pin the version shown above.")
+                if let host = model.api?.origin.url.host?.lowercased(),
+                   ["127.0.0.1", "localhost", "[::1]", "::1"].contains(host) {
+                    Text("This address works only on this Mac. A remote agent needs its own tunnel or HTTPS address.")
+                        .foregroundStyle(.secondary)
+                }
             }
             HStack {
                 Button("Copy agent setup") { model.copyAgent(); model.sheet = nil }

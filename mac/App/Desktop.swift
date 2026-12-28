@@ -194,7 +194,8 @@ struct Browser: View {
             Divider()
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Label(model.branch, systemImage: "arrow.triangle.branch").lineLimit(1).font(.headline)
+                    Label(model.isPast ? "Pinned" : model.branch, systemImage: model.isPast ? "pin" : "arrow.triangle.branch")
+                        .lineLimit(1).font(.headline)
                     Button { clipboard(model.tree?.commit ?? ""); model.notify("Copied commit ID") } label: {
                         Text(model.revision).font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
                     }.buttonStyle(.plain).help("Copy the full commit ID")
@@ -278,7 +279,7 @@ struct Browser: View {
                 Text(model.selected?.path ?? model.title).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Image(systemName: model.isPast || model.access?.writable(model.branch) != true ? "lock" : "pencil")
-                Text(model.isPast ? "Past version" : (model.access?.writable(model.branch) == true ? "Can publish" : "Read only"))
+                Text(model.isPast ? "Pinned version" : (model.access?.writable(model.branch) == true ? "Can publish" : "Read only"))
             }
         }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 34)
     }
