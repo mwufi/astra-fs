@@ -433,7 +433,8 @@ class AgentClient(unittest.TestCase):
         self.assertEqual(self.server.branches, {"renders": NEXT, "main": BASE})
         self.assertEqual(self.server.offsets, [])
 
-    def test_real_gateway_round_trip(self):
+    @contextlib.contextmanager
+    def real_gateway(self):
         auth = str(self.work / "clients.json")
         tokens = self.work / "keys"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -465,6 +466,10 @@ class AgentClient(unittest.TestCase):
                 ASTRA_URL=f"http://127.0.0.1:{server.server_port}",
                 ASTRA_TOKEN_FILE=str(tokens / "agent.token"),
             )
+            yield tokens
+
+    def test_real_gateway_round_trip(self):
+        with self.real_gateway() as tokens:
             grant = json.loads(self.cli("access"))
             self.assertEqual(grant["branch"], "*")
             self.assertGreaterEqual(grant["max_upload"], SIZE)
@@ -492,6 +497,73 @@ class AgentClient(unittest.TestCase):
             self.assertEqual(json.loads(self.cli("meter"))["file_bytes"], 37)
             self.cli("pull", "clone", "--only", VIDEO)
             self.assertEqual((self.work / "clone" / VIDEO).read_bytes(), content)
+
+    @unittest.skipUnless(os.getenv("DRIFT_BIN"), "native merge and promotion require DRIFT_BIN")
+    def test_native_review_of_two_commit_video(self):
+        def drift(*args, status=0):
+            run = subprocess.run(
+                [Path(os.environ["DRIFT_BIN"]).resolve(), "--store", self.work / "objects", *args],
+                env={"PATH": os.defpath},
+                cwd=self.work,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(run.returncode, status, (args, run.stderr))
+            return run.stdout.strip()
+
+        with self.real_gateway() as tokens:
+            base = drift("head", "main")
+            drift("fork", base, "shots")
+            drift("fork", base, "review")
+            auth = ["--auth-file", str(self.work / "clients.json"), "--output-dir", str(tokens)]
+            grant = ["--name", "worker", "--branch", "shots", "--subtree", "renders"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(astra_auth.main(["add", *auth, *grant]), 0)
+            self.env.update(ASTRA_BRANCH="shots", ASTRA_TOKEN_FILE=str(tokens / "worker.token"))
+            # Reproduce the publisher's two separate uploads without requiring an encoder.
+            source = self.server.source
+            source.write_bytes(b"original")
+            for branch in ("main", "review"):
+                self.cli("-b", branch, "push", source, VIDEO, "--base", base, status=1)
+            original = self.cli("push", source, VIDEO, "--base", base).decode().strip()
+            (entry,) = json.loads(self.cli("ls", VIDEO, "--ref", original))["entries"]
+            preview = f"renders/.astra-previews/{entry['content_id']}.mp4"
+            source.write_bytes(b"viewing copy")
+            tip = self.cli("push", source, preview, "--base", original).decode().strip()
+            self.cli("push", source, "renders/later", "--base", tip)
+            self.env["ASTRA_TOKEN_FILE"] = str(tokens / "viewer.token")
+
+            history = json.loads(drift("log", tip, "-n", "2", "--json"))
+            self.assertEqual([row["parents"] for row in history], [[original], [base]])
+            merge = ("merge", tip, "-b", "review", "--base", base)
+            grants = ("--allow-path", VIDEO, "--allow-path", preview)
+            denied = json.loads(drift(*merge, *grants, "--dry-run", status=3))
+            self.assertEqual(denied["status"], "outside-scope")
+            self.assertEqual(denied["conflicts"], ["renders", "renders/.astra-previews"])
+            drift(*merge, *grants, status=3)
+            self.assertEqual(drift("head", "review"), base)
+            stage = (*merge, "--allow-path", "renders")
+            self.assertEqual(json.loads(drift(*stage, "--dry-run"))["status"], "clean")
+            candidate = drift(*stage)
+            self.assertEqual(drift("head", "main"), base)
+            self.assertEqual(drift("head", "review"), candidate)
+            self.assertEqual(json.loads(drift("summary", candidate))["parents"], [base, tip])
+            self.assertEqual(drift("diff", tip, candidate), "")
+            expected = sorted(["renders", "renders/.astra-previews", VIDEO, preview])
+            self.assertEqual(
+                json.loads(drift("diff", base, candidate, "--json")),
+                [{"op": "A", "path": path} for path in expected],
+            )
+            self.assertEqual(json.loads(drift("verify", candidate, "--history"))["commits"], 4)
+            self.assertEqual(self.cli("get", VIDEO, "--ref", candidate), b"original")
+            self.assertEqual(self.cli("get", preview, "--ref", candidate), b"viewing copy")
+            approval = ("promote", candidate, "-b", "main", "--base", base)
+            self.assertEqual(json.loads(drift(*approval, "--dry-run"))["status"], "clean")
+            self.assertEqual(drift(*approval), candidate)
+            drift(*approval, status=3)
+            self.assertEqual(self.cli("head", "main").decode().strip(), candidate)
 
 
 if __name__ == "__main__":

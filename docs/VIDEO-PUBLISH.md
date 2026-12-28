@@ -34,6 +34,42 @@ The viewer needs access to the same gateway in Astra FS. The link includes the p
 
 The second path is `videos/.astra-previews/<content_id>.mp4`. For a root-level original it is `.astra-previews/<content_id>.mp4`. The gateway computes this ID from the original's ordered chunk digests and lengths. Replacing a movie with different bytes selects a different preview path. Earlier previews remain in the snapshot unless removed separately. A content-derived name helps pair the files. A writer with access to the directory can replace the preview, so use trusted publishers.
 
+## Review both files before publishing to main
+
+On a trusted Linux host, point native `./drift` at the gateway's store via `DRIFT_STORE`. Keep storage credentials off the worker. Give the worker write access only to its job branch. A review branch isolates writes. [Every gateway reader](GATEWAY-AUTH.md) can still read it.
+
+Use the saved main commit from before the job as `base` and the final commit printed by `astra_video.py` as `tip`. Check that the two single-parent commits run from `base` to the original to `tip`. Use [merge](WORKFLOWS.md#integrate-a-group-in-one-publication) here because `integrate` requires a direct child of the base.
+
+```bash
+set -eu
+[[ $base =~ ^[0-9a-f]{64}$ && $tip =~ ^[0-9a-f]{64}$ ]]
+./drift log "$tip" -n 2 --json
+./drift diff "$base" "$tip" --json
+./drift fork "$base" review-shot-01
+stage=(merge "$tip" -b review-shot-01 --base "$base" --allow-path videos)
+./drift "${stage[@]}" --dry-run
+candidate=$(./drift "${stage[@]}")
+./drift diff "$base" "$candidate" --json
+delta=$(./drift diff "$tip" "$candidate" --json)
+test "$delta" = '[]'
+./drift verify "$candidate" --history
+printf 'Review %s\n' "$candidate"
+```
+
+The first publication into an empty tree adds exactly `videos`, `videos/shot-01.mp4`, `videos/.astra-previews` and `videos/.astra-previews/<content_id>.mp4`. The grant covers **all** descendants. Reject any unexpected change. If both directories already exist, narrow the grant to two repeated `--allow-path` flags naming the exact files. A file grant alone cannot create its parent.
+
+Use a viewer credential with `python3 scripts/astra.py ls videos --ref "$candidate"` to match the original's `content_id` to the preview name. Review both streams at that candidate in the Mac app. Native verification reads the full history on the trusted host. Record the tested ID and approval outside the worker's workspace.
+
+Only after approval, [promote the recorded ID](WORKFLOWS.md#publish-an-exact-tested-id). If main advanced, exit 3 leaves it intact. Stage and review again from the new base.
+
+```sh
+set -eu
+./drift promote "$candidate" -b main --base "$base" --dry-run
+./drift promote "$candidate" -b main --base "$base"
+```
+
+Run `DRIFT_BIN="$PWD/drift" python3 tests/test_astra_cli.py AgentClient.test_native_review_of_two_commit_video` for the native loopback regression with small fixture files.
+
 ## Recover from an interruption
 
 The worker encodes to a private temporary file and checks the source for changes. It then uses two independently conditional publications. The first publishes the original against the requested base. The second uses the original commit as its base. Readers can see a short interval with only the original.
