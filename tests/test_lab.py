@@ -125,6 +125,71 @@ class Controller(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "expected exactly one commit ID"):
                     self.job.selfhost(guests, "")
 
+    def test_storage_check_requires_private_tunnel_and_generated_credentials(self):
+        # Stub timeout in the guest's synthetic setup. No SDK or network calls.
+        self.job.envfile = "./lab.env"
+        setup = self.job.output / "lab.env"
+        invoked = self.job.output / "invoked"
+        dest = self.job.output / "storage-check.json"
+        config = """
+            export AWS_ACCESS_KEY_ID=astra-lab AWS_SECRET_ACCESS_KEY=$(printf "%048d" 1)
+            export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+            export AWS_EC2_METADATA_DISABLED=true NO_PROXY=127.0.0.1
+            export AWS_ENDPOINT_URL_S3=http://127.0.0.1:51001
+            timeout() {
+                echo "$*" > invoked
+                [[ -z ${AWS_PROFILE:-} && -z ${AWS_SESSION_TOKEN:-} ]] || return 2
+                echo '{"ok":true,"step":"complete"}'
+                return 0
+            }
+        """
+
+        def guest(vm, script, *, log, timeout):
+            self.assertEqual((vm, log), ("bx_b", "storage-check.log"))
+            return subprocess.run(
+                ["/bin/bash", "-euc", script],
+                cwd=self.job.output,
+                capture_output=True,
+                check=True,
+                text=True,
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "AWS_PROFILE": "unused",
+                    "AWS_SESSION_TOKEN": "unused",
+                },
+                timeout=timeout,
+            ).stdout.strip()
+
+        with patch.object(self.job, "result", side_effect=guest):
+            for invalid in (
+                config.replace("51001", "51002"),
+                config.replace("AWS_ENDPOINT_URL_S3", "OTHER_ENDPOINT"),
+                config.replace("astra-lab", "other"),
+                config.replace("%048d", "%047d"),
+                config.replace("METADATA_DISABLED=true", "METADATA_DISABLED=false"),
+                config.replace("CONFIG_FILE=/dev/null", "CONFIG_FILE=unused"),
+            ):
+                setup.write_text(invalid)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.job.storage_check("bx_b", 51001)
+                self.assertFalse(invoked.exists())
+            setup.write_text(config.replace('"complete"', '"byte_range"'))
+            with self.assertRaisesRegex(RuntimeError, "incomplete S3 preflight"):
+                self.job.storage_check("bx_b", 51001)
+            setup.write_text(config.replace("true,", "false,").replace("return 0", "return 1"))
+            with self.assertRaises(subprocess.CalledProcessError) as failed:
+                self.job.storage_check("bx_b", 51001)
+            self.assertIn('"ok":false', failed.exception.stderr)
+            self.assertFalse(dest.exists())
+            setup.write_text(config)
+            self.job.storage_check("bx_b", 51001)
+            self.assertEqual(dest.read_text(), '{"ok":true,"step":"complete"}\n')
+            self.assertEqual(
+                invoked.read_text().strip(),
+                "-k 5s 90s .venv/bin/python3 -I -B scripts/astra_storage_check.py "
+                f"--s3-scratch s3://astra-lab/preflight/{self.job.run} --write-scratch",
+            )
+
     def test_compare_pins_race_result_rescue_and_integration(self):
         common = dict(
             base="0" * 64,

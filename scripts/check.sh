@@ -11,10 +11,12 @@ unset DRIFT_STORE DRIFT_CACHE DRIFT_CACHE_BYTES
 sh scripts/demo.sh
 python3 scripts/agents_demo.py "$DRIFT_BIN"
 python3 tests/test_lab.py
+python3 tests/package_linux.py
 python3 tests/compat.py
 python3 tests/test_agents.py
 python3 tests/test_astra_auth.py
 python3 tests/test_astra_gateway.py
+python3 tests/test_astra_storage_check.py
 python3 tests/test_astra_cli.py
 ASTRA_BACKUP_MOTO="${DRIFT_TEST_MOTO:-0}" python3 tests/test_astra_backup.py
 python3 tests/checkout_plan.py "$DRIFT_BIN"

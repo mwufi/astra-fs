@@ -70,18 +70,26 @@ def sources(archive):
     return files
 
 
-def build(lab):
+def build(lab, *, agent=False):
     revision, binary, archive = checked_inputs(lab)
     files = sources(archive)
     spec = files["package.blood"][0].decode()
     version = re.search(r'\bversion: "([0-9]+\.[0-9]+\.[0-9]+)"', spec)
     if not version or "LICENSE" not in files or "legal/BLOOD-LICENSE" not in files:
         raise ValueError("missing package version or license notices")
-    name = f"astra-fs-{version[1]}-linux-x86_64"
     stamp = int(git("show", "-s", "--format=%ct", revision))
-    files["drift"] = binary, 0o755
+    if agent:
+        name = f"astra-fs-{version[1]}-agent"
+        include = ("LICENSE", "scripts/astra.py", "scripts/astra_video.py", "docs/AGENT-KIT.md")
+        if not all(path in files for path in include):
+            raise ValueError("missing client or agent kit guide")
+        files = {path: files[path] for path in include}
+        files["README.md"] = files.pop("docs/AGENT-KIT.md")
+    else:
+        name = f"astra-fs-{version[1]}-linux-x86_64"
+        files["drift"] = binary, 0o755
+        files["QUICKSTART.md"] = quickstart(revision, digest(binary)).encode(), 0o644
     files["REVISION"] = (revision + "\n").encode(), 0o644
-    files["QUICKSTART.md"] = quickstart(revision, digest(binary)).encode(), 0o644
     sums = "".join(f"{digest(data)}  {path}\n" for path, (data, _) in sorted(files.items()))
     files["SHA256SUMS"] = sums.encode(), 0o644
     result = io.BytesIO()
@@ -142,8 +150,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lab", type=Path, help="result directory from boat-lab.py --extended")
     parser.add_argument("--out", type=Path, default=ROOT / "test-results/release")
+    parser.add_argument("--agent", action="store_true", help="build the portable Python client kit")
     args = parser.parse_args()
-    name, data = build(args.lab)
+    name, data = build(args.lab, agent=args.agent)
     args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = args.out / name
     with tempfile.NamedTemporaryFile(dir=args.out) as temp:

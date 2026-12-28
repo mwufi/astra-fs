@@ -24,7 +24,7 @@ Astra FS 0.5.0 uses the `drift` CLI and DriftFS v1 storage format. The native cl
 
 ## Publish a video from an agent
 
-On the worker, supply `ASTRA_URL`, `ASTRA_TOKEN_FILE` and `ASTRA_BRANCH` for an existing [scoped branch](docs/GATEWAY-AUTH.md). Use Python 3.10+ and FFmpeg with libx264 for the optional viewing copy. Capture the base before the render starts.
+Give the worker the [portable agent kit](docs/AGENT-KIT.md). On the worker, supply `ASTRA_URL`, `ASTRA_TOKEN_FILE` and `ASTRA_BRANCH` for an existing [scoped branch](docs/GATEWAY-AUTH.md). Use Python 3.10+ and FFmpeg with libx264 for the optional viewing copy. Capture the base before the render starts.
 
 ```sh
 set -eu

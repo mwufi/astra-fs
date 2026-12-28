@@ -21,6 +21,9 @@ def source_archive(extra=None):
         "LICENSE": b"example",
         "legal/BLOOD-LICENSE": b"example",
         "scripts/run": b"example script",
+        "scripts/astra.py": b"client",
+        "scripts/astra_video.py": b"publisher",
+        "docs/AGENT-KIT.md": b"guide",
     }
     if extra:
         files[extra] = b"unexpected"
@@ -60,10 +63,30 @@ class Package(unittest.TestCase):
         }
         (self.lab / "selfhost.json").write_text(json.dumps(self.data["selfhost"]))
 
-    def package(self):
+    def package(self, **options):
         (self.lab / "summary.json").write_text(json.dumps(self.data))
         with patch.object(pack, "git", side_effect=[self.archive, b"1000000000"]):
-            return pack.build(self.lab)
+            return pack.build(self.lab, **options)
+
+    def test_agent_kit_only_contains_pinned_client_and_guide(self):
+        name, data = self.package(agent=True)
+        self.assertEqual(name, "astra-fs-1.2.3-agent.tar.gz")
+        self.assertEqual((name, data), self.package(agent=True))
+        root = name.removesuffix(".tar.gz") + "/"
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            expected = {
+                "LICENSE",
+                "REVISION",
+                "README.md",
+                "SHA256SUMS",
+                "scripts/astra.py",
+                "scripts/astra_video.py",
+            }
+            self.assertEqual(set(tar.getnames()), {root + path for path in expected})
+            self.assertEqual(tar.extractfile(root + "README.md").read(), b"guide")
+            self.assertEqual(tar.extractfile(root + "REVISION").read(), b"a" * 40 + b"\n")
+            self.assertEqual(tar.extractfile(root + "scripts/astra.py").read(), b"client")
+            self.assertEqual(tar.extractfile(root + "scripts/astra_video.py").read(), b"publisher")
 
     def test_archive_identity_and_checksums(self):
         name, data = self.package()

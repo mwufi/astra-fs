@@ -54,6 +54,7 @@ class Lab:
         self.revision = sha
         self.run = "astra-" + secrets.token_hex(8)
         self.work = "/home/user/" + self.run
+        self.envfile = "/dev/shm/" + self.run
         self.output = ROOT / "test-results" / self.run
         self.output.mkdir(mode=0o700, parents=True, exist_ok=False)
         self.deadline = time.monotonic() + 3300
@@ -226,6 +227,36 @@ class Lab:
             raise RuntimeError("peer verified a different self-host commit")
         return dict(source=base, candidate=proposed, published=approved)
 
+    def storage_check(self, vm, port):
+        print("Checking storage through the private peer tunnel", flush=True)
+        # Start with an empty environment and require this run's exact endpoint
+        # before allowing the SDK to initialize. Keep failed reports in the log.
+        command = f"""env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash -eu -c '
+            source "{self.envfile}"
+            [[ "$AWS_ENDPOINT_URL_S3" == http://127.0.0.1:{port} &&
+               "$AWS_ACCESS_KEY_ID" == astra-lab && "$AWS_SECRET_ACCESS_KEY" =~ ^[a-f0-9]{{48}}$ &&
+               "$AWS_CONFIG_FILE" == /dev/null && "$AWS_SHARED_CREDENTIALS_FILE" == /dev/null &&
+               "$AWS_EC2_METADATA_DISABLED" == true && "$NO_PROXY" == 127.0.0.1 ]] || {{
+                echo "Invalid private lab storage configuration" >&2
+                exit 1
+            }}
+            if ! report=$(timeout -k 5s 90s .venv/bin/python3 -I -B scripts/astra_storage_check.py \
+                --s3-scratch s3://astra-lab/preflight/{self.run} --write-scratch); then
+                echo "$report" >&2
+                exit 1
+            fi
+            echo "$report"
+        '"""
+        data = self.result(vm, command, log="storage-check.log", timeout=110)
+        report = json.loads(data)
+        if (
+            not isinstance(report, dict)
+            or report.get("ok") is not True
+            or report.get("step") != "complete"
+        ):
+            raise RuntimeError("incomplete S3 preflight, see storage-check.log")
+        (self.output / "storage-check.json").write_text(data + "\n")
+
     def shared(self, guests, extended=False):
         a, b = guests
         with socket.socket() as local:
@@ -237,7 +268,7 @@ class Lab:
             "export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null\n"
             f"export AWS_ENDPOINT_URL_S3=http://127.0.0.1:{port} NO_PROXY=127.0.0.1\n"
         )
-        envfile = f"/dev/shm/{self.run}"
+        envfile = self.envfile
         activate = f"source .venv/bin/activate; source {envfile}; "
         with contextlib.ExitStack() as resources:
 
@@ -336,6 +367,7 @@ class Lab:
             peers = parallel(peer, guests)
             check_peers(peers)
             if extended:
+                self.storage_check(b, port)
                 proof = self.selfhost(guests, activate)
                 (self.output / "selfhost.json").write_text(json.dumps(proof, indent=2) + "\n")
             return peers
@@ -371,7 +403,7 @@ def main():
     parser.add_argument(
         "--extended",
         action="store_true",
-        help="with two guests, run additional native, sparse, large-file and cross-build tests",
+        help="with two guests, add native, sparse, large-file, S3 preflight and cross-build tests",
     )
     args = parser.parse_args()
     if args.extended and (args.new or len(args.guests)) != 2:
@@ -409,6 +441,9 @@ def main():
             if len(vms) == 2:
                 result["peers"] = lab.shared(vms, args.extended)
                 if args.extended:
+                    result["storage_check"] = json.loads(
+                        (lab.output / "storage-check.json").read_text()
+                    )
                     result["selfhost"] = json.loads((lab.output / "selfhost.json").read_text())
                 if result["peers"][0]["binary_sha256"] != hashes[0]:
                     raise RuntimeError("peer binary differs from verified build")
