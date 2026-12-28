@@ -1,0 +1,45 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListDedicatedBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::astra-example-bucket"
+    },
+    {
+      "Sid": "ReadWorkspace",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": [
+        "arn:aws:s3:::astra-example-bucket/tenant/commits/*",
+        "arn:aws:s3:::astra-example-bucket/tenant/pages/*",
+        "arn:aws:s3:::astra-example-bucket/tenant/packs/*",
+        "arn:aws:s3:::astra-example-bucket/tenant/refs/*"
+      ]
+    },
+    {
+      "Sid": "CreateIfAbsent",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::astra-example-bucket/tenant/commits/*",
+        "arn:aws:s3:::astra-example-bucket/tenant/pages/*",
+        "arn:aws:s3:::astra-example-bucket/tenant/packs/*",
+        "arn:aws:s3:::astra-example-bucket/tenant/refs/*"
+      ],
+      "Condition": {
+        "Null": { "s3:if-none-match": "false" }
+      }
+    },
+    {
+      "Sid": "AdvanceExistingRef",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::astra-example-bucket/tenant/refs/*",
+      "Condition": {
+        "Null": { "s3:if-match": "false" }
+      }
+    }
+  ]
+}

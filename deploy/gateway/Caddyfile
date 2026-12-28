@@ -1,0 +1,56 @@
+{
+	admin off
+	auto_https off
+	ocsp_stapling off
+	log default {
+		exclude http.log http.handlers.reverse_proxy
+	}
+	servers {
+		protocols h1 h2
+		max_header_size 16KiB
+		timeouts {
+			read_header 5s
+			read_body 30s
+			write 23m
+			idle 30s
+		}
+	}
+}
+
+https://astra.internal.example:8443 {
+	bind 127.0.0.1
+	tls /etc/astra-proxy/fullchain.pem /etc/astra-proxy/privkey.pem
+
+	@api expression `path('/v1/*') || (method('GET') && path('/healthz'))`
+	@oversize expression `header({'Content-Length': '*'}) && int({http.request.header.Content-Length}) > 8388608`
+	@unframed {
+		method POST PUT PATCH
+		not header Content-Length *
+	}
+
+	route {
+		header >Cache-Control "private, no-store, no-transform"
+		respond @oversize 413
+		respond @unframed 411
+		request_body {
+			max_size 8388608
+		}
+		reverse_proxy @api 127.0.0.1:8787 {
+			flush_interval -1
+			header_up -Accept-Encoding
+			transport http {
+				compression off
+				keepalive off
+				max_conns_per_host 8
+				dial_timeout 2s
+				response_header_timeout 21m
+			}
+		}
+		respond 404
+	}
+
+	handle_errors {
+		header Cache-Control "private, no-store, no-transform"
+		respond "{err.status_code}" {err.status_code}
+	}
+}
