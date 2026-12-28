@@ -29,6 +29,14 @@ struct AstraDesktopApp: App {
                     .keyboardShortcut("r").disabled(!model.connected || model.locked)
                 Button("Version History") { Task { await model.history() } }
                     .keyboardShortcut("h", modifiers: [.command, .shift]).disabled(!model.connected || model.locked)
+                if Companion.finder != nil {
+                    Divider()
+                    Button("Finder Drive…") { model.sheet = .drive }
+                        .disabled(!model.connected || model.locked || model.sheet != nil)
+                    if model.mounted != nil {
+                        Button("Eject Astra FS") { model.unmount() }.disabled(model.locked)
+                    }
+                }
             }
         }
     }
@@ -63,6 +71,7 @@ struct Desktop: View {
             case .history: History(model: model)
             case .endpoint: ConnectionInfo(model: model)
             case .location: LinkForm(model: model)
+            case .drive: FinderDriveForm(model: model)
             }
         }
     }
@@ -197,7 +206,6 @@ struct Welcome: View {
 
 struct Browser: View {
     @ObservedObject var model: Workspace
-    @State private var finderNotice = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -238,12 +246,6 @@ struct Browser: View {
                 status
             }
         }
-        .confirmationDialog("Open a read-only volume in Finder?", isPresented: $finderNotice) {
-            Button("Open in Finder") { Task { await model.showInFinder() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Movies and files over 8 MiB open in Astra through small links. Finder may download smaller files for previews. This read-only volume stays on the current version.")
-        }
     }
 
     private var controls: some View {
@@ -256,11 +258,12 @@ struct Browser: View {
                 .help("Version history").accessibilityLabel("Version history")
             if Companion.finder != nil {
                 Button {
-                    if model.mounted == nil { finderNotice = true } else { Task { await model.showInFinder() } }
-                } label: { Image(systemName: "folder.badge.gearshape") }
+                    if model.mounted == nil { model.sheet = .drive } else { Task { await model.showInFinder() } }
+                } label: { Image(systemName: "externaldrive") }
                     .help("Open read-only volume in Finder").accessibilityLabel("Open in Finder")
                 if model.mounted != nil {
-                    Button { model.unmount() } label: { Image(systemName: "eject") }.help("Eject volume")
+                    Button { model.unmount() } label: { Image(systemName: "eject") }
+                        .help("Eject Astra FS").accessibilityLabel("Eject Astra FS")
                 }
             }
             if model.canUpload {
@@ -344,6 +347,13 @@ struct Sidebar: View {
             }
             .disabled(model.locked).padding(.horizontal, 14)
             Spacer()
+            if Companion.finder != nil {
+                Button { model.sheet = .drive } label: {
+                    Label(model.mounted == nil ? "Finder drive…" : "Drive connected", systemImage: "externaldrive")
+                        .foregroundStyle(model.mounted == nil ? Color.primary : Color.accentColor)
+                }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16)
+                    .help("Open a read-only drive or add Astra FS to Finder Favorites")
+            }
             Button { model.sheet = .endpoint } label: { Label("Workspace details", systemImage: "info.circle") }
                 .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
             Button { model.disconnect() } label: {
@@ -355,5 +365,62 @@ struct Sidebar: View {
     private func title(_ value: String) -> some View {
         Text(value).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, 18).padding(.top, 22).padding(.bottom, 7)
+    }
+}
+
+struct FinderDriveForm: View {
+    @ObservedObject var model: Workspace
+    @State private var automatic: Bool
+
+    init(model: Workspace) {
+        self.model = model
+        _automatic = State(initialValue: model.autoMountLocal)
+    }
+
+    private func open(pin: Bool) {
+        model.sheet = nil
+        Task {
+            if !model.connected { await model.connect(localMode: true) }
+            if model.connected, model.error == nil {
+                await model.showInFinder(pin: pin, automatic: automatic)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Image(systemName: "externaldrive").font(.system(size: 33)).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Astra FS in Finder").font(.title2.bold())
+                    Text(model.connected ? "\(model.title) · \(model.revision) · Read only" : "On My Mac · Read only")
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                }
+            }
+            Text(model.connected
+                 ? "Browse this version as a drive. Movies and files over 8 MiB open in Astra FS through small links. Finder may download smaller files for previews."
+                 : "Open your local workspace as a drive. Movies and files over 8 MiB open through small links. Finder may download smaller files for previews. Choose Cancel to connect to a different workspace.")
+            .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Keep Astra FS in Favorites", systemImage: "sidebar.left").font(.headline)
+                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T) with the Astra FS folder selected. Your shortcut stays after you eject. Open it to find the connected drive.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            if !model.connected || model.localMode {
+                Toggle("Mount automatically when I open this local workspace", isOn: $automatic)
+                if automatic {
+                    Text("The drive reconnects when the selected version changes. Eject it to pause until you reopen the workspace.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Button("Cancel") { model.sheet = nil }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Pin in Finder…") { open(pin: true) }
+                Button(model.connected ? "Open in Finder" : "Open local drive") { open(pin: false) }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 472)
     }
 }

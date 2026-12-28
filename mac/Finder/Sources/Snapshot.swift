@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum FinderError: Error {
-    case configuration, gateway, invalidTree, previewName, socket, mount(Int32), unmount(Int32)
+    case configuration, gateway, invalidTree, previewName, sidebar, socket, mount(Int32), unmount(Int32)
 }
 
 private let unreserved = CharacterSet(charactersIn:

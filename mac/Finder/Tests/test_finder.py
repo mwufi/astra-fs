@@ -1,26 +1,30 @@
 """Run from any directory with Python 3.10+ and a Swift 6 macOS toolchain."""
 
 import base64
+import concurrent.futures
 import contextlib
 import hashlib
 import http.client
 import http.server
 import json
-from pathlib import Path
+import os
 import re
 import secrets
 import select
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import urllib.parse
 import unittest
+import urllib.parse
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = ROOT / "mac/Finder"
-OUT = ROOT / "test-results/finder"
+ROOT_URL = "/Astra%20FS/"
+CONNECT = b'{"action":"connect","v":1}'
 MIB = 1024 * 1024
 LARGE = 16 * MIB + 19
 PIN = "1b" * 32
@@ -34,7 +38,7 @@ SAFE = "--safe-previews" in sys.argv
 
 
 def entry(path, kind="file", size=0):
-    item = dict(path=path, kind=kind, mode=420, mtime=1651234567890123456)
+    item = {"path": path, "kind": kind, "mode": 420, "mtime": 1651234567890123456}
     if kind == "file":
         item["size"] = size
     return item
@@ -71,9 +75,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             length = last + 1 - start
             if not (0 < length <= 8 * MIB and last < total):
                 return self.send_error(416)
-            if name == BLOB and not READ and any(r[0] == name for r in fixture.reads) and fixture.mode is None:
-                if self.headers.get("If-Match") != '"version-1"':
-                    return self.send_error(412)
+            if (name == BLOB and not READ and any(r[0] == name for r in fixture.reads)
+                    and fixture.mode is None and self.headers.get("If-Match") != '"version-1"'):
+                return self.send_error(412)
             fixture.reads.append((name, start, length))
             mode = fixture.mode
             if mode == "redirect":
@@ -115,20 +119,34 @@ def line(pipe):
 class FinderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([HERE / "build.sh"], check=True)
+        build = tempfile.TemporaryDirectory(prefix="astra-finder-tests-")
+        cls.addClassCleanup(build.cleanup)
+        cls.out = Path(build.name)
         subprocess.run([
             "xcrun", "swiftc", "-swift-version", "6", "-warnings-as-errors",
-            "-module-cache-path", OUT / "modules", "-parse-as-library",
+            "-module-cache-path", cls.out / "modules", "-parse-as-library", "-D", "ASTRA_FINDER_TEST",
+            *sorted((HERE / "Sources").glob("*.swift")), HERE / "Finder.swift",
+            "-o", cls.out / "astra-finder",
+        ], check=True)
+        subprocess.run([
+            "xcrun", "swiftc", "-swift-version", "6", "-warnings-as-errors",
+            "-module-cache-path", cls.out / "modules", "-parse-as-library", "-D", "ASTRA_FINDER_TEST",
             *sorted((HERE / "Sources").glob("*.swift")), HERE / "Tests/Bridge.swift",
-            "-o", OUT / "test-bridge",
+            "-o", cls.out / "test-bridge",
         ], check=True)
         if FINDER:
             subprocess.run([
-                "xcrun", "swiftc", "-module-cache-path", OUT / "modules",
-                HERE / "Tests/Reveal.swift", "-o", OUT / "reveal",
+                "xcrun", "swiftc", "-module-cache-path", cls.out / "modules",
+                HERE / "Tests/Reveal.swift", "-o", cls.out / "reveal",
             ], check=True)
 
     def setUp(self):
+        # Never recursively remove a mount, even if an assertion fails.
+        self.scratch = Path(tempfile.mkdtemp(prefix="astra-drive-", dir="/private/tmp")).resolve()
+        self.env = {"HOME": str(self.scratch), "TMPDIR": str(self.scratch), "PATH": "/usr/bin:/bin"}
+        self.sidebar = self.scratch / ".astra-fs/Sidebar/Astra FS"
+        self.shortcut = self.sidebar / "Connect to Astra FS.astradrive"
+        self.addCleanup(self.cleanup_sidebar)
         self.token = secrets.token_urlsafe(32)
         self.tree = {"commit": PIN, "entries": [
             entry("photos", "dir"), entry(ODD, size=100), entry(BLOB, size=LARGE),
@@ -147,12 +165,138 @@ class FinderTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
+    def cleanup_sidebar(self):
+        with contextlib.suppress(FileNotFoundError):
+            self.shortcut.unlink()
+        for path in (self.sidebar, self.sidebar.parent, self.sidebar.parent.parent, self.scratch):
+            with contextlib.suppress(FileNotFoundError):
+                path.rmdir()
+
+    def prepare(self, expected=0):
+        result = subprocess.run([self.out / "astra-finder", "--prepare-sidebar"], env=self.env,
+                                stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=5)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        if expected:
+            self.assertFalse(result.stdout)
+            self.assertNotIn(str(self.scratch).encode(), result.stderr)
+        else:
+            self.assertEqual(json.loads(result.stdout), {"path": str(self.sidebar)})
+            self.assertEqual(self.shortcut.read_bytes(), CONNECT)
+            self.assertEqual(self.shortcut.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.shortcut.stat().st_nlink, 1)
+            return self.shortcut.stat().st_ino
+
+    def test_sidebar(self):
+        shortcut = self.prepare()
+        inode = self.sidebar.stat().st_ino
+        self.assertEqual(self.prepare(), shortcut)
+        self.assertEqual(self.sidebar.stat().st_ino, inode)
+        for path in (self.sidebar, self.sidebar.parent, self.sidebar.parent.parent):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(self.trees)
+        foreign = self.sidebar / "unrelated"
+        foreign.write_text("keep")
+        self.addCleanup(foreign.unlink)
+        self.prepare(1)
+        self.assertEqual(foreign.read_text(), "keep")
+
+    def test_concurrent_shortcut_creation(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            nodes = list(pool.map(lambda _: self.prepare(), range(8)))
+        self.assertEqual(len(set(nodes)), 1)
+        self.assertEqual(list(self.sidebar.iterdir()), [self.shortcut])
+        self.assertEqual(list(self.sidebar.parent.iterdir()), [self.sidebar])
+        self.assertFalse(self.trees)
+
+    def test_untrusted_shortcut(self):
+        self.prepare()
+        for body in (b"", CONNECT + b"\n", b'{"action":"replace","v":1}'):
+            self.shortcut.write_bytes(body)
+            self.prepare(1)
+            self.assertEqual(self.shortcut.read_bytes(), body)
+        self.shortcut.write_bytes(CONNECT)
+        self.shortcut.chmod(0o644)
+        self.prepare(1)
+        self.assertEqual(self.shortcut.stat().st_mode & 0o777, 0o644)
+        self.shortcut.chmod(0o600)
+        target = self.scratch / "unrelated"
+        self.shortcut.rename(target)
+        self.addCleanup(target.unlink)
+        for make in (self.shortcut.symlink_to, self.shortcut.hardlink_to):
+            make(target)
+            self.prepare(1)
+            self.assertEqual(target.read_bytes(), CONNECT)
+            self.shortcut.unlink()
+        os.mkfifo(self.shortcut, 0o600)
+        self.prepare(1)
+        self.assertTrue(self.shortcut.is_fifo())
+        self.shortcut.unlink()
+        self.prepare()
+
+    def test_unsafe_sidebar(self):
+        self.prepare()
+        for path in (self.sidebar, self.sidebar.parent, self.sidebar.parent.parent):
+            path.chmod(0o755)
+            try:
+                self.prepare(1)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+            finally:
+                path.chmod(0o700)
+            saved = path.with_name("saved")
+            path.rename(saved)
+            path.symlink_to(saved)
+            try:
+                self.prepare(1)
+            finally:
+                path.unlink()
+                saved.rename(path)
+        self.prepare()
+
+    def test_slot_replacement(self):
+        self.prepare()
+        existing = self.sidebar / "Drive"
+        existing.mkdir(mode=0o700)
+        self.addCleanup(existing.rmdir)
+        identity = existing.stat().st_ino
+        subprocess.run([self.out / "test-bridge", "--slots"], env=self.env, stdin=subprocess.DEVNULL,
+                       check=True, timeout=5)
+        self.assertCountEqual(self.sidebar.iterdir(), [existing, self.shortcut])
+        self.assertEqual(existing.stat().st_ino, identity)
+
+    def test_abandoned_slot(self):
+        self.prepare()
+        # Kill only a test process holding an unmounted reservation. Never
+        # strand a live WebDAV volume to exercise the cleanup path.
+        with subprocess.Popen([self.out / "test-bridge", "--hold-slot"], env=self.env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            try:
+                name = line(child.stdout)
+                self.assertRegex(name, r"^Drive-[A-F0-9-]{36}$")
+                slot = self.sidebar / name
+                self.prepare(1)
+                self.assertTrue(slot.is_dir())
+            finally:
+                child.kill()
+                child.wait(timeout=5)
+        foreign = slot / "preserve"
+        foreign.write_text("keep")
+        self.prepare(1)
+        self.assertEqual(foreign.read_text(), "keep")
+        foreign.unlink()
+        self.prepare()
+        self.assertFalse(slot.exists())
+        # An existing directory with the same name carries no matching lease.
+        slot.mkdir(mode=0o700)
+        self.addCleanup(slot.rmdir)
+        self.prepare(1)
+        self.assertTrue(slot.is_dir())
+
     def tearDown(self):
         self.assertFalse(self.unexpected)
 
     @contextlib.contextmanager
     def bridge(self, safe=False):
-        args = [OUT / "test-bridge", self.origin]
+        args = [self.out / "test-bridge", self.origin]
         if safe:
             args.append("--safe-previews")
         with subprocess.Popen(args, stdin=subprocess.PIPE,
@@ -171,7 +315,7 @@ class FinderTests(unittest.TestCase):
         client = http.client.HTTPConnection(self.host, timeout=8)
         with contextlib.closing(client):
             headers = {"Authorization": self.auth, **fields}
-            client.request(method, "/Astra/" + target, headers=headers)
+            client.request(method, ROOT_URL + target, headers=headers)
             response = client.getresponse()
             self.assertEqual(response.status, status)
             return response.headers, response.read()
@@ -182,10 +326,10 @@ class FinderTests(unittest.TestCase):
             self.request("", "OPTIONS")
             _, xml = self.request("", "PROPFIND", 207, Depth="1")
             hrefs = [e.text for e in ET.fromstring(xml).iter("{DAV:}href")]
-            self.assertEqual(hrefs, ["/Astra/", "/Astra/photos/", "/Astra/large.bin", "/Astra/empty"])
+            self.assertEqual(hrefs, [ROOT_URL + child for child in ("", "photos/", "large.bin", "empty")])
             _, xml = self.request("photos/", "PROPFIND", 207, Depth="1")
             hrefs = [urllib.parse.unquote(e.text) for e in ET.fromstring(xml).iter("{DAV:}href")]
-            self.assertEqual(hrefs, ["/Astra/photos/", "/Astra/" + ODD])
+            self.assertEqual(hrefs, ["/Astra FS/photos/", "/Astra FS/" + ODD])
             headers, body = self.request(method="HEAD")
             self.assertEqual(int(headers["Content-Length"]), LARGE)
             self.assertEqual(body, b"")
@@ -260,11 +404,11 @@ class FinderTests(unittest.TestCase):
                 hrefs = [urllib.parse.unquote(e.text) for e in xml.iter("{DAV:}href")]
                 for path in protected:
                     if directory == ("dir/" if path.startswith("dir/") else ""):
-                        self.assertIn("/Astra/" + path + ".astrafile", hrefs)
-                        self.assertNotIn("/Astra/" + path, hrefs)
+                        self.assertIn("/Astra FS/" + path + ".astrafile", hrefs)
+                        self.assertNotIn("/Astra FS/" + path, hrefs)
                 if directory == "":
-                    self.assertIn("/Astra/folder.mov/", hrefs)
-                    self.assertNotIn("/Astra/link.mp4.astrafile", hrefs)
+                    self.assertIn("/Astra FS/folder.mov/", hrefs)
+                    self.assertNotIn("/Astra FS/link.mp4.astrafile", hrefs)
             for original in protected:
                 raw = urllib.parse.quote(original)
                 target = raw + ".astrafile"
@@ -321,8 +465,8 @@ class FinderTests(unittest.TestCase):
         self.rejected(self.origin + "/?key=value")
 
     def rejected(self, origin, *args):
-        process = subprocess.run([OUT / "astra-finder", origin, *args], input=(self.token + "\n").encode(),
-                                 capture_output=True, timeout=5)
+        process = subprocess.run([self.out / "astra-finder", origin, *args], env=self.env, input=(self.token + "\n").encode(),
+                                 capture_output=True, check=False, timeout=5)
         self.assertEqual(process.returncode, 1)
         self.assertFalse(process.stdout)
         self.assertNotIn(self.token.encode(), process.stderr)
@@ -335,7 +479,8 @@ class FinderTests(unittest.TestCase):
         service = GatewayTest()
         self.addCleanup(service.doCleanups)
         service.setUp()
-        self.origin = "http://%s:%d" % service.server.server_address
+        host, port = service.server.server_address
+        self.origin = f"http://{host}:{port}"
         self.token = (service.tokens / "viewer.token").read_text().strip()
         name = "photos/A + 日 ?.bin"
         target = urllib.parse.quote(name)
@@ -365,10 +510,13 @@ class FinderTests(unittest.TestCase):
         if FINDER:
             self.files = {"report.txt": LARGE, "clip.MoV" if SAFE else "notes.txt": 512 * 1024}
             self.tree["entries"] = [entry(name, size=size) for name, size in self.files.items()]
-        args = [OUT / "astra-finder", self.origin]
+        self.prepare()
+        identity = self.sidebar.stat().st_ino
+        self.shortcut.unlink()  # Upgrade a previously empty Favorites folder.
+        args = [self.out / "astra-finder", self.origin]
         if SAFE:
             args.extend([PIN, "--safe-previews"])
-        with subprocess.Popen(args, stdin=subprocess.PIPE,
+        with subprocess.Popen(args, env=self.env, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             try:
                 process.stdin.write((self.token + "\n").encode())
@@ -378,16 +526,20 @@ class FinderTests(unittest.TestCase):
                 info = json.loads(ready)
                 self.assertEqual(info["commit"], PIN)
                 path = Path(info["path"])
-                print("Temporary mount", path, flush=True)
+                self.assertEqual(path.parent, self.sidebar)
+                self.assertRegex(path.name, r"^Drive-[A-F0-9-]{36}$")
+                self.assertEqual(self.shortcut.exists(), SAFE)
+                shortcut = self.prepare()
                 mounts = subprocess.check_output(["/sbin/mount", "-t", "webdav"], text=True)
                 volume = next(row for row in mounts.splitlines() if f" on {path} " in row)
                 self.assertIn("read-only", volume)
                 self.assertIn("noexec", volume)
+                self.assertEqual("nobrowse" in volume, not SAFE)
                 address = urllib.parse.urlsplit(volume.split()[0])
                 self.assertEqual(address.hostname, "127.0.0.1")
                 self.assertIsNone(address.username)
                 self.assertIsNone(address.password)
-                self.assertEqual(address.path, "/Astra/")
+                self.assertEqual(address.path, ROOT_URL)
                 self.assertFalse(address.query)
                 self.host = address.netloc
                 self.auth = ""
@@ -395,7 +547,7 @@ class FinderTests(unittest.TestCase):
                 self.assertFalse(self.reads)
                 if FINDER:
                     selection = "report.txt.astrafile" if SAFE else "report.txt"
-                    subprocess.run([OUT / "reveal", path / selection], check=True, timeout=12)
+                    subprocess.run([self.out / "reveal", path / selection], check=True, timeout=12)
                     time.sleep(6)
                     if SAFE:
                         self.assertEqual(self.file_requests, 0)
@@ -410,8 +562,8 @@ class FinderTests(unittest.TestCase):
                     try:
                         data = subprocess.check_output([
                             sys.executable, "-c",
-                            "import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); "
-                            "os.write(1,os.pread(fd,4096,int(sys.argv[2])))",
+                            ("import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); "
+                             "os.write(1,os.pread(fd,4096,int(sys.argv[2])))"),
                             path / BLOB, str(LARGE - 4096),
                         ], timeout=30)
                     finally:
@@ -424,7 +576,10 @@ class FinderTests(unittest.TestCase):
                     process.terminate()
                 process.wait(timeout=30)
             self.assertEqual(process.returncode, 0)
-            self.assertFalse(path.parent.exists())
+            self.assertFalse(path.exists())
+            self.assertEqual(self.shortcut.stat().st_ino, shortcut)
+            self.assertEqual(self.prepare(), shortcut)
+            self.assertEqual(self.sidebar.stat().st_ino, identity)
             diagnostics = process.stderr.read()
             self.assertNotIn(self.token.encode(), diagnostics)
             self.assertEqual(b"Direct mode" in diagnostics, not SAFE)

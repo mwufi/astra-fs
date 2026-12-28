@@ -11,12 +11,12 @@ git clone --branch codex/agent-filesystem --single-branch https://github.com/mwu
 cd astra-fs
 out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
 mac/build.sh --output "$out" --universal --with-finder --with-workspace
-(cd "$out" && shasum -a 256 -c Astra-FS-0.5.0-universal.dmg.sha256)
-open "$out/Astra-FS-0.5.0-universal.dmg"
+(cd "$out" && shasum -a 256 -c Astra-FS-0.5.1-universal.dmg.sha256)
+open "$out/Astra-FS-0.5.1-universal.dmg"
 ```
 
 1. Drag **Astra FS** to Applications, then eject the disk image. For a single user, copy it to `~/Applications`. The local build is ad hoc signed. Follow [distribution requirements](MAC-BUILD.md) before delivering downloads to other Macs.
-2. Launch **Astra FS** and choose **Open local workspace**. New personal workspaces include a sample. Select **Videos → Tide.mp4**, type `0:18`, and press **Go**. Watch **received** change. It counts video body bytes in the current viewer, including repeats, across quality switches. It excludes TLS, headers, metadata, and server storage reads.
+2. Launch **Astra FS** and choose **Open local workspace**. New personal workspaces include a sample. Select **Videos → Tide.mp4**, type `0:18`, and press **Go**. The [meter](PLAYBACK.md) shows unique file data read for this quality. The second line includes repeats across the whole viewing session, with local transfers labeled separately. Hover for exact counts. The totals exclude headers, TLS and server storage reads.
 3. For a local agent test, choose **Workspace details → Copy agent setup**. Run the commands in a trusted shell on this Mac while the app is connected. They supply the local endpoint and exact commit. A live branch uses the worker token file and sets the branch name. A pinned version uses the read-only viewer token file. For another computer use the remote instructions below.
 
 [On My Mac](../mac/Local/README.md) stores versions under `~/Library/Application Support/Astra FS/Local` on this Mac. The optional helper needs Python 3.10+ with SQLite from Homebrew or python.org. Remote access needs only the app and a reachable gateway. A Mac with no local Python can browse a remote workspace, preview and transfer files.

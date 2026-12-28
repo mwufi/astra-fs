@@ -230,8 +230,9 @@ def main():
                 result.stdout.strip() in {
                     b"Astra FS 0.4.0 (drift, storage v1)",
                     b"Astra FS 0.5.0 (drift, storage v1)",
+                    b"Astra FS 0.5.1 (drift, storage v1)",
                 },
-                "expected drift 0.4.0 or 0.5.0",
+                "expected drift 0.4.0, 0.5.0 or 0.5.1",
             )
             return
         return result.stdout, json.loads(result.stderr.splitlines()[-1])

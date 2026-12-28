@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 MAC = HERE.parent
+EXTERNAL_EJECT = "--external-eject" in sys.argv
+HOME_MOUNT = "--home-mount" in sys.argv
 sys.path.insert(0, str(HERE))
 from test_workspace_api import gateway
 
@@ -45,6 +47,9 @@ def build(home, env):
                 "-parse-as-library",
                 "-target",
                 f"{platform.machine()}-apple-macosx14.0",
+                "-D",
+                "ASTRA_FINDER_TEST",
+                *(["-O"] if HOME_MOUNT else []),
                 *sources,
                 "-o",
                 out,
@@ -61,6 +66,25 @@ def build(home, env):
         [*sorted((finder / "Sources").glob("*.swift")), finder / "Finder.swift"],
         contents / "Helpers/astra-finder",
     )
+    if HOME_MOUNT:
+        subprocess.run(
+            [
+                "/usr/bin/codesign",
+                "--force",
+                "--sign",
+                "-",
+                "--options",
+                "runtime",
+                "--timestamp=none",
+                "--identifier",
+                "dev.astrafs.desktop.findertest",
+                contents / "Helpers/astra-finder",
+            ],
+            env=env,
+            cwd=home,
+            check=True,
+            timeout=30,
+        )
     compile_swift(
         "5",
         [MAC / "App" / name for name in ("WorkspaceAPI.swift", "Helpers.swift", "FileLink.swift")]
@@ -88,13 +112,42 @@ def mounts(root):
 def controller(home, env, app, port):
     # Keep the entire mount subtree outside all TemporaryDirectory cleanup.
     # Only the production helper owns the mount and ejects its own volume.
-    scratch = Path(tempfile.mkdtemp(prefix="astra-mount-")).resolve()
-    owned = scratch
+    if HOME_MOUNT:
+        # Exercise NetFS's home-directory policy on a hidden sibling. The test
+        # binary rejects the real user home and never opens an existing workspace.
+        scratch = Path(tempfile.mkdtemp(prefix=".astra-mount-", dir=Path.home())).resolve()
+    else:
+        scratch = Path(tempfile.mkdtemp(prefix="astra-mount-", dir="/private/tmp")).resolve()
+    owned = scratch / ".astra-fs/Sidebar/Astra FS"
+    shortcut = owned / "Connect to Astra FS.astradrive"
+    isolated = env | {
+        "TMPDIR": str(scratch),
+        "HOME": str(scratch),
+        "CFFIXED_USER_HOME": str(scratch),
+    }
+    helper = app.parent.parent / "Helpers/astra-finder"
+
+    def prepare():
+        result = subprocess.run(
+            [helper, "--prepare-sidebar"],
+            stdin=subprocess.DEVNULL,
+            env=isolated,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        if json.loads(result.stdout) != {"path": str(owned)}:
+            raise RuntimeError("Unexpected Favorites folder")
+        if shortcut.read_bytes() != b'{"action":"connect","v":1}':
+            raise RuntimeError("Unexpected drive shortcut contents")
+        return owned.stat().st_ino, shortcut.stat().st_ino
+
     try:
+        identity = prepare()
         with subprocess.Popen(
             [app, f"http://127.0.0.1:{port}"],
             cwd=home,
-            env=env | {"TMPDIR": str(scratch)},
+            env=isolated,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         ) as process:
@@ -105,20 +158,17 @@ def controller(home, env, app, port):
                 if not line:
                     raise RuntimeError("Desktop test stopped before reporting its mount")
                 report = json.loads(line)
-                # Foundation may ignore TMPDIR and use the per-user Darwin temp
-                # directory. Keep the actual helper UUID as the cleanup scope.
                 volume = Path(report["volume"])
-                if (
-                    not volume.is_absolute()
-                    or volume.name != "Astra"
-                    or not volume.parent.name.startswith("astra-")
-                ):
+                if volume.parent != owned or not volume.name.startswith("Drive-"):
                     raise RuntimeError("Unexpected mount path")
-                owned = volume.parent
+                if prepare() != identity:
+                    raise RuntimeError("Mounted drive replaced the Favorites folder")
                 yield report, owned
-                process.communicate(b"read\n", timeout=30)
+                process.communicate(b"read-eject\n" if EXTERNAL_EJECT else b"read\n", timeout=30)
                 if process.returncode:
                     raise RuntimeError("Desktop test failed after mounting")
+                if volume.exists() or not shortcut.exists() or prepare() != identity:
+                    raise RuntimeError("Eject must preserve the Favorites folder and shortcut")
             finally:
                 if process.poll() is None:
                     process.stdin.close()
@@ -135,14 +185,24 @@ def controller(home, env, app, port):
             time.sleep(0.1)
         if mounts(owned):
             raise RuntimeError(f"A temporary Finder volume still needs ejection under {owned}")
-        scratch.rmdir()
+        with contextlib.suppress(FileNotFoundError):
+            shortcut.unlink()
+        for path in (owned, owned.parent, owned.parent.parent, scratch):
+            with contextlib.suppress(FileNotFoundError):
+                path.rmdir()
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Requires macOS and NetFS")
 class DesktopLinks(unittest.TestCase):
     def test_document_declaration(self):
         plist = plistlib.loads((MAC / "Packaging/Info.plist").read_bytes())
-        identifier = "dev.astrafs.file-link"
+        for identifier, suffix in (
+            ("dev.astrafs.file-link", "astrafile"),
+            ("dev.astrafs.drive-link", "astradrive"),
+        ):
+            self.check_document_type(plist, identifier, suffix)
+
+    def check_document_type(self, plist, identifier, suffix):
         declaration = next(
             item
             for item in plist["UTExportedTypeDeclarations"]
@@ -150,7 +210,7 @@ class DesktopLinks(unittest.TestCase):
         )
         self.assertIn("public.json", declaration["UTTypeConformsTo"])
         self.assertEqual(
-            declaration["UTTypeTagSpecification"]["public.filename-extension"], ["astrafile"]
+            declaration["UTTypeTagSpecification"]["public.filename-extension"], [suffix]
         )
         handler = next(
             item
@@ -207,7 +267,9 @@ class DesktopLinks(unittest.TestCase):
             with gateway(home, env) as port:
                 with controller(home, env, app, port) as (report, owned):
                     volume = Path(report["volume"])
-                    self.assertRegex(owned.name, r"^astra-[A-Fa-f0-9-]{36}$")
+                    self.assertEqual(owned.name, "Astra FS")
+                    self.assertEqual(owned.stat().st_mode & 0o777, 0o700)
+                    self.assertRegex(volume.name, r"^Drive-[A-F0-9-]{36}$")
                     self.assertEqual(report["links"], 4)
                     self.assertNotEqual(report["commit"], (home / "objects/refs/main").read_text())
                     rows = mounts(owned)
@@ -215,8 +277,9 @@ class DesktopLinks(unittest.TestCase):
                     self.assertIn(f" on {volume} ", rows[0])
                     for flag in ("read-only", "noexec", "nodev", "nosuid"):
                         self.assertIn(flag, rows[0])
+                    self.assertNotIn("nobrowse", rows[0])
                     source = urlsplit(rows[0].split()[0])
-                    self.assertEqual((source.hostname, source.path), ("127.0.0.1", "/Astra/"))
+                    self.assertEqual((source.hostname, source.path), ("127.0.0.1", "/Astra%20FS/"))
                     self.assertEqual(
                         (source.scheme, source.query, source.fragment), ("http", "", "")
                     )
@@ -225,7 +288,7 @@ class DesktopLinks(unittest.TestCase):
                     counts = meter(home, port)
                     self.assertEqual(counts["file_bytes"], 0)
                     self.assertEqual(counts["whole_files"], 0)
-                self.assertFalse(volume.parent.exists())
+                self.assertFalse(volume.exists())
                 counts = meter(home, port)
                 self.assertEqual(
                     (counts["file_bytes"], counts["ranges"], counts["whole_files"]), (5120, 2, 0)
@@ -241,4 +304,8 @@ class DesktopLinks(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if EXTERNAL_EJECT:
+        sys.argv.remove("--external-eject")
+    if HOME_MOUNT:
+        sys.argv.remove("--home-mount")
     unittest.main()

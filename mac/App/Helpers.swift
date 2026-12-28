@@ -187,13 +187,54 @@ final class Companion: @unchecked Sendable {
         return try SessionOrigin(address: "http://127.0.0.1:\(ready.port)", token: token)
     }
 
+    private static var sidebar: URL {
+        let base = NSHomeDirectory()
+        let support = URL(fileURLWithPath: base.hasPrefix("/tmp/") ? "/private" + base : base, isDirectory: true)
+        return support.appendingPathComponent(".astra-fs/Sidebar/Astra FS", isDirectory: true)
+    }
+
+    static func isDriveShortcut(_ url: URL) -> Bool {
+        let expected = sidebar.appendingPathComponent("Connect to Astra FS.astradrive", isDirectory: false)
+        guard url.isFileURL, url.baseURL == nil, url.absoluteString.utf8.elementsEqual(expected.absoluteString.utf8)
+        else { return false }
+        let fd = open(expected.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let bytes = Data(#"{"action":"connect","v":1}"#.utf8)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
+              info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 == 0o600,
+              info.st_size == bytes.count else { return false }
+        return (try? file.read(upToCount: bytes.count + 1)) == bytes
+    }
+
+    func prepareSidebar() async throws -> URL {
+        guard let finder = Self.finder else { throw AstraError("No Finder helper is installed.") }
+        struct Folder: Decodable { let path: String }
+        do {
+            let data = try await start(finder, ["--prepare-sidebar"])
+            let folder = try JSONDecoder().decode(Folder.self, from: data)
+            let expected = Self.sidebar
+            guard folder.path == expected.path else { throw AstraError("Unexpected Finder folder.") }
+            return expected
+        } catch {
+            throw AstraError("Astra FS could not prepare its private Finder shortcut. Check ~/.astra-fs/Sidebar/Astra FS for unexpected items.")
+        }
+    }
+
     func mount(_ origin: SessionOrigin, commit: String) async throws -> URL {
         guard let finder = Self.finder, validID(commit) else { throw AstraError("No Finder helper is installed.") }
         struct Mount: Decodable { let path: String; let commit: String }
         let data = try await start(finder, [origin.url.absoluteString, commit, "--safe-previews"], token: origin.token)
         let mount = try JSONDecoder().decode(Mount.self, from: data)
-        guard mount.commit == commit, mount.path.hasPrefix("/") else { throw AstraError("Unexpected volume identity.") }
-        return URL(fileURLWithPath: mount.path, isDirectory: true)
+        let name = (mount.path as NSString).lastPathComponent
+        let expected = Self.sidebar.appendingPathComponent(name, isDirectory: true)
+        guard mount.commit == commit, mount.path == expected.path,
+              let id = UUID(uuidString: String(name.dropFirst(6))), name == "Drive-" + id.uuidString else {
+            stop()
+            throw AstraError("Unexpected volume identity.")
+        }
+        return expected
     }
 
     func stop() {

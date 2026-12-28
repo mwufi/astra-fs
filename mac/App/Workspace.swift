@@ -15,7 +15,7 @@ enum Library: String, CaseIterable, Identifiable {
 }
 
 enum Dialog: String, Identifiable {
-    case history, fork, endpoint, location
+    case history, fork, endpoint, location, drive
     var id: String { rawValue }
 }
 
@@ -55,6 +55,7 @@ final class Workspace: ObservableObject {
     @Published var busy: String?
     @Published var transfer: Transfer?
     @Published var mounted: URL?
+    @Published private(set) var autoMountLocal = UserDefaults.standard.bool(forKey: "mountLocalDrive")
     @Published var notice: String?
     private var job: Task<Void, Never>?
     private var local: Companion?
@@ -144,6 +145,9 @@ final class Workspace: ObservableObject {
             try await load(client, ref: startingBranch, newBranch: startingBranch)
             local = helper
             api = client
+            if localMode && autoMountLocal && Companion.finder != nil {
+                await reconnectDrive()
+            }
             if !localMode {
                 address = source.url.absoluteString
                 if remember && !useKeychain {
@@ -221,7 +225,9 @@ final class Workspace: ObservableObject {
             else { throw AstraError("This version does not contain the linked file.") }
         }
         landing = nil
-        if tree?.commit != snapshot.commit { unmount() }
+        let changed = tree?.commit != snapshot.commit
+        let follow = changed && localMode && autoMountLocal && volume?.process.isRunning == true
+        if changed { unmount() }
         tree = snapshot
         branches = listed
         access = permissions
@@ -230,6 +236,7 @@ final class Workspace: ObservableObject {
         if !keepFolder || (!folder.isEmpty && !entries.contains { $0.isFolder && $0.path == folder }) {
             navigate()
         } else if !entries.contains(where: { $0.path == selection }) { selection = nil }
+        if follow { await reconnectDrive() }
     }
 
     func changeBranch(_ name: String? = nil, commit: String? = nil) async {
@@ -262,27 +269,56 @@ final class Workspace: ObservableObject {
         } catch { report(error) }
     }
 
-    func showInFinder() async {
-        guard let api, let tree, !locked else { return }
-        if let mounted, volume?.process.isRunning == true {
-            reveal(mounted)
-            return
-        }
+    private func attachDrive() async throws -> URL {
+        guard let api, let tree else { throw CancellationError() }
+        if let mounted, volume?.process.isRunning == true { return mounted }
         unmount()
-        busy = "Mounting in Finder…"
+        let bridge = Companion(local: false)
+        let mount = try await bridge.mount(api.origin, commit: tree.commit)
+        guard !Task.isCancelled, self.tree?.commit == tree.commit, self.api != nil, volume == nil else {
+            bridge.stop()
+            throw CancellationError()
+        }
+        volume = bridge
+        mounted = mount
+        bridge.process.terminationHandler = { [weak self, weak bridge] _ in
+            Task { @MainActor in
+                if let self, let bridge, self.volume === bridge { self.mounted = nil; self.volume = nil }
+            }
+        }
+        guard bridge.process.isRunning else {
+            unmount()
+            throw AstraError("The Finder drive disconnected. Try opening it again.")
+        }
+        return mount
+    }
+
+    private func reconnectDrive() async {
+        do { _ = try await attachDrive() }
+        catch is CancellationError { return }
+        catch { report(error) }
+    }
+
+    func showInFinder(pin: Bool = false, automatic: Bool? = nil) async {
+        guard connected, !locked else { return }
+        busy = pin ? "Preparing Finder shortcut…" : "Opening Finder…"
         defer { busy = nil }
         do {
-            let bridge = Companion(local: false)
-            let mount = try await bridge.mount(api.origin, commit: tree.commit)
-            volume = bridge
-            mounted = mount
-            bridge.process.terminationHandler = { [weak self, weak bridge] _ in
-                Task { @MainActor in
-                    if let self, let bridge, self.volume === bridge { self.mounted = nil; self.volume = nil }
-                }
+            let mount = try await attachDrive()
+            if localMode, let automatic {
+                autoMountLocal = automatic
+                UserDefaults.standard.set(automatic, forKey: "mountLocalDrive")
             }
-            reveal(mount)
-        } catch { report(error) }
+            if pin {
+                let folder = try await Companion(local: false).prepareSidebar()
+                guard mounted == mount else { throw CancellationError() }
+                notify("In Finder, press ⌃⌘T to add Astra FS to Favorites.")
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            } else {
+                reveal(mount)
+            }
+        } catch is CancellationError { return }
+        catch { report(error) }
     }
 
     private func reveal(_ mount: URL) {
@@ -294,6 +330,27 @@ final class Workspace: ObservableObject {
     }
 
     func openDocument(_ url: URL) {
+        if url.isFileURL && url.pathExtension.lowercased() == "astradrive" {
+            guard Companion.finder != nil, Companion.isDriveShortcut(url) else {
+                error = "Open the Connect to Astra FS shortcut inside the Astra FS Favorites folder."
+                return
+            }
+            guard !locked, sheet == nil, pendingLink.isEmpty else {
+                notify("Finish the current operation before opening the Finder drive.")
+                return
+            }
+            if mounted != nil {
+                Task { await showInFinder() }
+            } else if !connected && autoMountLocal && Companion.workspace != nil {
+                Task {
+                    await connect(localMode: true)
+                    if localMode, mounted != nil { await showInFinder() }
+                }
+            } else if connected || Companion.workspace != nil {
+                sheet = .drive
+            }
+            return
+        }
         if url.scheme == "astrafs" {
             guard let link = SnapshotLink(url.absoluteString) else {
                 error = "This Astra link is invalid."

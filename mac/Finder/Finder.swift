@@ -9,6 +9,12 @@ struct FinderHelper {
         let parent = getppid()
         do {
             let args = CommandLine.arguments
+            if args.count == 2, args[1] == "--prepare-sidebar" {
+                let sidebar = try Sidebar()
+                try sidebar.prepare { try mountFlags($0) != nil }
+                try report(["path": sidebar.url.path])
+                return
+            }
             guard (2...4).contains(args.count), args.count < 4 || args[3] == "--safe-previews",
                   isatty(STDIN_FILENO) == 0,
                   let token = readLine() else { throw FinderError.configuration }
@@ -24,7 +30,7 @@ struct FinderHelper {
                     + "Use REF --safe-previews to protect movies and files larger than 8 MiB.\n"
                 FileHandle.standardError.write(Data(warning.utf8))
             }
-            try await run(snapshot, parent: parent)
+            try await run(snapshot, parent: parent, visible: safePreviews)
         } catch {
             // Keep Foundation diagnostics and credentials out of the terminal.
             let message: String
@@ -32,6 +38,7 @@ struct FinderHelper {
             case FinderError.configuration:
                 message = "Run astra-finder GATEWAY_ORIGIN [REF [--safe-previews]] with one bearer token line piped on stdin"
             case FinderError.mount(let code): message = "NetFS mount failed (\(code))"
+            case FinderError.sidebar: message = "Astra FS could not prepare its private Finder folder."
             case FinderError.unmount(let code): message = "Unmount failed (\(code)). Eject the Astra volume in Finder."
             case FinderError.socket: message = "Could not open the loopback listener"
             case FinderError.invalidTree: message = "The gateway returned an invalid or unsupported tree"
@@ -44,7 +51,12 @@ struct FinderHelper {
         }
     }
 
-    static func run(_ snapshot: Snapshot, parent: pid_t) async throws {
+    static func report(_ values: [String: String]) throws {
+        let ready = try JSONSerialization.data(withJSONObject: values, options: [.withoutEscapingSlashes])
+        try FileHandle.standardOutput.write(contentsOf: ready + Data([10]))
+    }
+
+    static func run(_ snapshot: Snapshot, parent: pid_t, visible: Bool) async throws {
         let stop = DispatchSemaphore(value: 0)
         let signals = [SIGINT, SIGTERM, SIGHUP, SIGQUIT].map { number in
             signal(number, SIG_IGN)
@@ -55,17 +67,12 @@ struct FinderHelper {
         }
         defer { signals.forEach { $0.cancel() } }
 
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("astra-\(UUID().uuidString)", isDirectory: true)
-        let point = folder.appendingPathComponent("Astra", isDirectory: true)
-        guard mkdir(folder.path, 0o700) == 0 else { throw FinderError.mount(errno) }
-        defer { rmdir(folder.path) }
-        guard mkdir(point.path, 0o700) == 0 else { throw FinderError.mount(errno) }
-        defer { rmdir(point.path) }
-        // Foundation may shorten /private/var to /var. The mount table never does.
-        guard let resolved = realpath(point.path, nil) else { throw FinderError.mount(errno) }
-        let path = String(cString: resolved)
-        free(resolved)
+        let sidebar = try Sidebar()
+        if visible { try sidebar.prepare { try mountFlags($0) != nil } }
+        let slot = try sidebar.reserve()
+        defer { sidebar.release(slot) }
+        let point = slot.url
+        let path = point.path
 
         let server = try Loopback(snapshot)
         let source = "http://\(server.host)\(WebDAV.root)"
@@ -73,28 +80,28 @@ struct FinderHelper {
         let options: NSMutableDictionary = [
             "UIOption": "NoUI", "AllowLoopback": true, "ForceNewSession": true, "NoUserPreferences": true
         ]
-        let flags = MNT_RDONLY | MNT_NOEXEC | MNT_NOSUID | MNT_NODEV | MNT_DONTBROWSE | MNT_QUARANTINE
+        // Auto-browsing an unrestricted direct mount can fetch entire movies.
+        let flags = MNT_RDONLY | MNT_NOEXEC | MNT_NOSUID | MNT_NODEV | MNT_QUARANTINE
+            | (visible ? 0 : MNT_DONTBROWSE)
         let mountOptions: NSMutableDictionary = ["MountFlags": flags, "MountAtMountDir": true]
         let status = NetFSMountURLSync(URL(string: source)! as CFURL, point as CFURL,
                                        "astra" as CFString, server.password as CFString, options, mountOptions, nil)
         guard status == 0 else { throw FinderError.mount(status) }
         guard let mounted = try mountFlags(path, source: source) else { throw FinderError.mount(ENOENT) }
         let protections = UInt32(MNT_RDONLY | MNT_NOEXEC | MNT_NOSUID | MNT_NODEV)
-        guard mounted & protections == protections else {
-            try await eject(point)
+        guard mounted & protections == protections, !visible || mounted & UInt32(MNT_DONTBROWSE) == 0 else {
+            try await eject(point, source)
             throw FinderError.mount(EPERM)
         }
 
         do {
-            let ready = try JSONSerialization.data(withJSONObject: ["commit": snapshot.commit, "path": path],
-                                                   options: [.withoutEscapingSlashes])
-            try FileHandle.standardOutput.write(contentsOf: ready + Data([10]))
+            try report(["commit": snapshot.commit, "path": path])
         } catch {
-            try await eject(point)
+            try await eject(point, source)
             throw FinderError.mount(EPIPE)
         }
         try waitForExit(stop, parent, path, source)
-        if try mountFlags(path, source: source) != nil { try await eject(point) }
+        try await eject(point, source)
     }
 
     static func waitForExit(_ stop: DispatchSemaphore, _ parent: pid_t, _ path: String, _ source: String) throws {
@@ -103,7 +110,8 @@ struct FinderHelper {
         }
     }
 
-    static func eject(_ point: URL) async throws {
+    static func eject(_ point: URL, _ source: String) async throws {
+        guard try mountFlags(point.path, source: source) != nil else { return }
         do {
             try await FileManager.default.unmountVolume(at: point, options: .withoutUI)
         } catch {
@@ -111,7 +119,7 @@ struct FinderHelper {
         }
     }
 
-    static func mountFlags(_ path: String, source: String) throws -> UInt32? {
+    static func mountFlags(_ path: String, source: String? = nil) throws -> UInt32? {
         var list: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         guard count > 0, let list else { throw FinderError.unmount(errno) }
@@ -121,10 +129,19 @@ struct FinderHelper {
                 $0.prefix(while: { $0 != 0 }).elementsEqual(path.utf8)
             }
             if matches {
-                let owned = withUnsafeBytes(of: item.f_mntfromname) {
-                    $0.prefix(while: { $0 != 0 }).elementsEqual(source.utf8)
+                let address = withUnsafeBytes(of: item.f_mntfromname) {
+                    String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
                 }
-                return owned ? item.f_flags : nil
+                if let source { return address == source ? item.f_flags : nil }
+                let kind = withUnsafeBytes(of: item.f_fstypename) {
+                    String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
+                }
+                let prefix = "http://127.0.0.1:"
+                guard kind == "webdav", item.f_owner == geteuid(),
+                      address.hasPrefix(prefix), address.hasSuffix(WebDAV.root),
+                      UInt16(address.dropFirst(prefix.count).dropLast(WebDAV.root.count)) != nil,
+                      item.f_flags & UInt32(MNT_RDONLY) != 0 else { throw FinderError.sidebar }
+                return item.f_flags
             }
         }
         return nil

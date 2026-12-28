@@ -58,10 +58,12 @@ struct FinderDesktopChecks {
                     "Volume path normalization failed.")
 
         let valid = document(root, movie + suffix)
+        let oldRoot = root.deletingLastPathComponent().appendingPathComponent("Drive-" + UUID().uuidString)
         let outside = URL(fileURLWithPath: root.path + "-old/" + movie + suffix, isDirectory: false)
         let path = String(valid.absoluteString.dropFirst("file://".count))
         let invalid = [
-            outside, document(root, "../elsewhere/" + movie + suffix), document(root, movie),
+            outside, document(oldRoot, movie + suffix), document(root, "../elsewhere/" + movie + suffix),
+            document(root, movie),
             document(root, small + suffix), document(root, "cuts" + suffix),
             document(root, "cuts/missing.mp4" + suffix), document(root, movie + suffix + suffix),
             URL(string: valid.absoluteString + "?ref=other")!, URL(string: valid.absoluteString + "#fragment")!,
@@ -120,33 +122,61 @@ struct FinderDesktopChecks {
             refused.stop()
             throw AstraError("Unsafe snapshot mounted instead of failing closed.")
         } catch let error as AstraError where error.localizedDescription.contains("could not mount") {}
+        let before = try await Companion(local: false).prepareSidebar()
+        let shortcut = before.appendingPathComponent("Connect to Astra FS.astradrive", isDirectory: false)
+        try require(Companion.isDriveShortcut(shortcut), "The prepared shortcut was rejected.")
+        let copy = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            .appendingPathComponent(shortcut.lastPathComponent, isDirectory: false)
+        try FileManager.default.copyItem(at: shortcut, to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try require(!Companion.isDriveShortcut(copy)
+                    && !Companion.isDriveShortcut(URL(string: shortcut.absoluteString + "?ref=other")!),
+                    "A copied or forged drive shortcut was accepted.")
         let bridge = Companion(local: false)
         defer {
             bridge.stop()
             if bridge.process.isRunning { bridge.process.waitUntilExit() }
         }
         let root = try await bridge.mount(viewer.origin, commit: tree.commit)
+        let during = try await Companion(local: false).prepareSidebar()
+        try require(before.path == during.path && during.path == root.deletingLastPathComponent().path
+                    && Companion.isDriveShortcut(shortcut),
+                    "The Favorites folder changed while mounting.")
         try require(bridge.process.arguments == [viewer.origin.url.absoluteString, base, "--safe-previews"]
                     && bridge.process.isRunning, "Helper did not mount the pin in safe mode.")
+        let values = try root.resourceValues(forKeys: [.volumeLocalizedNameKey, .volumeIsBrowsableKey, .isVolumeKey])
+        try require(values.isVolume == true && values.volumeIsBrowsable == true
+                    && values.volumeLocalizedName == "Astra FS", "Expected a browsable Astra FS volume.")
         let files = try resolve(root, tree, projected)
 
         // Wait for the controller to check real mount flags and zero file bytes.
         let report: [String: Any] = ["volume": root.path, "links": files.count, "commit": tree.commit]
         try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: report) + Data([10]))
-        guard readLine() == "read" else { throw AstraError("The mount controller disconnected.") }
+        guard let action = readLine(), ["read", "read-eject"].contains(action) else {
+            throw AstraError("The mount controller disconnected.")
+        }
         for (path, local, n) in [(asset, "payload", 4096), (movie, "movie.mov", 1024)] {
             guard let item = files[path], let size = item.size, size > n else { throw AstraError("Missing fixture.") }
             let bytes = try await viewer.read(item, commit: tree.commit, range: (size - Int64(n))..<size)
             try require(try Data(contentsOf: URL(fileURLWithPath: local)).suffix(n) == bytes,
                         "The document opened the wrong remote bytes.")
         }
-        bridge.stop()
+        if action == "read-eject" {
+            // The Python controller already checked the exact temporary parent,
+            // drive name, source, and mount flags before sending this command.
+            try await FileManager.default.unmountVolume(at: root, options: .withoutUI)
+        } else {
+            bridge.stop()
+        }
         let deadline = ProcessInfo.processInfo.systemUptime + 20
         while bridge.process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
         try require(!bridge.process.isRunning && bridge.process.terminationStatus == 0,
                     "The bundled helper failed to eject.")
+        let after = try await Companion(local: false).prepareSidebar()
+        try require(after.path == before.path && Companion.isDriveShortcut(shortcut),
+                    "The Favorites shortcut changed after ejection.")
     }
 
     static func main() async {

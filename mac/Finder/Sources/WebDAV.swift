@@ -1,7 +1,8 @@
 import Foundation
 
 struct WebDAV: Sendable {
-    static let root = "/Astra/"
+    // NetFS uses the decoded final component as the Finder volume name.
+    static let root = "/Astra%20FS/"
     private static let methods = ["DAV: 1", "Allow: OPTIONS, PROPFIND, HEAD, GET"]
     let snapshot: Snapshot
     let host: String
