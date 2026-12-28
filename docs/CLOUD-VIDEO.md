@@ -18,6 +18,12 @@ The [0.6 lab](https://github.com/mwufi/astra-fs/commit/a862203c73852883deb709289
 
 The same run tested the Astra player. It displayed the late frame after 2,097,152 bytes of the original or 267,042 bytes of the viewing copy. Playback on the original stalled, advancing 1.01 seconds in 6.10 seconds. The preview advanced 5.00 seconds in 5.41 seconds. A successful seek does not guarantee smooth playback on a particular connection. A separate application may choose to read the entire file. All the data in this run was synthetic and the guest was stopped.
 
+### Repeat on the same revision as the live mounts
+
+A [second trial](benchmarks/media-06-final.json) on [0e18013](https://github.com/mwufi/astra-fs/commit/0e18013f02ad00051facab1cc054231842392683) reproduced the same source digest, frame, 20 range requests, 2,560,660 bytes and 12-byte patch payload. The standalone reader took 3.35 seconds to decode the requested frame from the mounted file. The drive completed all edits and checks with zero whole-file reads. The guest independently read the restored source and verified the twelve-commit history.
+
+The direct range loader decoded the same frame in three requests totaling 1,441,792 bytes. The Astra player reached that frame after 2,097,152 bytes on the original and 267,042 on the viewing copy. Playback advanced 1.01 seconds in 6.95 seconds on the original and 5.01 seconds in 5.18 seconds on the viewing copy. These numbers count video payload. Headers, encryption and retransmission can add network traffic. Both trials used a silent movie. A file with interleaved audio can have a different access pattern.
+
 ## Test setup
 
 ```text

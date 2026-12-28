@@ -4,6 +4,19 @@
 
 The fixtures used disposable data on 28 December 2026. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests and pinned revisions. Neither retained an active service.
 
+### Repeated release checks
+
+The [second three-client run](benchmarks/boat-06-final.json) and [second video trial](benchmarks/media-06-final.json) both used [0e18013](https://github.com/mwufi/astra-fs/commit/0e18013f02ad00051facab1cc054231842392683). All three Linux guests built the same executable. The two build guests each passed **255 Python tests in 23 suites**, including 25 tests for the shared drive and its durable journal, and 21 native tests. The second guest reran the native tests under ASan, UBSan and guard mode. Both completed 600 randomized operations and the second guest completed another 10,000. Rebuilding from a pinned mount produced the same binary. The conditional race again accepted one writer. The three live clients repeated the exchange below with identical byte counts, no conflicts, no pending Mac writes and a verified nine-commit history. The media guest completed the restore and verified all twelve commits after the Mac edits. All three guests stopped. A subsequent Boat listing was empty.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Git archive | `8f7ebcd3670f4fb247cb292239b5bb42dd61b79691fd75f3d2d22397b2e6e5ef` |
+| Blood executable | `7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a` |
+| Linux distribution | `aa956254791bd119f2690099526c7acc60ce142f82d39fef1380754d8cab2285` |
+| Python agent kit | `313d9b0c13bc70bde13e97b54949e6ab43c1d72920801e983929381975440693` |
+
+The extracted Linux archive ran the demo in an offline Ubuntu 24.04 container without a compiler, Python or Blood. A second container ran the gateway, TLS, CLI, sync, media, backup and storage checks. A separate offline container with `/dev/fuse` ran all nine Linux mount tests and the 25 shared drive tests from the release archive. The extracted Python kit on macOS published the sample, replayed it without transferring more file bytes, produced a pinned link to 12.50 seconds and returned exactly one MiB matching the source for a viewer.
+
 ### Live mounts
 
 Two independent Linux guests built [a666de2](https://github.com/mwufi/astra-fs/commit/a666de29f2e4bab7947bf5af73d74dd06de8a8d6) using Blood 0.0.25. Each passed 21 native release tests and 229 Python tests in 22 suites. The second guest also passed the native tests under ASan, UBSan and guard mode. Both ran 600 randomized filesystem operations against a reference, and the second guest ran another 10,000. A third build from a mounted copy matched both executables. A conditional write race produced one winner and one rejected stale write.

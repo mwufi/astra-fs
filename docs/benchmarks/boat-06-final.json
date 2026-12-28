@@ -1,0 +1,220 @@
+{
+  "revision": "0e18013f02ad00051facab1cc054231842392683",
+  "archive_sha256": "8f7ebcd3670f4fb247cb292239b5bb42dd61b79691fd75f3d2d22397b2e6e5ef",
+  "passed": true,
+  "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+  "peers": [
+    {
+      "peer": "a",
+      "base": "f248b3fd609d1c712af6889da259bb28f4618f3d6f6a7a2ceb9ad3dcaabb7370",
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "07ac39860eadab7cf7378f90d6a39fda85d28727e8588d1b0ef62e2bf58845f9",
+      "main": "d6ce432cf48be61dc0a1e9dba917d3b870cd45508013fa72713ea79e918da773",
+      "rescue": "e6cfe016f1164f23705dca5ef17e097aacd47ef2c535e40450cbdfc2cb2a9188",
+      "integrated": "a24049fc11d41ff24f78333b30255452612d5a0a7bd2703ca9b91e6390a31681"
+    },
+    {
+      "peer": "b",
+      "base": "f248b3fd609d1c712af6889da259bb28f4618f3d6f6a7a2ceb9ad3dcaabb7370",
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "07ac39860eadab7cf7378f90d6a39fda85d28727e8588d1b0ef62e2bf58845f9",
+      "main": "d6ce432cf48be61dc0a1e9dba917d3b870cd45508013fa72713ea79e918da773",
+      "rescue": "e6cfe016f1164f23705dca5ef17e097aacd47ef2c535e40450cbdfc2cb2a9188",
+      "integrated": "a24049fc11d41ff24f78333b30255452612d5a0a7bd2703ca9b91e6390a31681"
+    }
+  ],
+  "storage_check": {
+    "bytes_left": 132744,
+    "create_http": 200,
+    "duplicate_http": 412,
+    "loser_http": 412,
+    "missing_http": 404,
+    "objects_left": 10,
+    "ok": true,
+    "previous_ref_bytes": 64,
+    "range_bytes": 8,
+    "range_http": 206,
+    "stale_http": 412,
+    "step": "complete",
+    "winner_http": 200,
+    "winners": 1
+  },
+  "selfhost": {
+    "source": "c210dcc0a614087405cc2d4e6bef013cf7270d8f8b74d21f5e6dcf226ce9e618",
+    "candidate": "85c866b51455c8ef69d8c83f1506c9e5e596a6a0f6cef15b0237cfcd55b6a841",
+    "published": "760c937ff9d0ab3fc0b6d0b470ee850ce603ec460f1cdb9433239cb07faa435b"
+  },
+  "live_mounts": {
+    "linux": [
+      {
+        "role": "a",
+        "success": true,
+        "retries": 48,
+        "steps": {
+          "create_request": 0.233,
+          "mac_answer": 9.926,
+          "rename_request": 10.132,
+          "marker_and_delete": 13.626
+        },
+        "opened_commit": "ec246eb4020d5fda706b0bd912406c0e6977f4b1429091fc95debfa014b0d7d4",
+        "mount_exit": 0,
+        "elapsed_s": 13.721
+      },
+      {
+        "role": "b",
+        "success": true,
+        "retries": 45,
+        "steps": {
+          "linux_request": 2.893,
+          "edit_scene": 3.874,
+          "done_and_answer": 12.38,
+          "remove_answer": 13.221
+        },
+        "opened_commit": "ec246eb4020d5fda706b0bd912406c0e6977f4b1429091fc95debfa014b0d7d4",
+        "pread_bytes": 10,
+        "offset": 16777088,
+        "pwrite_bytes": 10,
+        "mount_exit": 0,
+        "elapsed_s": 13.59
+      }
+    ],
+    "mac": {
+      "commit": "3a43bb002cda6668b12eaffc3e595c6aa69f44063acb95477356e0b502f2b701",
+      "pending": 0,
+      "conflicts": 0,
+      "writable": true,
+      "publications": 1,
+      "received": 262160
+    },
+    "meter": {
+      "file_bytes": 655426,
+      "patch_bytes": 10,
+      "patch_read_bytes": 16777216,
+      "patch_write_bytes": 16777216,
+      "patches": 1,
+      "ranges": 13,
+      "upload_bytes": 16777243,
+      "whole_files": 0
+    },
+    "history_verified": true,
+    "asset_bytes": 16777216,
+    "verify": {
+      "verified": "3a43bb002cda6668b12eaffc3e595c6aa69f44063acb95477356e0b502f2b701",
+      "commits": 9,
+      "pack_bytes": 134217811
+    }
+  },
+  "release": "0.6.0",
+  "date_utc": "2026-12-28",
+  "reports": {
+    "a": {
+      "python_tests": 255,
+      "python_suites": 23,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        31,
+        8,
+        17,
+        15,
+        9,
+        25,
+        9,
+        6,
+        8,
+        5,
+        8,
+        10,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 90.143,
+          "warm": 63.692
+        },
+        "reference": {
+          "cold": 226.471,
+          "warm": 209.814
+        }
+      }
+    },
+    "b": {
+      "python_tests": 255,
+      "python_suites": 23,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        31,
+        8,
+        17,
+        15,
+        9,
+        25,
+        9,
+        6,
+        8,
+        5,
+        8,
+        10,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release",
+        "asan",
+        "ubsan",
+        "guard"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        },
+        {
+          "seed": 4531,
+          "steps": 10000
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 105.112,
+          "warm": 74.575
+        },
+        "reference": {
+          "cold": 226.576,
+          "warm": 223.304
+        }
+      }
+    }
+  }
+}
