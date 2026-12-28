@@ -1,0 +1,500 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		4B30D0D2F01D68BB26AE1E81 /* Provider in PlugIns */ = {
+			isa = PBXBuildFile;
+			fileRef = 83E44C133A319E35C5BE9719 /* AstraLocationsProvider.appex */;
+			settings = {
+				ATTRIBUTES = (RemoveHeadersOnCopy, );
+			};
+		};
+		D94DDB87CE9E5A50C923EEAA /* ../App/WorkspaceAPI.swift in AstraLocations */ = {
+			isa = PBXBuildFile;
+			fileRef = 543613B2C160B28E9043178F /* ../App/WorkspaceAPI.swift */;
+		};
+		0381AD37139B6903382FDFEB /* AstraDomain.swift in AstraLocations */ = {
+			isa = PBXBuildFile;
+			fileRef = B9937AE02EA9E6A9E164155D /* AstraDomain.swift */;
+		};
+		10E3448D6A8AFEDDA26432E6 /* AstraProviderIndex.swift in AstraLocations */ = {
+			isa = PBXBuildFile;
+			fileRef = 45FC9811FED285DD050558CF /* AstraProviderIndex.swift */;
+		};
+		CD0FA62D502ED2ED6E46BE1F /* Locations.swift in AstraLocations */ = {
+			isa = PBXBuildFile;
+			fileRef = 984032D9FAE9C08D1F4646FA /* Locations.swift */;
+		};
+		90A874DF0A015D4DEB086D97 /* ../App/WorkspaceAPI.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = 543613B2C160B28E9043178F /* ../App/WorkspaceAPI.swift */;
+		};
+		2B2A09175FCD9911DC7DBC49 /* AstraDomain.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = B9937AE02EA9E6A9E164155D /* AstraDomain.swift */;
+		};
+		2CB0DB07CE873CAE819CD15C /* AstraExtension.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = 53CF2C9F66B44D0E6A498D8C /* AstraExtension.swift */;
+		};
+		D2F6D1620C5989F27088990C /* AstraFetchHandler.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = 06F32A09FCD92B350E3FD601 /* AstraFetchHandler.swift */;
+		};
+		9B63E5883D74F6E7676C8DC7 /* AstraFetchRecovery.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = F7CD760ECA54039CD19B84BB /* AstraFetchRecovery.swift */;
+		};
+		5A44FAD334AD9D57397B26BD /* AstraProviderIndex.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = 45FC9811FED285DD050558CF /* AstraProviderIndex.swift */;
+		};
+		37ABD291262864F7D018286B /* AstraProviderWriter.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = EEB4F318E4A0ECC11C0B6ACE /* AstraProviderWriter.swift */;
+		};
+		AA78959D3ED352994167A8DA /* IndexBridge.swift in AstraLocationsProvider */ = {
+			isa = PBXBuildFile;
+			fileRef = 27C29B59F315E7183CBE9FEF /* IndexBridge.swift */;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E170C84F41269F0E98F3A5C1 /* Extension dependency */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 985959785319747668373CC6 /* Project */;
+			proxyType = 1;
+			remoteGlobalIDString = CA0CD3BFF53A678D45607DE8;
+			remoteInfo = AstraLocationsProvider;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		0294D3577FCDB681A9762F96 /* Embed extension for AstraLocations */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4B30D0D2F01D68BB26AE1E81 /* Provider in PlugIns */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			name = "Embed App Extensions";
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		543613B2C160B28E9043178F /* ../App/WorkspaceAPI.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "../App/WorkspaceAPI.swift";
+			sourceTree = "<group>";
+		};
+		B9937AE02EA9E6A9E164155D /* AstraDomain.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AstraDomain.swift";
+			sourceTree = "<group>";
+		};
+		53CF2C9F66B44D0E6A498D8C /* AstraExtension.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AstraExtension.swift";
+			sourceTree = "<group>";
+		};
+		06F32A09FCD92B350E3FD601 /* AstraFetchHandler.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AstraFetchHandler.swift";
+			sourceTree = "<group>";
+		};
+		F7CD760ECA54039CD19B84BB /* AstraFetchRecovery.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AstraFetchRecovery.swift";
+			sourceTree = "<group>";
+		};
+		45FC9811FED285DD050558CF /* AstraProviderIndex.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AstraProviderIndex.swift";
+			sourceTree = "<group>";
+		};
+		EEB4F318E4A0ECC11C0B6ACE /* AstraProviderWriter.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AstraProviderWriter.swift";
+			sourceTree = "<group>";
+		};
+		27C29B59F315E7183CBE9FEF /* IndexBridge.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "IndexBridge.swift";
+			sourceTree = "<group>";
+		};
+		984032D9FAE9C08D1F4646FA /* Locations.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Locations.swift";
+			sourceTree = "<group>";
+		};
+		A352522BE50B898893E93608 /* Host.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "Host.plist";
+			sourceTree = "<group>";
+		};
+		8DB88652C4FE10DF5CCB29FF /* Provider.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "Provider.plist";
+			sourceTree = "<group>";
+		};
+		5BD03FC6A51C7521E021799A /* Locations.entitlements */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = "Locations.entitlements";
+			sourceTree = "<group>";
+		};
+		1A8EDEA218BE5B88A5955091 /* Astra Locations.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "Astra Locations.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		83E44C133A319E35C5BE9719 /* AstraLocationsProvider.appex */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.app-extension;
+			includeInIndex = 0;
+			path = "AstraLocationsProvider.appex";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		09EF3BECDD892C8CE351B9BC /* Frameworks for AstraLocations */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D26FDD30EDFD96AFE2340504 /* Frameworks for AstraLocationsProvider */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4EDC8BFAFC6BD936B849F38C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1A8EDEA218BE5B88A5955091 /* Astra Locations.app */,
+				83E44C133A319E35C5BE9719 /* AstraLocationsProvider.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		1CC8E05CBD19CA89708CCDFB /* Astra Locations */ = {
+			isa = PBXGroup;
+			children = (
+				543613B2C160B28E9043178F /* ../App/WorkspaceAPI.swift */,
+				B9937AE02EA9E6A9E164155D /* AstraDomain.swift */,
+				53CF2C9F66B44D0E6A498D8C /* AstraExtension.swift */,
+				06F32A09FCD92B350E3FD601 /* AstraFetchHandler.swift */,
+				F7CD760ECA54039CD19B84BB /* AstraFetchRecovery.swift */,
+				45FC9811FED285DD050558CF /* AstraProviderIndex.swift */,
+				EEB4F318E4A0ECC11C0B6ACE /* AstraProviderWriter.swift */,
+				27C29B59F315E7183CBE9FEF /* IndexBridge.swift */,
+				984032D9FAE9C08D1F4646FA /* Locations.swift */,
+				A352522BE50B898893E93608 /* Host.plist */,
+				8DB88652C4FE10DF5CCB29FF /* Provider.plist */,
+				5BD03FC6A51C7521E021799A /* Locations.entitlements */,
+				4EDC8BFAFC6BD936B849F38C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		47F4211FBD8BA7289C949E51 /* AstraLocations */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 26E1344719FDC6F704375E38 /* AstraLocations configurations */;
+			buildPhases = (
+				C4F6B25C4F65A8902F7E4625 /* Sources for AstraLocations */,
+				09EF3BECDD892C8CE351B9BC /* Frameworks for AstraLocations */,
+				D5D4EF5ECEB9D863362CD055 /* Resources for AstraLocations */,
+				BEA16EE11A204394A68C8F27 /* Build app icon for AstraLocations */,
+				0294D3577FCDB681A9762F96 /* Embed extension for AstraLocations */,
+			);
+			buildRules = ();
+			dependencies = (
+				472590AE974D4C1F44B3780D /* Provider */,
+			);
+			name = "AstraLocations";
+			productName = "AstraLocations";
+			productReference = 1A8EDEA218BE5B88A5955091 /* Astra Locations.app */;
+			productType = "com.apple.product-type.application";
+		};
+		CA0CD3BFF53A678D45607DE8 /* AstraLocationsProvider */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 36FF729F1673B6A4F7981D2F /* AstraLocationsProvider configurations */;
+			buildPhases = (
+				DD03EEB03AF41A8923ABF7A2 /* Sources for AstraLocationsProvider */,
+				D26FDD30EDFD96AFE2340504 /* Frameworks for AstraLocationsProvider */,
+				6BB09E06EDF25FE62F4E9DCA /* Resources for AstraLocationsProvider */,
+			);
+			buildRules = ();
+			dependencies = (
+			);
+			name = "AstraLocationsProvider";
+			productName = "AstraLocationsProvider";
+			productReference = 83E44C133A319E35C5BE9719 /* AstraLocationsProvider.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		985959785319747668373CC6 /* Project */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+			};
+			buildConfigurationList = 9CFF64D8AE28E83EB00193AA /* Project configurations */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, );
+			mainGroup = 1CC8E05CBD19CA89708CCDFB /* Astra Locations */;
+			productRefGroup = 4EDC8BFAFC6BD936B849F38C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				47F4211FBD8BA7289C949E51 /* AstraLocations */,
+				CA0CD3BFF53A678D45607DE8 /* AstraLocationsProvider */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D5D4EF5ECEB9D863362CD055 /* Resources for AstraLocations */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6BB09E06EDF25FE62F4E9DCA /* Resources for AstraLocationsProvider */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		BEA16EE11A204394A68C8F27 /* Build app icon for AstraLocations */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			name = "Generate Astra icon";
+			inputPaths = (
+				"$(SRCROOT)/../Packaging/Icon.swift",
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Astra.icns",
+			);
+			shellPath = "/bin/sh";
+			shellScript = "set -eu\nwork=\"$(mktemp -d \"$TMPDIR/AstraIcon.XXXXXX\")\"\ntrap 'rm -rf \"$work\"' EXIT\nmkdir -p \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nxcrun --sdk macosx swift -swift-version 5 -module-cache-path \"$work/modules\" \"$SCRIPT_INPUT_FILE_0\" \"$work/Astra.iconset\"\niconutil -c icns \"$work/Astra.iconset\" -o \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C4F6B25C4F65A8902F7E4625 /* Sources for AstraLocations */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D94DDB87CE9E5A50C923EEAA /* ../App/WorkspaceAPI.swift in AstraLocations */,
+				0381AD37139B6903382FDFEB /* AstraDomain.swift in AstraLocations */,
+				10E3448D6A8AFEDDA26432E6 /* AstraProviderIndex.swift in AstraLocations */,
+				CD0FA62D502ED2ED6E46BE1F /* Locations.swift in AstraLocations */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD03EEB03AF41A8923ABF7A2 /* Sources for AstraLocationsProvider */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				90A874DF0A015D4DEB086D97 /* ../App/WorkspaceAPI.swift in AstraLocationsProvider */,
+				2B2A09175FCD9911DC7DBC49 /* AstraDomain.swift in AstraLocationsProvider */,
+				2CB0DB07CE873CAE819CD15C /* AstraExtension.swift in AstraLocationsProvider */,
+				D2F6D1620C5989F27088990C /* AstraFetchHandler.swift in AstraLocationsProvider */,
+				9B63E5883D74F6E7676C8DC7 /* AstraFetchRecovery.swift in AstraLocationsProvider */,
+				5A44FAD334AD9D57397B26BD /* AstraProviderIndex.swift in AstraLocationsProvider */,
+				37ABD291262864F7D018286B /* AstraProviderWriter.swift in AstraLocationsProvider */,
+				AA78959D3ED352994167A8DA /* IndexBridge.swift in AstraLocationsProvider */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		472590AE974D4C1F44B3780D /* Provider */ = {
+			isa = PBXTargetDependency;
+			target = CA0CD3BFF53A678D45607DE8 /* AstraLocationsProvider */;
+			targetProxy = E170C84F41269F0E98F3A5C1 /* Extension dependency */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		E20609128BE34B268B1C1700 /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASTRA_IDENTIFIER = "dev.astrafs.locations";
+				ASTRA_GROUP = "group.$(ASTRA_IDENTIFIER)";
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = "0.1.0";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Debug;
+		};
+		06D9FAC4492C016BD6137653 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASTRA_IDENTIFIER = "dev.astrafs.locations";
+				ASTRA_GROUP = "group.$(ASTRA_IDENTIFIER)";
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = "0.1.0";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ONLY_ACTIVE_ARCH = NO;
+			};
+			name = Release;
+		};
+		C09CC418830EFEBA28E92481 /* AstraLocations Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Locations.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Host.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ASTRA_IDENTIFIER)";
+				PRODUCT_NAME = "Astra Locations";
+				PRODUCT_MODULE_NAME = AstraLocations;
+				EXECUTABLE_NAME = AstraLocations;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+			};
+			name = Debug;
+		};
+		45DF215949B2513DB119FE1C /* AstraLocations Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Locations.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Host.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ASTRA_IDENTIFIER)";
+				PRODUCT_NAME = "Astra Locations";
+				PRODUCT_MODULE_NAME = AstraLocations;
+				EXECUTABLE_NAME = AstraLocations;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+			};
+			name = Release;
+		};
+		EF3B01097CA1A69D3D318228 /* AstraLocationsProvider Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Locations.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Provider.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ASTRA_IDENTIFIER).Provider";
+				PRODUCT_NAME = "AstraLocationsProvider";
+				PRODUCT_MODULE_NAME = AstraLocationsProvider;
+				EXECUTABLE_NAME = AstraLocationsProvider;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		C1D5D054BED5F6D0FDC3E99B /* AstraLocationsProvider Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Locations.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Provider.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ASTRA_IDENTIFIER).Provider";
+				PRODUCT_NAME = "AstraLocationsProvider";
+				PRODUCT_MODULE_NAME = AstraLocationsProvider;
+				EXECUTABLE_NAME = AstraLocationsProvider;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9CFF64D8AE28E83EB00193AA /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E20609128BE34B268B1C1700 /* Project Debug */,
+				06D9FAC4492C016BD6137653 /* Project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		26E1344719FDC6F704375E38 /* AstraLocations configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C09CC418830EFEBA28E92481 /* AstraLocations Debug */,
+				45DF215949B2513DB119FE1C /* AstraLocations Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		36FF729F1673B6A4F7981D2F /* AstraLocationsProvider configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EF3B01097CA1A69D3D318228 /* AstraLocationsProvider Debug */,
+				C1D5D054BED5F6D0FDC3E99B /* AstraLocationsProvider Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 985959785319747668373CC6 /* Project */;
+}

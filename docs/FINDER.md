@@ -1,6 +1,6 @@
 # Astra FS in Finder
 
-Astra FS 0.6 mounts a branch inside **Astra FS → Files** in Finder. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
+Astra FS 0.6 mounts a branch inside the **Astra FS** Favorite in Finder. Open the disk inside that folder. Finder can label the disk **Astra FS** even though its path ends in `Files`. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
 
 ## Choose which files to keep on this Mac
 
@@ -26,12 +26,14 @@ The [folder client](SYNC.md) binds the copy and its private state to this locati
 
 1. [Install the full Mac build](MAC-BUILD.md) and Python 3.10 or later with SQLite. Open a local workspace or connect to the same gateway and branch as an agent.
 2. Choose **Finder drive…**. Confirm the workspace and write access. Choose **Pin in Finder…** to select the persistent location, then **Control–Command–T** to add it under Favorites. For local workspaces you can enable **Mount automatically when I open this local workspace**.
-3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS → Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. While connected, right-click a file in the app and choose **Show in Finder** to select it by name. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
+3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS** and open the disk inside it. Its displayed name can be **Astra FS** or **Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. While connected, right-click a file in the app and choose **Show in Finder** to select it by name. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
 4. Save a file and wait for **Synced**. A [folder sync agent](SYNC.md) receives changes on its next pass. The Mac polls for other clients’ updates. Close files before changing branches, viewing a different revision or ejecting. Choose **Eject Astra FS** to disconnect the drive. Your Favorite stays in place.
 
 The [Favorite](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) points at the local directory `~/.astra-fs/Sidebar/Astra FS`. The drive mounts on the `Files` child. Keeping the parent on the Mac’s disk preserves its bookmark across reconnects. The mount uses `nobrowse` to suppress a duplicate server entry under Locations. No administrator permission, kernel extension or system-wide NFS service is required.
 
 If you pinned an earlier build while its volume was online and the Favorite stops resolving, remove the old Favorite from the sidebar and repeat step 2. Do this after the old volume finishes ejecting. Removing a sidebar item leaves the files in place.
+
+A separate [Astra Locations prototype](FINDER-LOCATIONS.md) targets a direct entry in the Locations section. It requires a signed File Provider extension and is outside the desktop installer.
 
 ## What persists
 
@@ -54,6 +56,8 @@ This is a review build. Use a dedicated branch and keep [independent backups](BA
 Different logical writes can be visible as separate commits. After an uncertain reply the helper checks a bounded first-parent history and evidence for the exact generation before clearing it. An older or unverifiable publication may produce an additional conflict copy. Keep the credential and local journal until pending files have published. Never force eject a busy volume. If the helper reports a busy drive, close the applications using that volume.
 
 An uncertain file save blocks renaming or deleting the affected entry until the client can reconcile its receipt. Wait for sync and check both paths before retrying. An interrupted rename can have taken effect remotely even when the application saw an error. For a regular file, the client follows the move only if a recorded marker, exact before-and-after snapshots and at most eight recent commits establish that the destination stayed intact. It never repeats the uncertain rename. Ambiguous edits can be preserved in conflict copies. Directory moves lack the same recovery evidence. If a later edit appears in a conflict copy, compare it with the destination before removing either one.
+
+Build 9 keeps a pending-save reminder after an incomplete disconnect. Reopen the same workspace, branch and credential to retry. If the helper exits unexpectedly and ejection cannot be confirmed, the app blocks remounting for that session.
 
 If macOS reports an eject in progress, leave the helper open. Close editors, Quick Look previews and Finder windows on this volume. The helper keeps serving any final kernel writes and waits for ejection to finish. A [stalled eject](RESULTS.md#desktop-and-production-limits) occurred during desktop qualification. Save your work on a different volume and follow [Apple’s guidance for a disk that will not eject](https://support.apple.com/guide/mac-help/mchlp1285/mac) if it persists. Avoid another mount over the same path.
 
