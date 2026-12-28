@@ -227,8 +227,11 @@ def main():
         require(result.returncode == 0, f"drift {cmd} failed, check the store, pin and paths")
         if cmd == "--version":
             require(
-                result.stdout.strip() == b"Astra FS 0.4.0 (drift, storage v1)",
-                "expected drift 0.4.0",
+                result.stdout.strip() in {
+                    b"Astra FS 0.4.0 (drift, storage v1)",
+                    b"Astra FS 0.5.0 (drift, storage v1)",
+                },
+                "expected drift 0.4.0 or 0.5.0",
             )
             return
         return result.stdout, json.loads(result.stderr.splitlines()[-1])

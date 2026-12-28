@@ -13,6 +13,9 @@ python3 scripts/agents_demo.py "$DRIFT_BIN"
 python3 tests/test_lab.py
 python3 tests/compat.py
 python3 tests/test_agents.py
+python3 tests/test_astra_auth.py
+python3 tests/test_astra_gateway.py
+python3 tests/test_astra_cli.py
 python3 tests/test_promote.py
 python3 tests/test_apply.py
 python3 tests/test_stream.py
@@ -32,6 +35,7 @@ if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
         python3 tests/mcp_s3.py "$DRIFT_BIN"
     fi
     python3 tests/s3_faults.py "$DRIFT_BIN"
+    python3 tests/gateway_s3.py "$DRIFT_BIN"
     if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
         python3 store/s3_test.py "$DRIFT_BIN" --mount
     else

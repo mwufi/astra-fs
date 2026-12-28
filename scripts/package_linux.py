@@ -121,6 +121,11 @@ python3 scripts/sparse_fixture.py ./drift
 python3 scripts/exploration_fixture.py ./drift --compare
 ```
 
+For a private cloud workspace, follow the [gateway setup](docs/GATEWAY.md)
+and [operations guide](docs/GATEWAY-OPS.md). Keep the storage credentials on
+the server. The [agent client](docs/CLOUD-CLI.md) only needs Python 3.10+
+and its own limited access token. A Mac can connect to the same gateway.
+
 See the [agent workflow](docs/WORKFLOWS.md), [combined review](docs/REVIEW.md),
 [Blender experiments](docs/ASSETS.md) and [optional MCP server](docs/MCP.md).
 The source and notices are included. The compiler and Python dependencies are separate.
