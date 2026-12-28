@@ -85,3 +85,15 @@ Apple's [mount_webdav manual](https://github.com/apple-oss-distributions/webdavf
 A [replicated File Provider](https://developer.apple.com/documentation/fileprovider/replicated-file-provider-extension) would give Finder a managed location and OS-managed local copies. [Incremental fetching](https://developer.apple.com/documentation/fileprovider/nsfileproviderincrementalcontentfetching) reuses an existing version when applying changes. [Partial fetching](https://developer.apple.com/documentation/fileprovider/nsfileproviderpartialcontentfetching) can service a minimum aligned range for partial POSIX reads. Apple documents that file coordination and whole-file cloning can request the entire file. Shipping this option needs a provisioned host and extension, an enumerator, domain management and a full-content fallback.
 
 [FSKit](https://developer.apple.com/documentation/fskit/) is the stronger candidate for controlling filesystem-level random access. Its [volume read handler](https://developer.apple.com/documentation/fskit/fsvolume/readwritehandler) receives offsets and lengths. Kernel read-ahead and application behavior still need measurement. Apple's [passthrough sample](https://developer.apple.com/documentation/fskit/building-a-passthrough-file-system) requires an app extension and user enablement in System Settings. Neither extension was installed or registered for this work.
+
+## Check the desktop handoff without opening Finder
+
+Run the [desktop integration test](../mac/Tests/test_finder_desktop.py) on macOS 14 or later with a Swift 6 toolchain, Python 3.10+ and FFmpeg with libx264. The mount test skips if FFmpeg is missing. The document declaration check runs independently.
+
+```sh
+python3 -IB mac/Tests/test_finder_desktop.py -v
+```
+
+The test starts an isolated reference gateway and publishes a generated H.264 movie, an asset over 8 MiB and several filename cases. A [headless app entry point](../mac/Tests/FinderDesktopChecks.swift) uses the desktop's `Companion.mount` and the actual bundled helper. It verifies a read-only WebDAV mount on a pinned commit after the branch moves, rejects a colliding link name and tests the 255-byte filename boundary. It checks the app's document type declaration, resolves four links against the active volume, requests two exact ranges and confirms ejection and temporary directory removal.
+
+The probe inspects the production `Snapshot` listing and generated document bytes in-process at the same pin. It avoids a separate POSIX open on the network volume. The local gateway recorded zero file payload bytes through mount and link resolution, then 4,096 bytes from the end of the 8,388,645-byte asset and 1,024 bytes from the end of the movie. These counts exclude metadata. Launch Services dispatch, Finder double-clicks, Quick Look and video decoding are outside this test.
