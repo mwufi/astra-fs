@@ -1,5 +1,28 @@
 # Astra FS verification
 
+## 0.6.0 review build
+
+The fixtures used disposable data on 28 December 2026. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests and pinned revisions. Neither retained an active service.
+
+### Live mounts
+
+Two independent Linux guests built [a666de2](https://github.com/mwufi/astra-fs/commit/a666de29f2e4bab7947bf5af73d74dd06de8a8d6) using Blood 0.0.25. Each passed 21 native release tests and 229 Python tests in 22 suites. The second guest also passed the native tests under ASan, UBSan and guard mode. Both ran 600 randomized filesystem operations against a reference, and the second guest ran another 10,000. A third build from a mounted copy matched both executables. A conditional write race produced one winner and one rejected stale write.
+
+The [three-client report](benchmarks/boat-06.json) records the following exchange. Each machine had a separate short-lived grant for the same directory. Both Linux workers used FUSE 3. The Mac used an isolated native NFS volume on a private local socket.
+
+1. Worker A created a request. Worker B read it and changed ten bytes near the end of a 16 MiB test asset.
+2. The Mac read the request and the edited bytes, wrote an answer to a temporary file and renamed it into place.
+3. Worker A saw the answer and renamed its request. B saw both names change and removed the answer. A and the Mac observed the deletion.
+4. The Mac had no pending edits or conflicts. The gateway reported exactly the expected directory, renamed request and modified asset. The Blood engine verified all nine commits. Both mounts on Linux exited cleanly, the test volume on the Mac detached and the guests stopped.
+
+The gateway served 655,426 file bytes across 13 ranges with zero whole-file reads. Clients uploaded 27 bytes after seeding the asset. Ten bytes were a patch. That patch required 16 MiB of reads and 16 MiB of writes at the gateway. These measurements exclude protocol overhead. The fixture tests coherence at explicit observation points. It sets no latency guarantee.
+
+### Desktop and production limits
+
+The [reproduction steps](TEST-LAB.md) separate mounted files, ordinary folder sync and pinned review. In a separate Finder check the desktop showed regular MPEG-4 files and their actual sizes under a persistent Favorite. A visible network mount in an early build also exposed a duplicate server entry and a normal eject stalled in macOS. That is a release blocker for unattended desktop deployment. [Later changes](https://github.com/mwufi/astra-fs/commit/e02a99086c73d2db4c9445a19a75164684b2b3a0) use a directly pinned path, track an in-progress eject and test an open editor across disconnect and reconnect. The isolated passing cases do not establish that the kernel can always finish an eject.
+
+On Linux, Blender 5.3.1 rendered the linked scene with Cycles CPU. All 4,096 pixels matched after selective checkout. In the [sequence check](BLENDER-SEQUENCE.md), the automatic scanner correctly flagged an unresolved sequence. An explicit manifest selected the late frames. Each of the three offline renders matched all 4,096 pixels and a missing or modified input failed preflight.
+
 ## 0.5.0 review build
 
 The release checks use [one source revision](https://github.com/mwufi/astra-fs/commit/f44c79e9926030a20451203f421b5aaf9eb506cc). Use the [Mac guide](MAC.md) for a local trial or the [agent kit](AGENT-KIT.md) for a worker. The fixtures contain generated data. All counts below refer to this test environment.

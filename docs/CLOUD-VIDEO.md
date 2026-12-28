@@ -4,13 +4,27 @@ A worker on a disposable x86-64 Linux [Boat guest](TEST-LAB.md) generated a real
 
 [Install the Mac app](MAC.md) · [Publish a video](VIDEO-PUBLISH.md) · [Range loader](PLAYBACK.md) · [Design and alternatives](research/MAC-STREAMING.md)
 
-## What was tested
+## Mounted file and cross-machine edit
+
+The [0.6 lab](https://github.com/mwufi/astra-fs/commit/a862203c73852883deb709289f334ffc7eed9b4d) opened `Movies/Tide.mp4` through the [native Mac volume](FINDER.md). A standalone AVFoundation process received only a local file URL. It had no gateway credential, transfer client or custom resource loader. The Linux guest held both the original video and the S3-compatible store. [The recorded measurements](benchmarks/media-06.json) include the source hash, decoded frame and separate client and server counters.
+
+| Operation | Observed result |
+| --- | --- |
+| Mount the branch | Zero file-content bytes. Listing metadata and transport overhead are separate. |
+| Open the mounted MP4 and seek to 145.84 s of 145.96 s | Frame 3,646 at 1280 × 720 in 3.63 s. The drive retrieved 2,560,660 bytes across 20 reads, about 0.119% of the source. |
+| Write 12 bytes near the end of the file on a disposable branch | The Mac sent 12 bytes of patch payload. The gateway read and wrote 857,508 bytes each. The Linux peer checked the edited bytes. |
+| Restore the bytes and exchange a note | The Linux client synchronized small files, renamed a note, and observed a Mac deletion. The drive run recorded two patches, zero full-file reads, and 43 bytes of upload payload. |
+| Check integrity on the guest | Native history verification passed on 12 commits. Reading the restored movie in full on Linux produced the same SHA-256 as the source. A separate offline restore covered two branches and three commits before the edits. |
+
+The same run tested the Astra player. It displayed the late frame after 2,097,152 bytes of the original or 267,042 bytes of the viewing copy. Playback on the original stalled, advancing 1.01 seconds in 6.10 seconds. The preview advanced 5.00 seconds in 5.41 seconds. A successful seek does not guarantee smooth playback on a particular connection. A separate application may choose to read the entire file. All the data in this run was synthetic and the guest was stopped.
+
+## Test setup
 
 ```text
 Boat guest                                                 macOS
 render → scoped Python client → private gateway  ← ranges →  Astra FS
                                      ↓                       ↳ AVFoundation
-                                Blood engine                 ↳ Finder links
+                                Blood engine                 ↳ mounted MP4
                                      ↓
                        VersityGW on disposable storage
 ```
@@ -19,7 +33,7 @@ The gateway owned the storage credentials. The separate agent process had a shor
 
 [Tide](MEDIA-LAB.md) is a generated, silent 1280 × 720 movie at 25 fps. Individual frames carry a binary pattern of lights. The Mac proof decodes the marker from the player’s displayed image and compares it against the source frame number. A separate image-generator proof compares a color sample and an exact requested time. The byte position of the late sample exceeds the 2 GiB boundary. The guest verifies history, restores the original on a cold path, compares it byte for byte, and records SHA-256. A fresh reader starts before the Mac test.
 
-## Initial direct playback
+## Initial direct playback with the earlier Finder helper
 
 The [first successful media lab](https://github.com/mwufi/astra-fs/commit/2584356b9a96983d6621c6cf5ea54437f2ff98e9) used Blood 0.0.25 and VersityGW 1.12.0. The original SHA-256 was `1361e26cd44fb61dfb1cde3b9b2f1ae9fa14f5fc4ed4b27f74b36f056c7e508b`. This run had no lower-bitrate copy.
 

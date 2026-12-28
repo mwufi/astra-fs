@@ -1,0 +1,218 @@
+{
+  "revision": "a666de29f2e4bab7947bf5af73d74dd06de8a8d6",
+  "archive_sha256": "d1de2c6844613080cfdee1bb5d7dc19ded4dac042c8acfb179a395810c9405b9",
+  "passed": true,
+  "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+  "peers": [
+    {
+      "peer": "a",
+      "base": "3e0add57a836ad66d9adb79910149050bb0d6a7f586ec0c164d0759f70bf9bff",
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "0eea158152a2d57d727d9c60e006e52ee4b46fb57ed781ec0b96570c7a22d9cf",
+      "main": "0d8cbe7ac482728b4626fc4bbe15b011fc086c211ba1ceae31ad088b5d7cf702",
+      "rescue": "f9a36cb82d55ed496d580e2e6d136fa66dfe125c0ea48f11f635b4b7d6e06673",
+      "integrated": "6bbea30c4372999580752ba217ff4af3f669c0ef49ef23d24f2aae527bb947d7"
+    },
+    {
+      "peer": "b",
+      "base": "3e0add57a836ad66d9adb79910149050bb0d6a7f586ec0c164d0759f70bf9bff",
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "0eea158152a2d57d727d9c60e006e52ee4b46fb57ed781ec0b96570c7a22d9cf",
+      "main": "0d8cbe7ac482728b4626fc4bbe15b011fc086c211ba1ceae31ad088b5d7cf702",
+      "rescue": "f9a36cb82d55ed496d580e2e6d136fa66dfe125c0ea48f11f635b4b7d6e06673",
+      "integrated": "6bbea30c4372999580752ba217ff4af3f669c0ef49ef23d24f2aae527bb947d7"
+    }
+  ],
+  "storage_check": {
+    "bytes_left": 132742,
+    "create_http": 200,
+    "duplicate_http": 412,
+    "loser_http": 412,
+    "missing_http": 404,
+    "objects_left": 10,
+    "ok": true,
+    "previous_ref_bytes": 64,
+    "range_bytes": 8,
+    "range_http": 206,
+    "stale_http": 412,
+    "step": "complete",
+    "winner_http": 200,
+    "winners": 1
+  },
+  "selfhost": {
+    "source": "b90fd86546f83ba1c7af7e6bd455e391ed81d96357b625df9a73f9ac7a8e28f5",
+    "candidate": "3836f264dc8bd5e852a572dc7ac92625990f69783762cafbb115af151a3b856b",
+    "published": "e8a7cd5d6b332447ed14f877e26d7a99b2b32ded1909e596d1d3deb98e1ca369"
+  },
+  "live_mounts": {
+    "linux": [
+      {
+        "role": "a",
+        "success": true,
+        "retries": 48,
+        "steps": {
+          "create_request": 0.172,
+          "mac_answer": 9.81,
+          "rename_request": 9.99,
+          "marker_and_delete": 12.81
+        },
+        "opened_commit": "dfb11f756d1818e75dfb2f412ab005b6cd87dd09dd34725833ebd0aab0e2256f",
+        "mount_exit": 0,
+        "elapsed_s": 12.846
+      },
+      {
+        "role": "b",
+        "success": true,
+        "retries": 45,
+        "steps": {
+          "linux_request": 2.183,
+          "edit_scene": 2.973,
+          "done_and_answer": 11.853,
+          "remove_answer": 12.476
+        },
+        "opened_commit": "dfb11f756d1818e75dfb2f412ab005b6cd87dd09dd34725833ebd0aab0e2256f",
+        "pread_bytes": 10,
+        "offset": 16777088,
+        "pwrite_bytes": 10,
+        "mount_exit": 0,
+        "elapsed_s": 12.945
+      }
+    ],
+    "mac": {
+      "commit": "c87bb5c0835e8b2525a7a2ac3807b11d4c6f195fdfe971455905883ef8ea8ea6",
+      "pending": 0,
+      "conflicts": 0,
+      "writable": true,
+      "publications": 1,
+      "received": 262160
+    },
+    "meter": {
+      "file_bytes": 655426,
+      "patch_bytes": 10,
+      "patch_read_bytes": 16777216,
+      "patch_write_bytes": 16777216,
+      "patches": 1,
+      "ranges": 13,
+      "upload_bytes": 16777243,
+      "whole_files": 0
+    },
+    "history_verified": true,
+    "asset_bytes": 16777216,
+    "verify": {
+      "verified": "c87bb5c0835e8b2525a7a2ac3807b11d4c6f195fdfe971455905883ef8ea8ea6",
+      "commits": 9,
+      "pack_bytes": 134217811
+    }
+  },
+  "release": "0.6.0",
+  "date_utc": "2026-12-28",
+  "reports": {
+    "a": {
+      "python_tests": 229,
+      "python_suites": 22,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        31,
+        8,
+        17,
+        15,
+        8,
+        9,
+        6,
+        8,
+        5,
+        8,
+        10,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 85.7,
+          "warm": 74.868
+        },
+        "reference": {
+          "cold": 253.397,
+          "warm": 257.065
+        }
+      }
+    },
+    "b": {
+      "python_tests": 229,
+      "python_suites": 22,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        31,
+        8,
+        17,
+        15,
+        8,
+        9,
+        6,
+        8,
+        5,
+        8,
+        10,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release",
+        "asan",
+        "ubsan",
+        "guard"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        },
+        {
+          "seed": 4531,
+          "steps": 10000
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 98.656,
+          "warm": 76.097
+        },
+        "reference": {
+          "cold": 236.716,
+          "warm": 233.141
+        }
+      }
+    }
+  }
+}

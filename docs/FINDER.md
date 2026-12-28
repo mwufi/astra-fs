@@ -31,6 +31,10 @@ This is a review build. Use a dedicated branch and keep [independent backups](BA
 
 Different logical writes can be visible as separate commits. After an uncertain reply the helper checks a bounded first-parent history and evidence for the exact generation before clearing it. An older or unverifiable publication may produce an additional conflict copy. Keep the credential and local journal until pending files have published. Never force eject a busy volume. If the helper reports a busy drive, close the applications using that volume.
 
+An uncertain file save blocks renaming or deleting the affected entry until the client can reconcile its receipt. Wait for sync and check both paths before retrying. An interrupted rename can have taken effect remotely even when the application saw an error. If a later edit appears in a conflict copy, compare it with the destination before removing either one.
+
+If macOS reports an eject in progress, leave the helper open. Close editors, Quick Look previews and Finder windows on this volume. The helper keeps serving any final kernel writes and waits for ejection to finish. A [stalled eject](RESULTS.md#desktop-and-production-limits) occurred during desktop qualification. Save your work on a different volume and follow [Apple’s guidance for a disk that will not eject](https://support.apple.com/guide/mac-help/mchlp1285/mac) if it persists. Avoid another mount over the same path.
+
 For video use an indexed movie with short keyframe spacing. For a slower connection the [Mac player](MAC.md) can open a matching compact viewing copy and show transfer counters. A player or an editor can choose to read an entire file, even on a seekable volume.
 
 ## Reproduce on a test Mac

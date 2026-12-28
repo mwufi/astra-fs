@@ -4,7 +4,19 @@ A trusted team can share one versioned workspace across Linux workers and Mac re
 
 The [design review](RESEARCH.md) separates reproducible workspaces, agent execution records and live collaboration. [Measured Blender workloads](ASSETS.md) make large binary projects part of the acceptance criteria.
 
-## 0.5.0 review build
+## 0.6.0 review build
+
+The [three-client test](RESULTS.md#live-mounts) covers two Linux workers and a Mac on one branch. The [Smol Machines comparison](research/SMOL-MACHINES.md) explains how this fits alongside immutable review. The application can work locally or connect to an existing remote gateway. A local workspace consumes local storage.
+
+| Workstream | Delivered behavior | Remaining production gate |
+| --- | --- | --- |
+| Finder | Regular writable files at one stable [Favorite](FINDER.md), read-only history, private local transport, on-demand ranges. | Qualify mount, sleep, eject and reconnect on real Macs with editors, Finder and Quick Look open. Reproduce and prevent the observed stalled kernel eject. |
+| Cloud agents | [Live FUSE mounts](LIVE-MOUNT.md), [two-way folder sync](SYNC.md) and the [portable CLI](AGENT-KIT.md). | Exercise large shared directories with worker churn, prolonged partitions, overlapping renames and stale open files. |
+| Sparse writes | Journal dirty pages locally. The gateway can accept small range edits, checking the branch before publication. | Reduce backend read and write amplification. Bound local staging space during long offline periods. |
+| Recovery | Recover uncertain saves, preserve divergent edits and report conflict siblings. | Document and test every failure boundary for create, replace, rename, remove and remount. A dropped rename reply can still require manual reconciliation. |
+| Video | [Seek a 2.15 GB original through a normal file path](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit). Show unique and repeated transfer bytes. | Measure sustained playback in several applications, across representative networks and after cache eviction. |
+
+## 0.5.0 historical build
 
 The [verification record](RESULTS.md) ties the evidence to specific commits. The [media run](CLOUD-VIDEO.md) separates source integrity, seek accuracy, playback time and byte counts. A personal workspace uses the Mac’s disk. The cloud path requires an operator-managed gateway with a durable store for as long as its versions should remain available.
 
@@ -20,7 +32,7 @@ The [verification record](RESULTS.md) ties the evidence to specific commits. The
 
 ## Production rollout gates
 
-1. **Personal use on a Mac.** Start with the local sample. Test restoration from an independent backup before keeping the only copy of valuable files here. The local helper needs Python and SQLite. Finder has read-only semantics and represents movies and large files with links.
+1. **Personal use on a Mac.** Start with the local sample. Test restoration from an independent backup before keeping the only copy of valuable files here. The local helper needs Python and SQLite. Confirm the branch and write scope before editing. Close open files before ejecting.
 2. **A private team sharing one read audience.** Qualify the chosen provider, workload credentials, operating system, TLS renewal, disk capacity, alerts and recovery process. Run a multi-day load and restart trial against the actual service. Record storage cost, peak staging, lost responses, sustained playback and restore time. Keep review and worker authority separate.
 3. **Distribution beyond a development Mac.** Build and notarize with the operator’s Developer ID. Test fresh installs, upgrades and removal on Apple silicon and Intel, supported OS versions, a clean Keychain and a machine without Python. Validate that a rejected app or helper never requests credentials.
 4. **Independent or mutually untrusted customers.** Keep workspaces isolated today. Per-file read policies, metering, contention controls and tenant isolation need implementation and validation before combining read audiences.
@@ -51,7 +63,7 @@ The [sparse task](TASKS.md) combines the [budget planner](CHECKOUT-PLAN.md) and 
 
 The rows within each stage can proceed independently unless a dependency is stated. Keep readers compatible with v1 fixtures. Any change to the encoded format needs a versioned reader, migration test, dry run and documented downgrade path.
 
-### Immediate work after 0.5
+### Immediate work after 0.6
 
 These workstreams can proceed in parallel. Treat the acceptance tests as release gates.
 
@@ -60,7 +72,7 @@ These workstreams can proceed in parallel. Treat the acceptance tests as release
 | Coordination | Teach mounted sessions to record observed inputs, including missing names and directory listings. Compare observations to explicit declarations and report blind spots. | Reproduce [the incompatible pair](REVIEW.md) and a changed include directory. Invalidate stale evidence before promotion. Keep the combined test for contracts the filesystem cannot observe. |
 | Storage | Index cumulative chunk offsets in Blood and deduplicate simultaneous frame reads within one authorized cache. Enforce transfer budgets at the native reader, including preflight and concurrent operations, and compare them with planner estimates. | One cold frame fetch per simultaneous identical miss. Verified failures reach every waiter. Unrelated tasks never see cached bytes outside their grants. Preserve dense build throughput. |
 | Assets | Extend the declared sequence example to nested libraries, UDIM tiles, frame remapping, renderer options and cache dependencies. Separate declared, observed and unresolved inputs. | A full and disconnected partial render agree for every frame of a short test sequence. A missing texture or late cache frame fails readiness. Omitted assets survive edits and promotion. |
-| Tooling | Add native range edits from an immutable base, recovery after truncation and a bounded local spool. | Measure one changed vertex and one 4 KiB in-place patch separately. Report all reads, writes, local bytes and restore equality. Preserve integrity checks and fail on a changed base. |
+| Tooling | Move bounded range edits into the native engine, test recovery after truncation and enforce a local spool quota. | Measure one changed vertex and one 4 KiB in-place patch separately. Report all reads, writes, local bytes and restore equality. Preserve integrity checks and fail on a changed base. |
 
 ### 1. Qualify storage and recovery
 
@@ -89,9 +101,9 @@ These workstreams can proceed in parallel. Treat the acceptance tests as release
 | Reads | Evaluate bounded parallel ranges and adaptive prefetch under explicit I/O budgets. | Compare dense, sparse and mixed real builds with the current control. Report bytes, request counts, compiler wall time and tail latency. Sparse workloads stay within their configured byte budgets. |
 | Linux | Improve unlinked-handle metadata, locks, permissions and directory semantics. Decide on hard links, sparse files, ACLs and xattrs before changing v1. | Publish a per-operation compatibility matrix. Exercise multiple editors, Git worktrees, SQLite, language toolchains and a documented subset of filesystem conformance tests. Unsupported operations fail explicitly. |
 
-### 4. Add optional live collaboration
+### 4. Qualify live collaboration
 
-Keep pinned snapshots reproducible. Design live sessions separately around ordered changes, reconnectable cursors, explicit lease expiry and cache invalidation. Specify the meaning of write, local sync, remote acknowledgement, branch publication and shutdown before exposing the mode. This work depends on authenticated sessions and qualified recovery.
+Keep pinned snapshots reproducible. Live sessions currently poll the branch. Evaluate ordered notifications, reconnectable cursors, explicit lease expiry and cache invalidation. Verify the separate guarantees of a journaled write, a gateway acknowledgement and a clean shutdown. This work depends on authenticated sessions and qualified recovery.
 
 Release only after partition, duplicate-delivery, concurrent rename and reconnect tests show one agreed order with no lost acknowledged write. A pinned reader must remain byte-identical throughout. Include history export and an escape path to a standalone v1 snapshot.
 

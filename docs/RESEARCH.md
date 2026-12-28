@@ -12,7 +12,9 @@ That model works for code, simulations and scenes. Three different needs can ari
 | --- | --- | --- |
 | Explore alternatives | A cheap fork, a private local overlay and a verified proposal | Linux FUSE or explicit edits. A branch is a name in a shared store. Credential isolation needs a trusted operator. |
 | Continue after interruption | A known local checkpoint, a published commit, and the ability to resume from a cursor | File and directory sync checkpoint the local spool. Clean unmount attempts publication. Process memory, open sockets, external side effects and tool intent are outside the snapshot. |
-| Collaborate | A tested set of changes with named parents and a conditional branch move | Coordination happens at publication. Open mounts retain their original ID. A live shared directory would need an additional protocol. |
+| Collaborate | A shared working directory and a way to review a frozen result | [Live Mac](FINDER.md) and [Linux](LIVE-MOUNT.md) clients publish journaled edits and follow a branch. [Snapshot mounts](STREAM.md) retain their original ID. An agent can still submit a candidate for testing and conditional promotion. |
+
+The [Smol Machines comparison](research/SMOL-MACHINES.md) distinguishes mounted sharing, machine snapshots and revision review. The [three-client exercise](RESULTS.md#live-mounts) tested publication and visibility using two Linux guests and a separate Mac volume. The experiment used temporary infrastructure.
 
 ## Design choices from other systems
 
