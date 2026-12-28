@@ -2,15 +2,19 @@
 
 The first target is a trusted operator running many isolated coding tasks on Linux. Each task needs a reproducible starting point, cheap access to selected files, a place to save edits and a reviewable proposal. The coordinator needs to approve exactly what was tested, survive contention and recover work after failures.
 
-## 0.3.0 acceptance matrix
+The [design review](RESEARCH.md) separates reproducible workspaces, agent execution records and live collaboration. [Measured Blender workloads](ASSETS.md) make large binary projects part of the acceptance criteria.
+
+## 0.4.0 acceptance matrix
 
 | Workstream | Delivered behavior | Repeatable check |
 | --- | --- | --- |
 | Native engine | Blood CLI, DriftFS v1 interoperability, bounded file capture, exact range and frame verification | Native tests, `tests/compat.py`, `tests/test_agents.py` |
 | Workspace edits | Sparse checkout, atomic manifests, file and directory rename, links and mode changes | [Apply](APPLY.md), `tests/test_apply.py` |
-| Coordination | Pinned proposals, per-proposal path grants, merge preview, one conditional publication for a group, resumable history | [Workflow](WORKFLOWS.md), `scripts/agents_demo.py`, `tests/two_clients.py` |
+| Coordination | Pinned proposals, path grants, review-branch integration, promotion of exact tested IDs and resumable history | [Workflow](WORKFLOWS.md), `scripts/agents_demo.py`, `tests/test_promote.py`, `tests/two_clients.py` |
 | Agent tools | Read-only by default, optional writes to one operator-selected branch and directory, bounded binary reads and writes | [MCP](MCP.md), `tests/test_mcp.py`, `tests/mcp_s3.py` |
 | Read performance | One pinned native process per mount, verified ranges, optional dense prefetch and private cache budgets | [Reader](STREAM.md), [cache](CACHE.md), `scripts/mount_fixture.py` |
+| Sparse assets | Projected v1 pages, verified range coalescing, duplicate suppression and chunk-aligned mount caching | `tests/test_selection.py`, `tests/test_sparse.py`, `scripts/sparse_fixture.py` |
+| Blender experiment | Read-only dependency scanner, linked libraries, external images, explicit unresolved inputs and offline pixel tests | [Experiment](ASSETS.md), `tests/blender_inputs.py`, `tests/blender_render.py` |
 | Linux applications | Kernel FUSE, editor saves, file handles, append, Linux rename flags, Git and SQLite | `tests/live_posix.py`, `tests/live_randomized.py` |
 | Recovery | Copy-on-write sync checkpoints, validated spool recovery, explicit stale-write handling and candidate IDs on ambiguous publication | [Recovery](RECOVERY.md), `tests/live_recovery.py`, `tests/s3_faults.py`, `tests/full_disk.sh` |
 | Backup | Origin verification, both-parent traversal, read-only reachability estimates and fast-forward mirrors | `verify --history`, `audit --inventory`, `mirror` and an independent restore |
@@ -21,6 +25,17 @@ These checks target trusted writers, immutable snapshots and local Linux tools. 
 ## Next releases
 
 The rows within each stage can proceed independently unless a dependency is stated. Keep readers compatible with v1 fixtures. Any change to the encoded format needs a versioned reader, migration test, dry run and documented downgrade path.
+
+### Immediate work after 0.4
+
+These workstreams can proceed in parallel. Treat the acceptance tests as release gates.
+
+| Team | Next work | Acceptance |
+| --- | --- | --- |
+| Coordination | Record versions of inputs read by a proposal, including missing names and directory listings. Support an explicit dependency list when instrumentation is incomplete. | Reproduce [the incompatible pair](REVIEW.md) and a changed include directory. Invalidate stale evidence before promotion. Keep the combined test for contracts the filesystem cannot observe. |
+| Storage | Index cumulative chunk offsets in Blood and deduplicate simultaneous frame reads within one authorized cache. Add transfer budgets and a machine-readable cost preview. | One cold frame fetch per simultaneous identical miss. Verified failures reach every waiter. Unrelated tasks never see cached bytes outside their grants. Preserve dense build throughput. |
+| Assets | Version task inputs alongside the project. Expand nested libraries, UDIM tiles, frame sequences, renderer options and cache dependencies. Separate declared, observed and unresolved inputs. | A full and disconnected partial render agree for every frame of a short test sequence. A missing texture or late cache frame fails readiness. Omitted assets survive edits and promotion. |
+| Tooling | Add native range edits from an immutable base, recovery after truncation and a bounded local spool. | Measure one changed vertex and one 4 KiB in-place patch separately. Report all reads, writes, local bytes and restore equality. Preserve integrity checks and fail on a changed base. |
 
 ### 1. Qualify storage and recovery
 

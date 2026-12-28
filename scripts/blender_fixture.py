@@ -212,7 +212,8 @@ def backend(root, gateway):
     store.mkdir()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{sock.getsockname()[1]}"
+        host, port = sock.getsockname()
+        address = f"{host}:{port}"
     endpoint = f"http://{address}"
     access, secret = "astra-lab", secrets.token_hex(24)
     version = subprocess.check_output(
@@ -225,6 +226,15 @@ def backend(root, gateway):
         stderr=subprocess.DEVNULL,
     )
     try:
+        deadline = time.monotonic() + 30
+        while True:
+            require(server.poll() is None, f"gateway exited with code {server.returncode}")
+            try:
+                with socket.create_connection((host, port), timeout=1):
+                    break
+            except OSError:
+                require(time.monotonic() < deadline, "gateway did not start within 30 seconds")
+                time.sleep(0.1)
         client = boto3.Session(
             aws_access_key_id=access, aws_secret_access_key=secret, region_name="us-east-1"
         ).client(

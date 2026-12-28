@@ -32,7 +32,7 @@ docs=$("$d" apply "$work/docs/ops.json" -b docs --base "$base" -m "publish guide
 "$d" summary "$docs"
 ```
 
-Both agents can work concurrently. The coordinator reviews a pinned result. This example merges only the two generated proposals. A real coordinator should require its tests and review policy to pass first.
+Both agents can work concurrently. The coordinator reviews a pinned result. This example merges only the two generated proposals. Stage the proposals on a review branch and test the combined result before making it visible on main. The [incompatible client and server example](REVIEW.md) shows why individual tests can miss a failure.
 
 ```sh
 cat > "$work/review.json" <<JSON
@@ -41,8 +41,16 @@ cat > "$work/review.json" <<JSON
   {"id":"$docs","paths":["guide"]}
 ]}
 JSON
-"$d" integrate "$work/review.json" --base "$base" --dry-run
-tip=$("$d" integrate "$work/review.json" --base "$base")
+"$d" fork "$base" review
+"$d" integrate "$work/review.json" --base "$base" -b review --dry-run
+tip=$("$d" integrate "$work/review.json" --base "$base" -b review)
+"$d" checkout "$tip" "$work/test"
+cmp "$work/test/version" "$work/api/value"
+cmp "$work/test/guide/api" "$work/docs/page"
+test "$("$d" head main)" = "$base"
+"$d" promote "$tip" --base "$base" --dry-run
+"$d" promote "$tip" --base "$base"
+test "$("$d" head main)" = "$tip"
 "$d" changes main --since "$base"
 "$d" log main -n 2 --json
 "$d" verify "$tip" --history
@@ -67,6 +75,16 @@ Preview returns `status`, `base`, the proposal count and the net changes on succ
 For a proposal based on older history, use `merge REV --base ID --allow-path PATH`. Repeat the path flag for multiple grants and pass the same flags for preview and publication. Any change outside the allowed paths rejects the whole proposal with status `outside-scope`. Omitting the flag permits all paths. Use the reviewed commit ID for `REV`.
 
 Run `python3 scripts/agents_demo.py ./drift --agents 64` to compare independent integrations against a single reviewed batch. Eight parallel workers create sparse workspaces and race for the destination. The example checks acknowledged commits and resumable change pages, compares the two trees, verifies history, and compiles and runs the generated C project.
+
+## Publish an exact tested ID
+
+`promote ID --base BASE [-b BRANCH] [--dry-run]` moves an existing branch to the named immutable candidate. A branch name in place of the candidate is invalid. The old head must equal BASE and appear strictly earlier on the candidate’s first-parent chain. This preserves the meaning of outstanding `changes` cursors. A moved staging branch cannot change the approved bytes. Only a single conditional 64-byte branch write is needed.
+
+A preview returns JSON with `base`, `candidate`, `status` and `verified_commits` on success. The actual command repeats the checks and prints the approved ID. Stale heads, unchanged candidates and incompatible ancestry return status 3. A promotion with an uncertain acknowledgement reports its candidate. Resolve the branch and inspect its first-parent history before deciding whether it still needs to be promoted.
+
+The origin must provide the base descriptor and the newly traversed candidate snapshots, including second parents, until traversal reaches the base. The base payload and earlier history are assumed to be retained. A full `verify ID --history` is the stronger check. Promotion has no policy engine. Only a trusted reviewer should have write access to the destination. Keep the tested ID and its evidence outside the worker’s workspace.
+
+Run `python3 scripts/exploration_fixture.py ./drift --compare` for 25 rounds of four alternatives. It checks rejected alternatives, compares the approved history in two stores and restores it offline.
 
 ## Decide whether to publish
 

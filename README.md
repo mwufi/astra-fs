@@ -1,17 +1,18 @@
 # Astra FS
 
-**Branchable workspaces for coding agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
+**Branchable workspaces for agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
 
-Astra FS 0.3.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
+Astra FS 0.4.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
-[Agent workflow](docs/WORKFLOWS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
+[Research](docs/RESEARCH.md) · [Agent workflow](docs/WORKFLOWS.md) · [Combined review](docs/REVIEW.md) · [Blender and large assets](docs/ASSETS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
 
 | When you want to… | Start here |
 | --- | --- |
 | Give several agents a common base | Pin `head main`, then `fork ID NAME` per agent. Each branch has its own conditional updates. |
 | Change several files in one operation | Use [`apply`](docs/APPLY.md) with a versioned manifest or the [stdio MCP server](docs/MCP.md) with a branch and optional subtree. |
-| Approve the proposed changes | Run `diff`, review exact IDs with path grants, then [publish a group](docs/WORKFLOWS.md) with `integrate`. |
+| Approve the proposed changes | Stage exact IDs with path grants using `integrate`, [test the combined tree](docs/REVIEW.md), then run `promote ID --base ID`. |
 | Work in a shell, editor or compiler | Use a [pinned Linux mount](docs/STREAM.md) or `checkout REV DIR --only PATH`. |
+| Open an asset in Blender | Discover linked inputs on a pinned mount, then [export the selected files and test offline](docs/ASSETS.md). |
 | Catch up after being offline | Page through `changes REV --since ID` and inspect the net changes. |
 | Validate and preserve the result | Use `verify REV --history`, `mirror REV DEST` and `audit --inventory`. |
 
@@ -20,7 +21,7 @@ Astra FS 0.3.0 uses the `drift` CLI and DriftFS v1 storage format. The native cl
 The tested configuration is x86-64 Linux with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
 
 ```sh
-# From the root of the 0.3.0 source checkout
+# From the root of the 0.4.0 source checkout
 blood --version
 blood check
 blood test --release --engine native
@@ -46,7 +47,7 @@ Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptograph
 | read.blood, stream.blood, perm.blood | Verified sparse reads, persistent pipe reader, checkout by pack, Linux file modes |
 | apply.blood, history.blood | Ordered operations, path review, three-way merges and atomic integration |
 | changes.blood, inspect.blood | First-parent change cursors and machine-readable metadata |
-| audit.blood, mirror.blood | Reachability, full-history validation and verified copies |
+| audit.blood, mirror.blood | Reachability, full-history validation, exact promotion and verified copies |
 | store/*.blood | Local object operations, durable ref replacement, process transport |
 | engine_tests.blood | End-to-end native test with a fork, a stale edit and a restore |
 | store/s3_bridge.py | Optional S3 SDK worker and conditional branch updates |
@@ -77,9 +78,13 @@ code=$("$d" replace engine/version "$work/code-edit" -b renderer --base "$base")
 art=$("$d" replace assets/sky "$work/art-edit" -b art --base "$base")
 "$d" diff "$base" "$code"
 "$d" diff "$base" "$art"
-first=$("$d" merge "$code" --base "$base" --allow-path engine)
-second=$("$d" merge "$art" --base "$first" --allow-path assets)
-"$d" verify "$second"
+"$d" fork "$base" review
+first=$("$d" merge "$code" -b review --base "$base" --allow-path engine)
+second=$("$d" merge "$art" -b review --base "$first" --allow-path assets)
+"$d" verify "$second" --history
+test "$("$d" cat "$second" engine/version)" = v2
+test "$("$d" cat "$second" assets/sky)" = dusk
+"$d" promote "$second" --base "$base"
 "$d" --stats checkout main "$work/build"
 "$d" --stats checkout main "$work/build-again"
 "$d" cat "$second" assets/sky --offset 0 --length 4
@@ -90,6 +95,7 @@ printf '\nWorkspace retained in %s\n' "$work"
 - **A full push captures every file, including hidden files, credentials and .git.** Use a clean export and stop concurrent changes. Capture uses bounded reads of up to 32 MiB and checks each open file for changes during the read. There is no atomic snapshot of a changing source directory. Keep the store, cache and checkout in separate trusted directories.
 - To update a full checkout, pass its original commit ID to `push DIR --base ID`. Never push a partial checkout as a complete tree. Omitted paths become deletions. Use `replace PATH FILE --base ID` for an existing regular file. It preserves that path's mode. For a sparse workspace, [apply only the edited paths](docs/APPLY.md).
 - `checkout REV NEWDIR --only engine --only assets/sky` extracts selected paths. The target must be absent. `prefetch REV --metadata` warms the index. Use `prefetch REV --only engine` to warm the packs covering those paths. The [disk cache](docs/CACHE.md) accepts an optional `DRIFT_CACHE_BYTES` budget. Inspect it with `cache` and trim with `cache --limit BYTES`.
+- `promote ID --base ID` requires an existing branch still at its expected head and a full candidate ID descended along first parents. Review and test the exact ID before promotion. Each newly traversed snapshot is verified at the origin up to the old base. Use `verify ID --history` to check older data too.
 - `merge` combines disjoint file changes and equal edits. It rejects divergent changes to a path, unrelated histories and ambiguous merge bases. Use `--dry-run` for JSON conflict details and repeat `--allow-path` to restrict the incoming changes. Merge works at path granularity. `revert REV --base ID` appends a commit restoring a previous tree.
 - Exit status 3 means conflict. Re-read the head and review competing changes. A failed final update can leave a valid unpublished commit. If you receive a candidate ID after a lost response, inspect `head BRANCH` and `log BRANCH` before retrying.
 - `--stats` emits JSON on stderr. Counts represent successful logical object operations. They exclude failed lookups, SDK retries, transport details and the S3 adapter's conditional-write validator read.
@@ -98,7 +104,7 @@ printf '\nWorkspace retained in %s\n' "$work"
 
 A branch resolves to an immutable commit. Its sorted index maps the first path of each compressed metadata page to that page's digest. Each file records chunks with a pack digest, offset and length. A pack targets 4 MiB, so 1,024 distinct 4 KiB files can share one object. A larger chunk occupies a pack on its own. Deduplication uses content-defined boundaries with a 256 KiB minimum, 2 MiB normalization point and 16 MiB maximum. The last chunk can be short.
 
-A small read within a large chunk can fetch and verify only the covering 128 KiB frames. Full checkout groups writes by pack and visits each referenced pack once. A fork needs no data copy. Publication writes packs, changed pages and a commit before conditionally replacing the branch head. See [the format and failure modes](docs/FORMAT.md) for exact keys and encodings.
+A small read within a large chunk can fetch and verify only the covering 128 KiB frames. Full checkout groups writes by pack and visits each referenced pack once. Sparse checkout uses the page directory to skip unrelated metadata, coalesces adjacent ranges and counts repeated locators once when choosing a full pack. A fork needs no data copy. Publication writes packs, changed pages and a commit before conditionally replacing the branch head. See [the format and failure modes](docs/FORMAT.md) for exact keys and encodings.
 
 ## Optional S3 access
 

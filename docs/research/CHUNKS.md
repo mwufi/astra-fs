@@ -2,7 +2,7 @@
 
 **Keep the v1 chunk boundaries. Plan reads in verified frames and record writes as changed byte ranges.** A Blender task might open a scene, inspect one texture and skip thousands of sibling assets. An agent reading a header needs fewer bytes still. If the application scans or rewrites the entire scene, measure that separately. Storage chunking cannot infer which bytes describe a mesh.
 
-## What an agent can do in 0.3.0
+## What an agent can do in 0.4.0
 
 | Need | Existing interface | Transfer behavior |
 | --- | --- | --- |
@@ -37,12 +37,12 @@ Prefetch saved three requests at 6.9× the bytes for sparse probes. For the comp
 
 ### 1. Share one range planner across readers and checkout
 
-The [v1 format](../FORMAT.md) uses Gear chunks from 256 KiB to 16 MiB with a 2 MiB normalization point, a 4 MiB pack target and 128 KiB verification frames relative to each chunk. The following examples are predictions from code inspection, excluding metadata and kernel readahead.
+The [v1 format](../FORMAT.md) uses Gear chunks from 256 KiB to 16 MiB with a 2 MiB normalization point, a 4 MiB pack target and 128 KiB verification frames relative to each chunk. The [0.3 and 0.4 measurements](../ASSETS.md) confirmed both costs below. The examples describe the original behavior, excluding metadata and kernel readahead.
 
-- [The mount](../../bridges/mount.py) rounds small requests to file-aligned 128 KiB buffers. [Blood](../../read.blood) rounds again to chunk-relative frames for small reads. Inside a large chunk starting one byte off the frame grid, a 4 KiB probe wholly within one frame can pull two full frames cold. Pass exact offsets to Blood and cache verified frames by store and digest.
-- [Partial checkout](../../read.blood) switches to a whole pack when it needs multiple pieces. Two adjacent 4 KiB files in a 4 MiB pack can cost 512× the selected bytes. Combine them into a single 8 KiB fetch and verify each chunk separately.
+- The 0.3 mount rounded small requests to file-aligned 128 KiB buffers. [Blood](../../read.blood) rounds again to chunk-relative frames for small reads. Inside a large chunk starting one byte off the frame grid, a 4 KiB probe wholly within one frame can pull two full frames cold. Pass exact offsets to Blood and cache verified frames by store and digest.
+- Partial checkout in 0.3 switched to a whole pack when it needs multiple pieces. Two adjacent 4 KiB files in a 4 MiB pack can cost 512× the selected bytes. Combine them into a single 8 KiB fetch and verify each chunk separately.
 
-Index cumulative chunk offsets for binary search. Group misses by pack and merge overlapping or adjacent ranges. Bridge a gap only within an explicit extra-byte budget when estimated transfer time for the gap is below the request latency saved. Discard unverified gap bytes. Install a full pack only after checking its complete hash. Preserve the [pinned reader’s failure semantics](../STREAM.md) and keep dense prefetch optional.
+[The current adapter](../../bridges/mount.py) uses chunk-relative buffers and indexes cumulative chunk offsets for binary search. [The checkout planner](../../read.blood) coalesces adjacent and overlapping spans. For the next step, share planning across simultaneous reads. Group misses by pack and merge overlapping or adjacent ranges. Bridge a gap only within an explicit extra-byte budget when estimated transfer time for the gap is below the request latency saved. Discard unverified gap bytes. Install a full pack only after checking its complete hash. Preserve the [pinned reader’s failure semantics](../STREAM.md) and keep dense prefetch optional.
 
 ### 2. Make a small write cheap through publication
 

@@ -42,7 +42,7 @@ Each operation requires `op` and `path`. The only additional fields allowed are 
 | `rename` | `to` | Move a file, link or entire directory to an absent destination. |
 | `delete` | None | Remove a file, link or empty directory. Remove children explicitly first. |
 
-Use relative, slash-separated UTF-8 paths. The root, empty components, NUL, dot and parent components are invalid for `path`, `to` and `source`. Limit each component to 255 UTF-8 bytes and each relative path or link target to 4,095 bytes. Directory moves must leave room for every descendant. Keep the checkout destination short because Linux also counts that prefix when opening a full path.
+Use relative, slash-separated UTF-8 paths. The root, empty components, NUL, dot and parent components are invalid for `path`, `to` and `source`. Limit each component to 255 UTF-8 bytes and each relative path or link target to 4,095 bytes. Directory moves must leave room for every descendant. For extraction, the destination must itself fit a Linux system call. When its prefix makes a child path exceed that limit, the native client opens a parent directory and continues through its descriptor under `/proc/self/fd`. Tools using full paths may still require a shorter prefix.
 
 Workspace operations never traverse links. Modes are decimal JSON integers from 0 through 511. New files default to 420 (0644), directories to 493 (0755). Replacing a file preserves its mode unless specified. File contents and modification time come from the source.
 

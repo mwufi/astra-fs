@@ -2,6 +2,8 @@
 
 **Start with a pinned mount for discovery.** A lighting agent may need a shot, two linked libraries and a few textures. A thumbnail agent may only read the start of one file. Let Blender see the authorized directory tree, fetch verified ranges on demand, then use measured dependencies to warm or export the files for a specific job.
 
+See [the measured reads, saves and offline render](../ASSETS.md) for the generated Blender 5.3.1 fixtures.
+
 ## What Blender reads
 
 These findings describe Blender 5.2.0 source. They do not predict a byte count for a particular scene.
@@ -30,7 +32,7 @@ python3 -I -B tests/blender_inputs.py
 
 `paths` includes the entry, present relative libraries and ordinary external image files. Inspect `dependencies` and `issues` before using them. An indirect library’s `linked_from` identifies its parent. Blender rebases its file path to the entry, while a texture’s `owner` gives the library used to resolve `//`. The optional `claimed_commit` records the operator’s pin without validating it.
 
-Exit 3 signals review, including missing files, escapes, ambiguous paths and unsupported sequences, tiles or multiview images. Exit 1 signals an entry or load error. Exit 0 means the scan raised no flags. `offline_verified` is always false. The [generated test](../../tests/blender_inputs.py) reopens a relocated subset with nested libraries and a packed image. Rendering, cache coverage and dynamic dependencies still need separate checks.
+Exit 3 signals review, including missing files, escapes, ambiguous paths and unsupported sequences, tiles or multiview images. Exit 1 signals an entry or load error. Exit 0 means the scan raised no flags. `offline_verified` is always false. The [generated test](../../tests/blender_inputs.py) reopens a relocated subset with nested libraries and a packed image. The [render regression](../../tests/blender_render.py) verifies one scene with a linked model and external texture after the store is detached. Other projects, caches and dynamic dependencies still need their own checks.
 
 ## Proposed dependency manifest
 

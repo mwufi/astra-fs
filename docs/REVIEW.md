@@ -1,6 +1,6 @@
 # Test the combined workspace before publication
 
-Two proposals can pass independently and still disagree on an interface. The engine can detect a conflicting path, a stale base or a damaged pack. It cannot infer an application contract. Use a staging store and run the contract tests on the exact combined commit. Only the trusted coordinator needs permission to advance the release store.
+Two proposals can pass independently and still disagree on an interface. The engine can detect a conflicting path, a stale base or a damaged pack. It cannot infer an application contract. Stage changes and run the contract tests on the exact combined commit. The [single-store workflow](WORKFLOWS.md#publish-an-exact-tested-id) uses `promote` for this. The example below also exercises an independent release store. Only the trusted coordinator needs permission to advance the release store.
 
 In this example the server initially speaks v1. The client accepts v1, v2 and v3. One agent upgrades the server to v2. Another removes everything except v1 from the client. Each change works against the original files. The agents edit different paths, so the filesystem preview is clean. Putting their changes together breaks the client.
 
@@ -84,6 +84,9 @@ test "$(release_cli head already-moved)" = "$advanced"
 # Even if the staging branch moves, publish only the ID that passed.
 staging_cli replace client "$w/src/client" -b second-review --base "$approved" >/dev/null
 test "$(staging_cli head second-review)" != "$approved"
+staging_cli promote "$approved" --base "$base" --dry-run
+staging_cli promote "$approved" --base "$base"
+test "$(staging_cli head main)" = "$approved"
 staging_cli mirror "$approved" "$release_store" --base "$base"
 test "$(release_cli head main)" = "$approved"
 release_cli verify main --history
@@ -100,4 +103,4 @@ echo "Only the tested commit reached main. The cold restore matched both files."
 3. Pass a checkout of the pinned candidate to a separate sandbox without storage credentials. Execute tests there. Record the pinned base, candidate, test version and outcome outside the checkout.
 4. Promote that exact ID only after approval. The destination must still be at the expected base. If it moved, rebuild and retest against the new base. If a response was lost, inspect the destination history before retrying.
 
-The example uses two stores because a verified `mirror` can carry the tested ID unchanged across stores. It copies and verifies the reachable history, so it can be expensive on large projects. Both stores are under the same user in the demo. Branch protection, credential separation and durable approval records require operational controls. A future in-store promotion command can avoid the extra copy.
+The example uses two stores because a verified `mirror` can carry the tested ID unchanged across stores. It copies and verifies the reachable history, so it can be expensive on large projects. Both stores are under the same user in the demo. Branch protection, credential separation and durable approval records require operational controls. In 0.4, use `promote` within one trusted store when no second copy is required. A mirror remains useful for an independent backup or for a destination with separate credentials.

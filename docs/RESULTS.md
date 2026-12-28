@@ -11,6 +11,8 @@
 | Environment | Ubuntu 24.04.4 LTS, Linux 7.0.0-44-generic, AMD EPYC, 4 shared vCPUs per guest |
 | Toolchain | Blood 0.0.25, generic release target, Clang 18.1.3, GCC 13.3.0, Python 3.12.3 |
 
+The [public source commit](https://github.com/mwufi/astra-fs/commit/fa3f8b77920d76253aa85329e9cd7e19c6fa72fa) has the identical Git tree as the tested local revision. Publication used GitHub’s no-reply identity. The original archive digest refers to the local revision.
+
 The [machine-readable report](benchmarks/boat.json) records the source archive digest, binary identity, peer results, counters and test totals. The evidence was added after the tested revision. The [lab guide](TEST-LAB.md) describes the controller and its guest limits.
 
 ## What passed
