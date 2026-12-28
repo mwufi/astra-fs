@@ -360,6 +360,10 @@ final class Workspace: ObservableObject {
 
     func showInFinder(pin: Bool = false, automatic: Bool? = nil) async {
         guard connected, !locked else { return }
+        if drive?.disconnecting == true {
+            notify("Wait for the Finder drive to finish ejecting before reopening it.")
+            return
+        }
         busy = pin ? "Preparing Finder shortcut…" : "Opening Finder…"
         defer { busy = nil }
         do {
@@ -462,6 +466,8 @@ final class Workspace: ObservableObject {
         bridge.stop()
         let deadline = ContinuousClock.now + .seconds(25)
         while bridge.process.isRunning, ContinuousClock.now < deadline {
+            if drive?.ejecting == true { busy = "Waiting for macOS to eject Astra FS…" }
+            if drive?.draining == true { busy = drive?.summary }
             if drive?.busy == true {
                 error = "Close files on Astra FS. The drive will eject when they’re closed."
                 return false
@@ -469,7 +475,11 @@ final class Workspace: ObservableObject {
             try? await Task.sleep(for: .milliseconds(100))
         }
         guard !bridge.process.isRunning else {
-            error = "Astra FS is still finishing saves. Try again in a moment."
+            if drive?.ejecting == true {
+                error = "macOS is still ejecting Astra FS. Close any documents, previews and Finder windows on the drive. Astra FS will stay open until ejection finishes."
+            } else {
+                error = "Astra FS is still finishing saves. Try again in a moment."
+            }
             return false
         }
         if volume === bridge { clearDrive() }
@@ -479,7 +489,7 @@ final class Workspace: ObservableObject {
     @discardableResult
     func unmount() async -> Bool {
         guard !locked else { return false }
-        busy = "Finishing drive saves…"
+        busy = "Ejecting Astra FS…"
         defer { busy = nil }
         return await ejectDrive()
     }

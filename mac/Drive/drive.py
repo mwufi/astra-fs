@@ -135,25 +135,27 @@ def serve(root, api, ref, personal, stop, report, parent):
         sync = Sync(fs)
         busy = False
         retry_at = 0.0
+        last = None
         try:
             volume.mount(point)
-            last = None
             sync.thread.start()
-            while volume.mounted():
+            while not volume.detached():
                 if parent != os.getppid():
                     stop.set()
                 now = time.monotonic()
                 if stop.is_set() and now >= retry_at:
                     try:
-                        volume.close()
-                        break
+                        if volume.poll_eject():
+                            break
+                        busy = False
                     except OSError as error:
                         if error.errno != errno.EBUSY:
                             raise
                         busy = True
                         retry_at = now + 2
+                ejecting = not busy and (stop.is_set() or not volume.mounted())
                 state = dict(fs.status(), path=str(point), ref=ref,
-                             retrying=sync.retrying, busy=busy)
+                             retrying=sync.retrying, busy=busy, ejecting=ejecting)
                 if state != last:
                     try:
                         report(state)
@@ -162,12 +164,16 @@ def serve(root, api, ref, personal, stop, report, parent):
                         pass
                     except BrokenPipeError:
                         stop.set()
-                if busy:
-                    time.sleep(0.4)
+                if busy or ejecting:
+                    time.sleep(0.4 if busy else 0.1)
                 else:
                     stop.wait(0.4)
         finally:
             volume.close()
+            if last is not None:
+                with contextlib.suppress(OSError):
+                    report(dict(fs.status(), path=str(point), ref=ref,
+                                retrying=sync.retrying, busy=False, ejecting=False, draining=True))
             clean = sync.finish()
         return clean
 

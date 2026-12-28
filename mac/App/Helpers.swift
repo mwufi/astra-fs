@@ -91,10 +91,16 @@ struct DriveStatus: Decodable, Sendable, Equatable {
     let conflicts: Int
     let retrying: Bool
     let busy: Bool
+    let ejecting: Bool?
+    let draining: Bool?
     let received: Int64
+
+    var disconnecting: Bool { busy || ejecting == true || draining == true }
 
     var summary: String {
         if busy { return "Close files to eject" }
+        if ejecting == true { return "Ejecting in macOS…" }
+        if draining == true { return pending > 0 ? "Finishing saves…" : "Disconnecting…" }
         if retrying { return pending > 0 ? "Retrying · \(pending) saved locally" : "Reconnecting…" }
         if pending > 0 { return "Syncing \(pending) \(pending == 1 ? "file" : "files")" }
         if conflicts > 0 { return "\(conflicts) conflict \(conflicts == 1 ? "copy" : "copies")" }

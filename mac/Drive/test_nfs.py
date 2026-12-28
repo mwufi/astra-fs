@@ -291,6 +291,62 @@ class ProtocolTests(unittest.TestCase):
                 nfs._record(right)
 
 
+class EjectTests(unittest.TestCase):
+    def setUp(self):
+        self.volume = nfs.Volume(MemoryFS(), True, browse=False)
+        self.volume._socket = Path("/unused/test-socket")
+        self.volume._fsid = 101
+        self.volume._source = b"</unused/test-socket>:/Astra FS"
+        self.connected = self.visible = True
+        self.volume._server = SimpleNamespace(connected=lambda: self.connected)
+        self.volume._own_mount = lambda: object() if self.visible else None
+
+    def test_eject_waits_for_kernel_and_single_process(self):
+        with patch.object(nfs.subprocess, "Popen") as command:
+            child = command.return_value
+            child.poll.return_value = None
+            self.assertFalse(self.volume.poll_eject())
+            self.visible = False
+            for _ in range(100):
+                self.assertFalse(self.volume.detached())
+                self.assertFalse(self.volume.poll_eject())
+            command.assert_called_once_with(
+                ("/sbin/umount", self.volume._source), **self.volume._command()
+            )
+            child.kill.assert_not_called()
+            child.terminate.assert_not_called()
+            child.poll.return_value = 0
+            self.assertFalse(self.volume.poll_eject())
+            self.connected = False
+            self.assertTrue(self.volume.poll_eject())
+            self.assertTrue(self.volume.detached())
+
+    def test_external_eject_does_not_interrupt_kernel_flush(self):
+        with patch.object(nfs.subprocess, "Popen") as command:
+            self.visible = False
+            self.assertFalse(self.volume.poll_eject())
+            self.assertFalse(self.volume.detached())
+            self.visible = True  # a busy file aborted the external eject
+            self.assertFalse(self.volume.detached())
+            self.visible = self.connected = False
+            self.assertTrue(self.volume.detached())
+            self.assertTrue(self.volume.poll_eject())
+            command.assert_not_called()
+
+    def test_busy_eject_keeps_service_for_retry(self):
+        with patch.object(nfs.subprocess, "Popen") as command:
+            command.return_value.poll.return_value = 1
+            self.assertFalse(self.volume.poll_eject())
+            with self.assertRaises(OSError) as busy:
+                self.volume.poll_eject()
+            self.assertEqual(busy.exception.errno, errno.EBUSY)
+            self.assertFalse(self.volume.detached())
+            self.assertFalse(self.volume.poll_eject())
+            self.assertEqual(command.call_count, 2)
+            self.visible = self.connected = False
+            self.assertTrue(self.volume.poll_eject())
+
+
 @unittest.skipUnless(LIVE, "Run with --mount on macOS for synthetic kernel tests")
 class NativeTests(unittest.TestCase):
     def setUp(self):
@@ -319,7 +375,7 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(name.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(name.parent.stat().st_mode), 0o700)
         entry = nfs._mountinfo(self.point)
-        self.assertEqual(entry.flags & 0x10001F, 0x1E)
+        self.assertEqual(entry.flags & 0x10001F, 0x10001E)
         self.assertEqual(entry.source.rsplit(b"/", 1)[1], b"Astra FS")
         self.assertEqual(entry.owner, os.getuid())
         disk = os.statvfs(v._staging)

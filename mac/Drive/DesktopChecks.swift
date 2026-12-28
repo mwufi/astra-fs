@@ -45,6 +45,24 @@ struct DriveChecks {
         guard await Task.detached(operation: { readLine() }).value == "history" else {
             throw AstraError("Expected history command")
         }
+        // Simulate an editor keeping a live file open across a quit request.
+        // A busy volume must keep serving its client, then detach after close.
+        let editor = try FileHandle(forReadingFrom: point.appendingPathComponent("Scenes/final.txt"))
+        guard !(await workspace.unmount()), workspace.drive?.busy == true,
+              workspace.drive?.disconnecting == true, workspace.mounted == point,
+              workspace.error?.contains("Close files") == true,
+              try editor.readToEnd() == Data("from agent".utf8) else {
+            try? editor.close()
+            throw AstraError("Busy eject lost an open file or misreported its state.")
+        }
+        workspace.error = nil
+        try editor.close()
+        try await waitFor(workspace, "Closing the file did not finish the pending eject.") {
+            workspace.mounted == nil && workspace.drive == nil
+        }
+        guard try await workspace.attachDrive() == point else {
+            throw AstraError("Eject changed the Finder Favorite location.")
+        }
         await workspace.changeBranch(commit: before)
         guard workspace.isPast, workspace.drive?.commit == before, workspace.drive?.writable == false,
               workspace.mounted == point, workspace.error == nil else {

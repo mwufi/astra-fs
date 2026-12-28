@@ -553,6 +553,10 @@ class _Server(socketserver.ThreadingUnixStreamServer):
         # socketserver's default traceback can include sensitive backend errors.
         pass
 
+    def connected(self):
+        with self.lock:
+            return bool(self.clients)
+
     def stop(self):
         self.shutdown()
         with self.lock:
@@ -623,12 +627,12 @@ def _private_dir(path):
 class Volume:
     """One unprivileged native mount. The app owns the underlying directory.
 
-    Set browse=False for a directly pinned desktop path. Darwin unconditionally
+    Default to a directly pinned desktop path. Darwin unconditionally
     uses "<socket>:/export" as the AF_LOCAL source, which Finder can mislabel
     as "<" under Locations. MNT_DONTBROWSE suppresses that duplicate entry.
     """
 
-    def __init__(self, fs, writable, *, readahead=0, browse=True):
+    def __init__(self, fs, writable, *, readahead=0, browse=False):
         if (
             not isinstance(writable, bool)
             or not isinstance(browse, bool)
@@ -641,6 +645,7 @@ class Volume:
         self.browse = browse
         self._server = self._socket = self._point = self._source = self._fsid = None
         self._staging = None
+        self._unmount = None
         self._lifecycle = threading.RLock()
 
     def _own_mount(self):
@@ -661,19 +666,19 @@ class Volume:
         with self._lifecycle:
             return self._own_mount() is not None
 
-    def _run(self, *argv):
+    def _command(self):
         env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self._socket.parent)}
+        return {
+            "env": env,
+            "cwd": self._socket.parent,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+
+    def _run(self, *argv):
         try:
-            return subprocess.run(
-                argv,
-                check=False,
-                env=env,
-                cwd=self._socket.parent,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=20,
-            ).returncode
+            return subprocess.run(argv, check=False, timeout=20, **self._command()).returncode
         except subprocess.TimeoutExpired:
             raise OSError(errno.ETIMEDOUT, "Drive command timed out") from None
 
@@ -732,17 +737,38 @@ class Volume:
                 self.close()
                 raise
 
+    def detached(self):
+        """An external eject can disappear from getfsstat before VFS_SYNC."""
+        with self._lifecycle:
+            if self._unmount is not None or self.mounted():
+                return False
+            return self._fsid is None or not self._server.connected()
+
+    def poll_eject(self):
+        """Start one normal eject. Keep serving the kernel until it finishes."""
+        with self._lifecycle:
+            if self._unmount is not None:
+                if self._unmount.poll() is None:
+                    return False
+                self._unmount = None
+                if self.mounted():
+                    raise OSError(errno.EBUSY, "Close open files before ejecting the Astra drive")
+            elif self.mounted():
+                # Address this session's unique socket, never a replacement
+                # volume at the same path. Do not kill a blocked system call.
+                self._unmount = subprocess.Popen(
+                    ("/sbin/umount", self._source), **self._command()
+                )
+                return False
+            return self.detached()
+
     def close(self) -> None:
         """Leave a busy mount running, so the user can close files and retry."""
         with self._lifecycle:
             if self._socket is None:
                 return
-            if self.mounted():
-                # Match the session's unique source rather than a reusable
-                # directory that could already host a replacement mount.
-                self._run("/sbin/umount", self._source)
-                if self.mounted():
-                    raise OSError(errno.EBUSY, "Close open files before ejecting the Astra drive")
+            while not self.poll_eject():
+                time.sleep(0.05)
             if self._server is not None:
                 if self._thread.ident is None:
                     self._server.server_close()
