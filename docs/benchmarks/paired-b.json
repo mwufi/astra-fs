@@ -1,0 +1,600 @@
+{
+  "hashes": {
+    "baseline": "faf8fe226cd27ec03233529d1f824a524e7f28eb5a61213f9fca6d460538de15",
+    "release": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c"
+  },
+  "headers": 2048,
+  "cache": "empty then warm application cache, new output, OS cache untouched",
+  "timing": "fresh native process through completed local checkout, verification and compilation excluded",
+  "order": "alternating the starting executable for each trial",
+  "runs": [
+    {
+      "trial": 1,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 54.339,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 44.066,
+        "run_ms": 0.51,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 1,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 44.913,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 53.294,
+        "run_ms": 0.704,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 1,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 46.468,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 38.051,
+        "run_ms": 0.857,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 1,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 46.719,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 38.669,
+        "run_ms": 0.787,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 51.541,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 47.985,
+        "run_ms": 0.789,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 46.184,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 48.446,
+        "run_ms": 0.759,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 59.975,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 47.794,
+        "run_ms": 0.85,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 58.159,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 59.572,
+        "run_ms": 1.618,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 63.632,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 44.296,
+        "run_ms": 0.671,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 58.114,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 47.067,
+        "run_ms": 0.983,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 54.392,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 51.23,
+        "run_ms": 1.319,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 54.737,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 49.379,
+        "run_ms": 0.776,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 63.961,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 53.354,
+        "run_ms": 1.136,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 51.85,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 65.372,
+        "run_ms": 1.566,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 55.129,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 55.092,
+        "run_ms": 0.997,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 46.828,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 43.377,
+        "run_ms": 0.825,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 52.013,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 59.485,
+        "run_ms": 1.003,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 44.21,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 50.649,
+        "run_ms": 0.737,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 66.643,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 46.392,
+        "run_ms": 0.724,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 55.928,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 51.51,
+        "run_ms": 0.717,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 57.634,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 50.956,
+        "run_ms": 1.455,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 54.037,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 53.932,
+        "run_ms": 1.113,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 62.496,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 57.742,
+        "run_ms": 1.34,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 54.813,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 52.658,
+        "run_ms": 1.05,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 7,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 55.417,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 55.337,
+        "run_ms": 1.695,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 7,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 43.987,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 47.118,
+        "run_ms": 0.72,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 7,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 54.405,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 52.754,
+        "run_ms": 0.993,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 7,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 47.911,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 48.475,
+        "run_ms": 0.893,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 8,
+      "client": "release",
+      "cache": "cold",
+      "checkout": {
+        "ms": 61.928,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 48.42,
+        "run_ms": 1.002,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 8,
+      "client": "release",
+      "cache": "warm",
+      "checkout": {
+        "ms": 49.131,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 41.287,
+        "run_ms": 0.652,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 8,
+      "client": "baseline",
+      "cache": "cold",
+      "checkout": {
+        "ms": 61.166,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 46.346,
+        "run_ms": 0.995,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 8,
+      "client": "baseline",
+      "cache": "warm",
+      "checkout": {
+        "ms": 45.21,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 56.732,
+        "run_ms": 0.942,
+        "output": "2154794671"
+      }
+    }
+  ],
+  "median_checkout_ms": {
+    "baseline": {
+      "cold": 57.696,
+      "warm": 46.019
+    },
+    "release": {
+      "cold": 56.02,
+      "warm": 50.49
+    }
+  },
+  "revision": "c657f0d6db82e03f42d6ddc116da4e87de3037db",
+  "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c"
+}

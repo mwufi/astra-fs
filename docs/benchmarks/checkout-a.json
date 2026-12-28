@@ -1,0 +1,469 @@
+{
+  "workload": "Local directory backend, same Blood snapshot, empty then reused application cache. No OS cache flush. Times include CLI startup and writing a new tree. Verification and build times are separate.",
+  "platform": "Linux x86_64",
+  "python": "3.12.3",
+  "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "headers": 2048,
+  "seed": 1228,
+  "header_bytes": 4096,
+  "runs": [
+    {
+      "trial": 1,
+      "client": "blood",
+      "cache": "cold",
+      "checkout": {
+        "ms": 66.064,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 46.404,
+        "run_ms": 0.841,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 1,
+      "client": "blood",
+      "cache": "warm",
+      "checkout": {
+        "ms": 53.255,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 69.455,
+        "run_ms": 2.711,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 1,
+      "client": "reference",
+      "cache": "cold",
+      "checkout": {
+        "ms": 239.068,
+        "commits_gets": 1,
+        "get_bytes": 8539292,
+        "gets": 15,
+        "packs_gets": 3,
+        "pages_gets": 10,
+        "ranges": 0,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 72.505,
+        "run_ms": 1.505,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 1,
+      "client": "reference",
+      "cache": "warm",
+      "checkout": {
+        "ms": 238.508,
+        "get_bytes": 64,
+        "gets": 1,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 75.94,
+        "run_ms": 1.57,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "reference",
+      "cache": "cold",
+      "checkout": {
+        "ms": 227.384,
+        "commits_gets": 1,
+        "get_bytes": 8539292,
+        "gets": 15,
+        "packs_gets": 3,
+        "pages_gets": 10,
+        "ranges": 0,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 69.993,
+        "run_ms": 1.344,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "reference",
+      "cache": "warm",
+      "checkout": {
+        "ms": 228.619,
+        "get_bytes": 64,
+        "gets": 1,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 75.075,
+        "run_ms": 1.514,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "blood",
+      "cache": "cold",
+      "checkout": {
+        "ms": 87.867,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 62.833,
+        "run_ms": 1.418,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 2,
+      "client": "blood",
+      "cache": "warm",
+      "checkout": {
+        "ms": 63.858,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 79.597,
+        "run_ms": 1.701,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "blood",
+      "cache": "cold",
+      "checkout": {
+        "ms": 88.784,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 73.775,
+        "run_ms": 1.686,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "blood",
+      "cache": "warm",
+      "checkout": {
+        "ms": 61.239,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 65.627,
+        "run_ms": 1.587,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "reference",
+      "cache": "cold",
+      "checkout": {
+        "ms": 221.423,
+        "commits_gets": 1,
+        "get_bytes": 8539292,
+        "gets": 15,
+        "packs_gets": 3,
+        "pages_gets": 10,
+        "ranges": 0,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 71.83,
+        "run_ms": 1.198,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 3,
+      "client": "reference",
+      "cache": "warm",
+      "checkout": {
+        "ms": 192.906,
+        "get_bytes": 64,
+        "gets": 1,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 78.632,
+        "run_ms": 1.408,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "reference",
+      "cache": "cold",
+      "checkout": {
+        "ms": 246.439,
+        "commits_gets": 1,
+        "get_bytes": 8539292,
+        "gets": 15,
+        "packs_gets": 3,
+        "pages_gets": 10,
+        "ranges": 0,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 70.368,
+        "run_ms": 1.563,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "reference",
+      "cache": "warm",
+      "checkout": {
+        "ms": 219.697,
+        "get_bytes": 64,
+        "gets": 1,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 69.963,
+        "run_ms": 1.601,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "blood",
+      "cache": "cold",
+      "checkout": {
+        "ms": 98.431,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 74.73,
+        "run_ms": 1.316,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 4,
+      "client": "blood",
+      "cache": "warm",
+      "checkout": {
+        "ms": 70.053,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 65.38,
+        "run_ms": 1.232,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "blood",
+      "cache": "cold",
+      "checkout": {
+        "ms": 103.377,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 64.079,
+        "run_ms": 1.153,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "blood",
+      "cache": "warm",
+      "checkout": {
+        "ms": 70.354,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 66.465,
+        "run_ms": 1.243,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "reference",
+      "cache": "cold",
+      "checkout": {
+        "ms": 241.317,
+        "commits_gets": 1,
+        "get_bytes": 8539292,
+        "gets": 15,
+        "packs_gets": 3,
+        "pages_gets": 10,
+        "ranges": 0,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 68.323,
+        "run_ms": 1.568,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 5,
+      "client": "reference",
+      "cache": "warm",
+      "checkout": {
+        "ms": 207.211,
+        "get_bytes": 64,
+        "gets": 1,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 65.732,
+        "run_ms": 1.395,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "reference",
+      "cache": "cold",
+      "checkout": {
+        "ms": 237.688,
+        "commits_gets": 1,
+        "get_bytes": 8539292,
+        "gets": 15,
+        "packs_gets": 3,
+        "pages_gets": 10,
+        "ranges": 0,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 67.768,
+        "run_ms": 1.724,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "reference",
+      "cache": "warm",
+      "checkout": {
+        "ms": 242.775,
+        "get_bytes": 64,
+        "gets": 1,
+        "refs_gets": 1
+      },
+      "build": {
+        "compile_ms": 64.853,
+        "run_ms": 1.184,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "blood",
+      "cache": "cold",
+      "checkout": {
+        "ms": 102.09,
+        "gets": 15,
+        "get_bytes": 8539292,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "build": {
+        "compile_ms": 69.906,
+        "run_ms": 1.347,
+        "output": "2154794671"
+      }
+    },
+    {
+      "trial": 6,
+      "client": "blood",
+      "cache": "warm",
+      "checkout": {
+        "ms": 79.325,
+        "gets": 1,
+        "get_bytes": 64,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 14
+      },
+      "build": {
+        "compile_ms": 74.754,
+        "run_ms": 1.392,
+        "output": "2154794671"
+      }
+    }
+  ],
+  "push": {
+    "ms": 82.557,
+    "gets": 0,
+    "get_bytes": 0,
+    "puts": 15,
+    "put_bytes": 8539292,
+    "cache_hits": 0
+  },
+  "objects": {
+    "packs": 3,
+    "pages": 10,
+    "commits": 1,
+    "refs": 1
+  },
+  "median_checkout_ms": {
+    "blood": {
+      "cold": 93.608,
+      "warm": 66.956
+    },
+    "reference": {
+      "cold": 238.378,
+      "warm": 224.158
+    }
+  },
+  "revision": "c657f0d6db82e03f42d6ddc116da4e87de3037db",
+  "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c"
+}

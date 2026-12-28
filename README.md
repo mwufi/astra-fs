@@ -4,7 +4,7 @@
 
 Astra FS 0.3.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
-[Agent workflow](docs/WORKFLOWS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Roadmap](docs/ROADMAP.md)
+[Agent workflow](docs/WORKFLOWS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
 
 | When you want to… | Start here |
 | --- | --- |

@@ -1,0 +1,473 @@
+{
+  "revision": "c657f0d6db82e03f42d6ddc116da4e87de3037db",
+  "archive_sha256": "e8b7bc9e6b7d1d2459de317de4a31d5a61ae6b526229eff4ccc69d5b4edc3240",
+  "passed": true,
+  "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c",
+  "peers": [
+    {
+      "peer": "a",
+      "base": "7af67b4302a8b8a90f05c9030aea026f81a0e9f687b32ce8924dedc0673501d3",
+      "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "d0bc4b0b76b3dd93e8f5ab2ab503dd860661e534d4e6fc40241117090748f516",
+      "main": "e54d1ee187dcefa49f82e1fb9073421edd7d2051285bd8538c61ffede999d272",
+      "rescue": "fe4b13aa963d2f2528d67eb2f7fb0e340a0e168f4d58efedb4a3b62a6dff6666",
+      "integrated": "63cf8b1fe43f4466ccbce02f7cf3bf0bb027f514e14fa64269b728137af62659"
+    },
+    {
+      "peer": "b",
+      "base": "7af67b4302a8b8a90f05c9030aea026f81a0e9f687b32ce8924dedc0673501d3",
+      "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "d0bc4b0b76b3dd93e8f5ab2ab503dd860661e534d4e6fc40241117090748f516",
+      "main": "e54d1ee187dcefa49f82e1fb9073421edd7d2051285bd8538c61ffede999d272",
+      "rescue": "fe4b13aa963d2f2528d67eb2f7fb0e340a0e168f4d58efedb4a3b62a6dff6666",
+      "integrated": "63cf8b1fe43f4466ccbce02f7cf3bf0bb027f514e14fa64269b728137af62659"
+    }
+  ],
+  "toolchain": {
+    "blood": "0.0.25",
+    "clang": "18.1.3",
+    "gcc": "13.3.0",
+    "python": "3.12.3",
+    "target": "x86_64 Linux",
+    "kernel": "7.0.0-44-generic",
+    "cpu": "AMD EPYC",
+    "gateway": "VersityGW 1.12.0 POSIX backend"
+  },
+  "package_sha256": "6a7d2bff008f001ebd827c1306b792fcb31a94d596418549fa454c1efdabbcff",
+  "native_test_modes": [
+    "release",
+    "release --asan",
+    "release --ubsan",
+    "release --guard"
+  ],
+  "baseline": {
+    "revision": "754f8f58490f74b94b77578696c516031bc3bbf7",
+    "peers": [
+      {
+        "peer": "a",
+        "base": "1a16a1c99d9910bb27825443930efaed5500adffb9c29054ee2ec4e9f1039ee7",
+        "binary_sha256": "faf8fe226cd27ec03233529d1f824a524e7f28eb5a61213f9fca6d460538de15",
+        "winner": "a",
+        "race_status": 0,
+        "winning_commit": "eaf208ffc0a365f0d2269390f5404a6adb14664d271fdfa65ea5c9544fe2aa3a",
+        "main": "99509b1f0eaa5a26407d14115ac72247af3e1fd6166dc0b650abc56085adba96",
+        "rescue": "6cbaa1c4fabbb55216e008e01ec800c87caeca4f9d056015bbe545a6dbe23cdc"
+      },
+      {
+        "peer": "b",
+        "base": "1a16a1c99d9910bb27825443930efaed5500adffb9c29054ee2ec4e9f1039ee7",
+        "binary_sha256": "faf8fe226cd27ec03233529d1f824a524e7f28eb5a61213f9fca6d460538de15",
+        "winner": "a",
+        "race_status": 3,
+        "winning_commit": "eaf208ffc0a365f0d2269390f5404a6adb14664d271fdfa65ea5c9544fe2aa3a",
+        "main": "99509b1f0eaa5a26407d14115ac72247af3e1fd6166dc0b650abc56085adba96",
+        "rescue": "6cbaa1c4fabbb55216e008e01ec800c87caeca4f9d056015bbe545a6dbe23cdc"
+      }
+    ],
+    "a": {
+      "native_tests": 19,
+      "python_tests": 13,
+      "checkout_runs": 24,
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 93.151,
+          "warm": 75.811
+        },
+        "reference": {
+          "cold": 262.666,
+          "warm": 229.876
+        }
+      }
+    },
+    "b": {
+      "native_tests": 19,
+      "python_tests": 13,
+      "checkout_runs": 24,
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 48.024,
+          "warm": 41.032
+        },
+        "reference": {
+          "cold": 142.57,
+          "warm": 130.658
+        }
+      }
+    }
+  },
+  "reports": {
+    "a": {
+      "native_tests": 21,
+      "python_tests": 86,
+      "suites": {
+        "controller": 5,
+        "compatibility": 9,
+        "agents": 22,
+        "apply": 7,
+        "stream": 8,
+        "cache": 9,
+        "journal": 14,
+        "bridge": 4,
+        "mcp": 8
+      },
+      "checkout_runs": 24,
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 93.608,
+          "warm": 66.956
+        },
+        "reference": {
+          "cold": 238.378,
+          "warm": 224.158
+        }
+      },
+      "verified_build_output": "2154794671"
+    },
+    "b": {
+      "native_tests": 21,
+      "python_tests": 86,
+      "suites": {
+        "controller": 5,
+        "compatibility": 9,
+        "agents": 22,
+        "apply": 7,
+        "stream": 8,
+        "cache": 9,
+        "journal": 14,
+        "bridge": 4,
+        "mcp": 8
+      },
+      "checkout_runs": 24,
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 77.834,
+          "warm": 46.331
+        },
+        "reference": {
+          "cold": 156.033,
+          "warm": 153.024
+        }
+      },
+      "verified_build_output": "2154794671"
+    }
+  },
+  "gateway_mounted": {
+    "dense": {
+      "legacy": {
+        "full_ms": 12399.608,
+        "first_file_ms": 752.969,
+        "gets": 150,
+        "get_bytes": 323290,
+        "readers": 51,
+        "compile_ms": 11628.594
+      },
+      "stream": {
+        "full_ms": 498.186,
+        "first_file_ms": 308.302,
+        "gets": 52,
+        "get_bytes": 200643,
+        "readers": 1,
+        "compile_ms": 164.408
+      },
+      "packs": {
+        "full_ms": 283.405,
+        "first_file_ms": 250.071,
+        "gets": 4,
+        "get_bytes": 200643,
+        "readers": 1,
+        "compile_ms": 30.888
+      }
+    },
+    "sparse": {
+      "legacy": {
+        "full_ms": 1145.973,
+        "first_file_ms": 726.057,
+        "gets": 13,
+        "get_bytes": 460865,
+        "readers": 5
+      },
+      "stream": {
+        "full_ms": 215.52,
+        "first_file_ms": 207.584,
+        "gets": 7,
+        "get_bytes": 456584,
+        "readers": 1
+      },
+      "packs": {
+        "full_ms": 266.684,
+        "first_file_ms": 264.38,
+        "gets": 4,
+        "get_bytes": 3147225,
+        "readers": 1
+      }
+    }
+  },
+  "local_mounted": {
+    "dense": {
+      "legacy": {
+        "full_ms": 4468.057,
+        "first_file_ms": 73.952,
+        "gets": 12306,
+        "get_bytes": 84447824,
+        "readers": 4100,
+        "compile_ms": 2234.233
+      },
+      "stream": {
+        "full_ms": 392.565,
+        "first_file_ms": 72.19,
+        "gets": 4110,
+        "get_bytes": 16987368,
+        "readers": 1,
+        "compile_ms": 203.954
+      },
+      "packs": {
+        "full_ms": 390.797,
+        "first_file_ms": 62.217,
+        "gets": 18,
+        "get_bytes": 16987368,
+        "readers": 1,
+        "compile_ms": 208.692
+      }
+    },
+    "sparse": {
+      "legacy": {
+        "full_ms": 65.808,
+        "first_file_ms": 63.474,
+        "gets": 13,
+        "get_bytes": 460865,
+        "readers": 5
+      },
+      "stream": {
+        "full_ms": 53.92,
+        "first_file_ms": 52.865,
+        "gets": 7,
+        "get_bytes": 456584,
+        "readers": 1
+      },
+      "packs": {
+        "full_ms": 68.085,
+        "first_file_ms": 66.115,
+        "gets": 4,
+        "get_bytes": 3147225,
+        "readers": 1
+      }
+    }
+  },
+  "stress_64_agents": [
+    {
+      "agents": 64,
+      "concurrent_workers": 8,
+      "proposals": 64,
+      "acknowledged_merges": 64,
+      "stale_retries": 418,
+      "independent_seconds": 1.161,
+      "batch_seconds": 0.185,
+      "batch_verified_commits": 129,
+      "verified_commits": 129,
+      "program_output": 2080
+    },
+    {
+      "agents": 64,
+      "concurrent_workers": 8,
+      "proposals": 64,
+      "acknowledged_merges": 64,
+      "stale_retries": 405,
+      "independent_seconds": 1.558,
+      "batch_seconds": 0.146,
+      "batch_verified_commits": 129,
+      "verified_commits": 129,
+      "program_output": 2080
+    },
+    {
+      "agents": 64,
+      "concurrent_workers": 8,
+      "proposals": 64,
+      "acknowledged_merges": 64,
+      "stale_retries": 415,
+      "independent_seconds": 1.381,
+      "batch_seconds": 0.192,
+      "batch_verified_commits": 129,
+      "verified_commits": 129,
+      "program_output": 2080
+    }
+  ],
+  "stress_random_edits": {
+    "seed": 251228,
+    "steps": 10000,
+    "passed": true
+  },
+  "shared_store": "Disk-backed S3 gateway on guest A, private loopback forwards, generated scratch data. AWS was not exercised.",
+  "paired_checkouts": {
+    "a": {
+      "baseline": {
+        "cold": 56.934,
+        "warm": 43.951
+      },
+      "release": {
+        "cold": 56.041,
+        "warm": 53.784
+      }
+    },
+    "b": {
+      "baseline": {
+        "cold": 57.696,
+        "warm": 46.019
+      },
+      "release": {
+        "cold": 56.02,
+        "warm": 50.49
+      }
+    }
+  },
+  "warm_recheck": {
+    "a": {
+      "ms": {
+        "baseline": {
+          "median": 63.895,
+          "q1": 56.741,
+          "q3": 71.342
+        },
+        "release": {
+          "median": 66.511,
+          "q1": 52.831,
+          "q3": 71.552
+        }
+      },
+      "median_paired_delta_ms": -1.881
+    },
+    "b": {
+      "ms": {
+        "baseline": {
+          "median": 59.181,
+          "q1": 52.917,
+          "q3": 64.784
+        },
+        "release": {
+          "median": 57.645,
+          "q1": 52.187,
+          "q3": 62.277
+        }
+      },
+      "median_paired_delta_ms": -0.628
+    }
+  },
+  "large_file": {
+    "source_bytes": 536870912,
+    "address_space_limit_bytes": 268435456,
+    "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c",
+    "push": {
+      "seconds": 2.425,
+      "gets": 0,
+      "get_bytes": 0,
+      "puts": 190,
+      "put_bytes": 537058486,
+      "cache_hits": 0
+    },
+    "verify_base": {
+      "seconds": 0.661,
+      "gets": 189,
+      "get_bytes": 537058422,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "replace": {
+      "seconds": 1.281,
+      "gets": 189,
+      "get_bytes": 534852624,
+      "puts": 4,
+      "put_bytes": 2393510,
+      "cache_hits": 0
+    },
+    "pinned_sparse": {
+      "seconds": 0.005,
+      "gets": 3,
+      "get_bytes": 318582,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "new_sparse": {
+      "seconds": 0.008,
+      "gets": 3,
+      "get_bytes": 318656,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "history": {
+      "seconds": 1.371,
+      "gets": 378,
+      "get_bytes": 1074116918,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "checkout": {
+      "seconds": 1.38,
+      "gets": 189,
+      "get_bytes": 537058496,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "expected_sha256": "29a95e9355a872ad24f51f0127e1e8373e44d3c82e58356fc7edacac649c891a",
+    "original_sha256": "4b68ed0fe0ce8168207e64a3a25e19931b1349185cf1f67921356de6d302004a",
+    "patched_bytes": 4096,
+    "peak_child_rss_kib": 43196,
+    "outcome": "Verified both revisions and exact cold restore"
+  },
+  "integration_limit": {
+    "agents": 128,
+    "concurrent_workers": 8,
+    "proposals": 128,
+    "acknowledged_merges": 128,
+    "stale_retries": 856,
+    "independent_seconds": 3.36,
+    "batch_seconds": 0.664,
+    "batch_verified_commits": 257,
+    "verified_commits": 257,
+    "program_output": 8256
+  },
+  "self_host": {
+    "local": {
+      "source_files": 82,
+      "tests_passed": 21,
+      "identical_binary": true,
+      "cold_restore": true,
+      "snapshot": "aa290e22420698edb36b331c8cd0a88bc698518fff13c8dd3073172b1de0b31c"
+    },
+    "gateway": {
+      "source_files": 82,
+      "tests_passed": 21,
+      "identical_binary": true,
+      "cold_restore": true,
+      "snapshot": "02204643a7b1f30a459977e9dfbbc7761f3d30fa30dc2a1b091dc0598c8f812c"
+    }
+  },
+  "cross_build": {
+    "source": "02204643a7b1f30a459977e9dfbbc7761f3d30fa30dc2a1b091dc0598c8f812c",
+    "candidate": "2000ad13df30fefc94727894e4ecb956ec0748bc0f07ea20dc442e212488e319",
+    "published": "b29b449033dd064a85abf3f98684075344ccf146d286c3ce74f2a602413e51f4",
+    "rebuilt_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c",
+    "files": [
+      {
+        "op": "A",
+        "path": "build"
+      },
+      {
+        "op": "A",
+        "path": "build/SHA256SUMS"
+      },
+      {
+        "op": "A",
+        "path": "build/drift"
+      }
+    ],
+    "outcome": "cross-VM build, scoped proposal, mirror, offline restore and peer readback passed"
+  }
+}

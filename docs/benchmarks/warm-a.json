@@ -1,0 +1,470 @@
+{
+  "order": "32 pairs per host, 16 each order shuffled with seed 1182",
+  "warm": "1 GET and 14 cache hits checked for every checkout. One dedicated prefetched cache per client. New destination, same name reused after cleanup.",
+  "header_count": 2048,
+  "binary_sha256": "1f783ce553caa758bc0ecf2d8b1f8e1842a1a6b699e263374d11f7bbed2d5d8c",
+  "ms": {
+    "baseline": {
+      "median": 63.895,
+      "q1": 56.741,
+      "q3": 71.342
+    },
+    "release": {
+      "median": 66.511,
+      "q1": 52.831,
+      "q3": 71.552
+    }
+  },
+  "median_paired_delta_ms": -1.881,
+  "runs": [
+    {
+      "pair": 1,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 74.352,
+      "output": "2154794671"
+    },
+    {
+      "pair": 1,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 69.469,
+      "output": "2154794671"
+    },
+    {
+      "pair": 2,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 62.689,
+      "output": "2154794671"
+    },
+    {
+      "pair": 2,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 71.425,
+      "output": "2154794671"
+    },
+    {
+      "pair": 3,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 75.223,
+      "output": "2154794671"
+    },
+    {
+      "pair": 3,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 70.258,
+      "output": "2154794671"
+    },
+    {
+      "pair": 4,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 91.073,
+      "output": "2154794671"
+    },
+    {
+      "pair": 4,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 73.008,
+      "output": "2154794671"
+    },
+    {
+      "pair": 5,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 70.624,
+      "output": "2154794671"
+    },
+    {
+      "pair": 5,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 78.067,
+      "output": "2154794671"
+    },
+    {
+      "pair": 6,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 73.302,
+      "output": "2154794671"
+    },
+    {
+      "pair": 6,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 72.344,
+      "output": "2154794671"
+    },
+    {
+      "pair": 7,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 73.998,
+      "output": "2154794671"
+    },
+    {
+      "pair": 7,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 71.932,
+      "output": "2154794671"
+    },
+    {
+      "pair": 8,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 66.3,
+      "output": "2154794671"
+    },
+    {
+      "pair": 8,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 68.955,
+      "output": "2154794671"
+    },
+    {
+      "pair": 9,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 57.572,
+      "output": "2154794671"
+    },
+    {
+      "pair": 9,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 73.085,
+      "output": "2154794671"
+    },
+    {
+      "pair": 10,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 67.417,
+      "output": "2154794671"
+    },
+    {
+      "pair": 10,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 65.101,
+      "output": "2154794671"
+    },
+    {
+      "pair": 11,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 73.073,
+      "output": "2154794671"
+    },
+    {
+      "pair": 11,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 69.41,
+      "output": "2154794671"
+    },
+    {
+      "pair": 12,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 65.552,
+      "output": "2154794671"
+    },
+    {
+      "pair": 12,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 71.101,
+      "output": "2154794671"
+    },
+    {
+      "pair": 13,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 66.043,
+      "output": "2154794671"
+    },
+    {
+      "pair": 13,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 74.096,
+      "output": "2154794671"
+    },
+    {
+      "pair": 14,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 80.034,
+      "output": "2154794671"
+    },
+    {
+      "pair": 14,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 78.338,
+      "output": "2154794671"
+    },
+    {
+      "pair": 15,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 66.939,
+      "output": "2154794671"
+    },
+    {
+      "pair": 15,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 72.065,
+      "output": "2154794671"
+    },
+    {
+      "pair": 16,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 70.247,
+      "output": "2154794671"
+    },
+    {
+      "pair": 16,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 64.715,
+      "output": "2154794671"
+    },
+    {
+      "pair": 17,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 61.303,
+      "output": "2154794671"
+    },
+    {
+      "pair": 17,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 44.289,
+      "output": "2154794671"
+    },
+    {
+      "pair": 18,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 56.956,
+      "output": "2154794671"
+    },
+    {
+      "pair": 18,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 52.701,
+      "output": "2154794671"
+    },
+    {
+      "pair": 19,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 55.387,
+      "output": "2154794671"
+    },
+    {
+      "pair": 19,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 43.662,
+      "output": "2154794671"
+    },
+    {
+      "pair": 20,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 47.799,
+      "output": "2154794671"
+    },
+    {
+      "pair": 20,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 42.283,
+      "output": "2154794671"
+    },
+    {
+      "pair": 21,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 70.486,
+      "output": "2154794671"
+    },
+    {
+      "pair": 21,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 73.751,
+      "output": "2154794671"
+    },
+    {
+      "pair": 22,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 62.112,
+      "output": "2154794671"
+    },
+    {
+      "pair": 22,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 66.379,
+      "output": "2154794671"
+    },
+    {
+      "pair": 23,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 61.829,
+      "output": "2154794671"
+    },
+    {
+      "pair": 23,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 62.145,
+      "output": "2154794671"
+    },
+    {
+      "pair": 24,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 48.368,
+      "output": "2154794671"
+    },
+    {
+      "pair": 24,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 49.647,
+      "output": "2154794671"
+    },
+    {
+      "pair": 25,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 49.04,
+      "output": "2154794671"
+    },
+    {
+      "pair": 25,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 47.477,
+      "output": "2154794671"
+    },
+    {
+      "pair": 26,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 51.47,
+      "output": "2154794671"
+    },
+    {
+      "pair": 26,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 51.822,
+      "output": "2154794671"
+    },
+    {
+      "pair": 27,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 56.097,
+      "output": "2154794671"
+    },
+    {
+      "pair": 27,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 46.229,
+      "output": "2154794671"
+    },
+    {
+      "pair": 28,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 67.801,
+      "output": "2154794671"
+    },
+    {
+      "pair": 28,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 59.162,
+      "output": "2154794671"
+    },
+    {
+      "pair": 29,
+      "rank": 1,
+      "client": "baseline",
+      "checkout_ms": 59.636,
+      "output": "2154794671"
+    },
+    {
+      "pair": 29,
+      "rank": 2,
+      "client": "release",
+      "checkout_ms": 67.168,
+      "output": "2154794671"
+    },
+    {
+      "pair": 30,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 66.723,
+      "output": "2154794671"
+    },
+    {
+      "pair": 30,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 43.634,
+      "output": "2154794671"
+    },
+    {
+      "pair": 31,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 47.816,
+      "output": "2154794671"
+    },
+    {
+      "pair": 31,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 53.947,
+      "output": "2154794671"
+    },
+    {
+      "pair": 32,
+      "rank": 1,
+      "client": "release",
+      "checkout_ms": 52.875,
+      "output": "2154794671"
+    },
+    {
+      "pair": 32,
+      "rank": 2,
+      "client": "baseline",
+      "checkout_ms": 60.963,
+      "output": "2154794671"
+    }
+  ],
+  "revision": "c657f0d6db82e03f42d6ddc116da4e87de3037db"
+}
