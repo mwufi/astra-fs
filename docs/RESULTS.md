@@ -4,6 +4,23 @@
 
 The fixtures used disposable data on 28 December 2026. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests and pinned revisions. Neither retained an active service.
 
+### Build 8 with a mount-free working copy
+
+[Revision 981a772](https://github.com/mwufi/astra-fs/commit/981a7725a0393b76c260375fe0f3c2e8e7f6e611) adds the [offline folder](FINDER.md#choose-which-files-to-keep-on-this-mac) and includes the regular-file rename recovery tests. In a [fresh two-guest run](benchmarks/boat-06-build8.json), each guest passed 284 Python tests across 24 suites, excluding four Mac-only attribute checks. Both passed 21 native tests. One also passed the three instrumented configurations. The runs covered 11,200 randomized operations in total. The self-hosted rebuild matched both guest binaries and the earlier movie trial below.
+
+The two live Linux mounts and an isolated writable Mac mount repeated the [exchange](#live-mounts). They uploaded 27 bytes after the 16 MiB seed, read 655,426 bytes in 13 ranges, and left zero conflicts or pending writes on the Mac. All nine commits verified. The guests were stopped and the next inventory was empty.
+
+On Apple silicon, 15 test runs passed 144 test cases including repeated runs with a different mount location. One legacy WebDAV mount case was skipped. All four Mac-only attribute checks passed. The offline fixture transferred only the four-byte note on first sync, skipping a movie one byte above the 32 MiB cap. It resumed after a paused edit and a second client saw the new bytes. The desktop bookmark checks used isolated data.
+
+| Build 8 artifact | SHA-256 |
+| --- | --- |
+| Git archive | `09d61873ad120f6d53dfa54ee095725a82f56e084a27afe5be82618bc542ceae` |
+| Blood executable | `7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a` |
+| Linux distribution | `5b4a2d2ccc26c3f898672d727f368feb78d82280470472919610e36f2213438e` |
+| Python agent kit | `1085860c115fa5460015ca3071f330f8fdafdacbd3fc57c0618a7c9614d1c1b1` |
+| Ad hoc universal Mac disk image | `51f48336b305d87e4717e130cbae2dd00dad0cf359812b93e8686bdb03ee3fdc` |
+| Ad hoc universal Mac zip | `c13b96fba0fc5069b54e6e7a855e01fc76d70227968970380ae3cc50abfbdab0` |
+
 ### Repeated release checks
 
 The [second three-client run](benchmarks/boat-06-final.json) and [second video trial](benchmarks/media-06-final.json) both used [0e18013](https://github.com/mwufi/astra-fs/commit/0e18013f02ad00051facab1cc054231842392683). All three Linux guests built the same executable. The two build guests each passed **255 Python tests in 23 suites**, including 25 tests for the shared drive and its durable journal, and 21 native tests. The second guest reran the native tests under ASan, UBSan and guard mode. Both completed 600 randomized operations and the second guest completed another 10,000. Rebuilding from a pinned mount produced the same binary. The conditional race again accepted one writer. The three live clients repeated the exchange below with identical byte counts, no conflicts, no pending Mac writes and a verified nine-commit history. The media guest completed the restore and verified all twelve commits after the Mac edits. All three guests stopped. A subsequent Boat listing was empty.
