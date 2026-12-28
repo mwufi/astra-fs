@@ -12,6 +12,14 @@
     <string>Astra.icns</string>
     <key>CFBundleIdentifier</key>
     <string>dev.astrafs.desktop</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>dev.astrafs.desktop.snapshot</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>astrafs</string></array>
+        </dict>
+    </array>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

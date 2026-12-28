@@ -43,6 +43,18 @@ struct WorkspaceAPIChecks {
             try check(!validPath(value), "rejected path")
         }
         try check(validPath(path), "UTF-8 filename")
+        let target = SnapshotLink(commit: pin, path: path, at: 72.96)
+        try check(SnapshotLink(target.text) == target, "round-trip a video location")
+        let route = "astrafs://view/\(pin)?path="
+        try check(SnapshotLink(route + "renders%2Fscene%20%2B%201%20%232.mp4&at=72.96")
+                  == SnapshotLink(commit: pin, path: "renders/scene + 1 #2.mp4", at: 72.96), "agent URL")
+        for bad in ["../film.mp4", "a.mp4&at=-2", "a.mp4&at=inf", "a.mp4&at=3600000", "a.mp4&at=1&at=2",
+                    "x.mov&host=elsewhere", "a&path=b", "x.pdf&at=3", "a#frag", "a&token=oops", "%FF"] {
+            try check(SnapshotLink(route + bad) == nil, "unsupported link parameter")
+        }
+        for host in ["user@view", "view:8080", "view.example.com", "other", "view@localhost"] {
+            try check(SnapshotLink("astrafs://\(host)/\(pin)?path=a.mp4") == nil, "invalid link authority")
+        }
         for address in ["http://example.org", "https://token@example.org", "https://example.org:0",
                         "https://example.org/path", "https://example.org?token", "http://localhost#frag",
                         "http://127.0.0.1.example.org", "file:///foo", "https://x%2Fy", "https://x\\y"] {

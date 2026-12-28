@@ -15,7 +15,7 @@ enum Library: String, CaseIterable, Identifiable {
 }
 
 enum Dialog: String, Identifiable {
-    case history, fork, endpoint
+    case history, fork, endpoint, location
     var id: String { rawValue }
 }
 
@@ -39,10 +39,17 @@ final class Workspace: ObservableObject {
     @Published private(set) var tree: FileTree?
     @Published private(set) var changes: [Revision] = []
     @Published private(set) var isPast = false
-    @Published var selection: String?
+    @Published var selection: String? {
+        didSet { if selection != oldValue { landing = nil } }
+    }
+    @Published var pendingLink = ""
+    @Published private(set) var landing: SnapshotLink?
+    @Published private(set) var openID = UUID()
     @Published var library: Library = .files
     @Published var folder = ""
-    @Published var search = ""
+    @Published var search = "" {
+        didSet { if search != oldValue { selection = nil } }
+    }
     @Published var error: String?
     @Published var sheet: Dialog?
     @Published var busy: String?
@@ -116,7 +123,10 @@ final class Workspace: ObservableObject {
     func connect(localMode: Bool = false, useKeychain: Bool = false) async {
         guard !locked, !connected else { return }
         busy = localMode ? "Opening local workspace…" : "Connecting…"
-        defer { busy = nil }
+        defer {
+            busy = nil
+            if connected && !pendingLink.isEmpty { sheet = .location }
+        }
         do {
             let source: SessionOrigin
             let helper: Companion?
@@ -172,6 +182,8 @@ final class Workspace: ObservableObject {
         isPast = false
         token = ""
         sheet = nil
+        pendingLink = ""
+        landing = nil
         notice = nil
         navigate()
     }
@@ -196,12 +208,19 @@ final class Workspace: ObservableObject {
         if file.isFolder { navigate(file.path) } else { selection = file.path }
     }
 
-    private func load(_ client: WorkspaceAPI, ref: String, newBranch: String?, keepFolder: Bool = false) async throws {
+    private func load(_ client: WorkspaceAPI, ref: String, newBranch: String?, keepFolder: Bool = false,
+                      target: SnapshotLink? = nil) async throws {
         async let fresh = client.tree(ref)
         async let names = client.branches()
         async let policy = client.access()
         let (snapshot, listed, permissions) = try await (fresh, names, policy)
         guard !Task.isCancelled else { throw CancellationError() }
+        if let target {
+            guard snapshot.commit == target.commit,
+                  snapshot.entries.contains(where: { $0.isFile && $0.path.utf8.elementsEqual(target.path.utf8) })
+            else { throw AstraError("This version does not contain the linked file.") }
+        }
+        landing = nil
         if tree?.commit != snapshot.commit { unmount() }
         tree = snapshot
         branches = listed
@@ -275,6 +294,19 @@ final class Workspace: ObservableObject {
     }
 
     func openDocument(_ url: URL) {
+        if url.scheme == "astrafs" {
+            guard let link = SnapshotLink(url.absoluteString) else {
+                error = "This Astra link is invalid."
+                return
+            }
+            guard !locked, sheet == nil else {
+                error = "Finish the current operation, then open the link again."
+                return
+            }
+            pendingLink = link.text
+            if connected { sheet = .location }
+            return
+        }
         guard let mounted, volume?.process.isRunning == true,
               let item = FileLink.resolve(url, volume: mounted, entries: entries) else {
             error = "Open a file link on the active Astra Finder volume."
@@ -282,6 +314,20 @@ final class Workspace: ObservableObject {
         }
         navigate(item.parent)
         open(item)
+    }
+
+    func visit(_ target: SnapshotLink) async {
+        guard let api, !locked else { return }
+        busy = "Opening version…"
+        defer { busy = nil }
+        do {
+            try await load(api, ref: target.commit, newBranch: nil, target: target)
+            guard let item = entries.first(where: { $0.path.utf8.elementsEqual(target.path.utf8) }) else { return }
+            navigate(item.parent)
+            open(item)
+            landing = target
+            openID = UUID()
+        } catch { report(error) }
     }
 
     func unmount() {

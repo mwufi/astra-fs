@@ -18,6 +18,8 @@ struct AstraDesktopApp: App {
         .defaultSize(width: 1120, height: 710)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("Open Agent Link…") { model.sheet = .location }.keyboardShortcut("l")
+                    .disabled(!model.connected || model.locked)
                 Button("Upload File…") { model.chooseUpload() }.keyboardShortcut("u")
                     .disabled(!model.canUpload || model.locked)
                 Button("Download Copy…") { if let item = model.selected { model.save(item) } }
@@ -55,11 +57,12 @@ struct Desktop: View {
         .alert("Astra FS", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
-        .sheet(item: $model.sheet) { dialog in
+        .sheet(item: $model.sheet, onDismiss: { model.pendingLink = "" }) { dialog in
             switch dialog {
             case .fork: BranchForm(model: model)
             case .history: History(model: model)
             case .endpoint: ConnectionInfo(model: model)
+            case .location: LinkForm(model: model)
             }
         }
     }
@@ -124,7 +127,8 @@ struct Welcome: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Open a workspace").font(.system(size: 26, weight: .semibold))
-                    Text("Connect to a private Astra gateway.").foregroundStyle(.secondary)
+                    Text(model.pendingLink.isEmpty ? "Connect to a private Astra gateway." :
+                            "Connect to your workspace to review the agent link.").foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Server address").fontWeight(.medium)
@@ -212,7 +216,7 @@ struct Browser: View {
                     Group {
                         if let item = model.selected, let tree = model.tree, let api = model.api {
                             Preview(model: model, item: item, commit: tree.commit, api: api)
-                                .id(tree.commit + item.path)
+                                .id(tree.commit + item.path + model.openID.uuidString)
                         } else {
                             Summary(model: model)
                         }
@@ -232,6 +236,8 @@ struct Browser: View {
 
     private var controls: some View {
         HStack(spacing: 14) {
+            Button { model.sheet = .location } label: { Image(systemName: "link") }
+                .help("Open agent link (⌘L)").accessibilityLabel("Open agent link")
             Button { Task { await model.changeBranch() } } label: { Image(systemName: "arrow.clockwise") }
                 .help("Refresh branch (⌘R)").accessibilityLabel("Refresh branch")
             Button { Task { await model.history() } } label: { Image(systemName: "clock.arrow.circlepath") }

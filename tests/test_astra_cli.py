@@ -259,6 +259,18 @@ class AgentClient(unittest.TestCase):
         self.assertFalse((self.work / "export/.astra.json").exists())
         self.assertEqual((self.work / "export" / TEXT).read_bytes(), FILE)
 
+    def test_link_pins_without_fetching_bytes_or_disclosing_origin(self):
+        url = self.cli("link", VIDEO, "--at", "72.96").decode().strip()
+        self.assertEqual(url, f"astrafs://view/{BASE}?path=renders%2Fscene%20%2B%201%20%232.mp4&at=72.96")
+        self.assertEqual(self.server.branches["main"], NEXT)
+        text_link = self.cli("link", TEXT, "--ref", BASE).decode().strip()
+        self.assertEqual(dict(parse_qsl(urlsplit(text_link).query)), {"path": TEXT})
+        self.assertEqual(urlsplit(text_link).path, "/" + BASE)
+        self.assertEqual(self.server.ranges, [])
+        self.cli("link", TEXT, "--at", "1", status=1)
+        for arg in ("-1", "nan", "1.0&host=example", "3600000", "1.0000001"):
+            self.cli("link", VIDEO, "--at", arg, status=1)
+
     def test_large_seek_pinned_before_branch_moves(self):
         start = SIZE - 37
         actual = self.cli("get", VIDEO, "--offset", str(start), "--length", "37")

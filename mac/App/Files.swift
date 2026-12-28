@@ -79,6 +79,12 @@ struct Files: View {
                             .contextMenu {
                                 Button(file.isFolder ? "Open Folder" : "Preview") { model.open(file) }
                                 Button("Copy Path") { clipboard(file.path) }
+                                if file.isFile, let tree = model.tree {
+                                    Button("Copy Agent Link") {
+                                        clipboard(SnapshotLink(commit: tree.commit, path: file.path).text)
+                                        model.notify("Copied link to this version")
+                                    }
+                                }
                                 if file.isFile {
                                     Button("Download Copy…") { model.save(file) }.disabled(model.locked)
                                 }
@@ -87,7 +93,7 @@ struct Files: View {
                     }.padding(.horizontal, 8).padding(.bottom, 8)
                 }.id(model.folder + model.library.id)
             }
-        }.onChange(of: model.search) { model.selection = nil }
+        }
     }
 }
 
@@ -131,6 +137,40 @@ struct Summary: View {
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
         }.frame(maxWidth: 610, maxHeight: .infinity, alignment: .topLeading).padding(30)
+    }
+}
+
+struct LinkForm: View {
+    @ObservedObject var model: Workspace
+    var body: some View {
+        let link = SnapshotLink(model.pendingLink)
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Open agent link").font(.title2.weight(.semibold))
+            Text("Use your current access to open a pinned file on \(model.title).")
+                .foregroundStyle(.secondary)
+            TextField("astrafs://view/…", text: $model.pendingLink)
+                .textFieldStyle(.roundedBorder).accessibilityLabel("Agent link")
+            if let link {
+                Label(link.path, systemImage: "doc").lineLimit(2).truncationMode(.middle)
+                HStack {
+                    Text(String(link.commit.prefix(12))).font(.system(.body, design: .monospaced))
+                    if let at = link.at {
+                        Text("Jump to \(at.formatted(.number.precision(.fractionLength(0...6)))) seconds")
+                    }
+                }.foregroundStyle(.secondary)
+            } else if !model.pendingLink.isEmpty {
+                Text("Paste a link created by Astra FS or the agent’s link command.").foregroundStyle(.orange)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.sheet = nil }.keyboardShortcut(.cancelAction)
+                Button("Open Version") {
+                    guard let link else { return }
+                    model.sheet = nil
+                    Task { await model.visit(link) }
+                }.keyboardShortcut(.defaultAction).disabled(link == nil || model.locked)
+            }
+        }.padding(26).frame(width: 480)
     }
 }
 

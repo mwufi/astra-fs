@@ -117,6 +117,8 @@ struct MoviePreview: View {
     let preview: RemoteFile?
     let commit: String
     let origin: SessionOrigin
+    let jump: Double?
+    let copied: () -> Void
     @StateObject private var movie = MovieSession()
     @State private var time = ""
     @State private var invalid = false
@@ -161,6 +163,14 @@ struct MoviePreview: View {
             HStack(spacing: 8) {
                 Image(systemName: "clock").foregroundStyle(.secondary)
                 Text(timestamp(movie.current) + " / " + timestamp(movie.duration)).monospacedDigit()
+                Button {
+                    let position = movie.player.currentTime().seconds
+                    guard position.isFinite, position >= 0, position < movie.duration else { return }
+                    clipboard(SnapshotLink(commit: commit, path: item.path, at: position).text)
+                    copied()
+                } label: { Image(systemName: "link.badge.plus") }
+                    .buttonStyle(.plain).disabled(!movie.ready)
+                    .accessibilityLabel("Copy link to this time").help("Copy link to this time")
                 Spacer()
                 TextField("0:00", text: $time)
                     .frame(width: 88).textFieldStyle(.roundedBorder)
@@ -189,8 +199,14 @@ struct MoviePreview: View {
         }
         .task {
             movie.open(origin, playing, at: commit)
+            var pending = jump
             while !Task.isCancelled {
                 movie.update()
+                if let value = pending, movie.ready && movie.duration > 0 {
+                    pending = nil
+                    time = String(value)
+                    if value < movie.duration { movie.seek(value) } else { invalid = true }
+                }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -326,7 +342,8 @@ struct Preview: View {
                 }
             }
             if item.isVideo {
-                MoviePreview(item: item, preview: model.tree?.preview(for: item), commit: commit, origin: api.origin)
+                MoviePreview(item: item, preview: model.tree?.preview(for: item), commit: commit,
+                             origin: api.origin, jump: model.landing?.at) { model.notify("Copied link to this time") }
             } else if item.isText || (item.isImage && (item.size ?? 0) <= Int64(8 << 20)) {
                 DocumentPreview(item: item, api: api, commit: commit)
             } else {

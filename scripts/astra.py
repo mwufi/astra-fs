@@ -21,7 +21,7 @@ import sys
 import time
 from functools import partial
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 COMMIT = re.compile("[0-9a-f]{64}")
 BRANCH = re.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")
@@ -513,6 +513,21 @@ def push(api, args):
 
 def run(api, args):
     command = args.action
+    if command == "link":
+        path = relative(args.path)
+        params = {"path": path}
+        if args.at is not None:
+            require(
+                path.lower().endswith((".mp4", ".mov", ".m4v"))
+                and re.fullmatch(r"\d{1,7}(?:\.\d{1,6})?", args.at, flags=re.ASCII)
+                and float(args.at) < 3600000,
+                "use a video path and nonnegative seconds with up to six decimal places",
+            )
+            params["at"] = args.at
+        pin = api.head(args.ref or args.branch)
+        api.info(pin, path)
+        # A location, never a credential or a server address.
+        return f"astrafs://view/{pin}?" + urlencode(params, quote_via=quote)
     if command == "head":
         return api.head(args.ref or args.branch)
     if command in ("access", "branches", "meter"):
@@ -568,6 +583,10 @@ def arguments():
     command("access", "inspect this token's grant and the gateway upload limit")
     command("branches", "list branch names")
     command("meter", "show gateway-wide transfer counters")
+    link = command("link", "make a Mac viewer link at an immutable commit")
+    link.add_argument("path")
+    link.add_argument("--ref")
+    link.add_argument("--at", metavar="SECONDS", help="jump to this time in a movie")
     command("cancel", "discard an unpublished upload").add_argument("id")
     fork = command("fork", "create a branch at a commit")
     fork.add_argument("new")

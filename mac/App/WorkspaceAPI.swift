@@ -24,6 +24,58 @@ func digestString(_ digest: SHA256.Digest) -> String {
     digest.map { String(format: "%02x", $0) }.joined()
 }
 
+// A location can only be resolved against the user's current workspace. It
+// carries neither an endpoint nor a credential, even for private tunnels.
+struct SnapshotLink: Equatable, Sendable {
+    let commit: String
+    let path: String
+    let at: Double?
+
+    init(commit: String, path: String, at: Double? = nil) {
+        self.commit = commit
+        self.path = path
+        self.at = at
+    }
+
+    init?(_ input: String) {
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.utf8.count <= 16_384, raw.utf8.allSatisfy({ (33...126).contains($0) }),
+              let parts = URLComponents(string: raw, encodingInvalidCharacters: false),
+              parts.scheme == "astrafs", parts.percentEncodedHost == "view",
+              parts.port == nil, parts.user == nil, parts.password == nil, parts.fragment == nil,
+              parts.percentEncodedPath.hasPrefix("/"),
+              let params = parts.queryItems, (1...2).contains(params.count),
+              let path = params.first(where: { $0.name == "path" })?.value, validPath(path)
+        else { return nil }
+        let pin = String(parts.percentEncodedPath.dropFirst())
+        guard validID(pin) else { return nil }
+        var seconds: Double?
+        if params.count == 2 {
+            guard let text = params.first(where: { $0.name == "at" })?.value,
+                  text.range(of: #"^[0-9]{1,7}(\.[0-9]{1,6})?\z"#, options: .regularExpression) != nil,
+                  let time = Double(text), time < 3_600_000,
+                  [".mp4", ".mov", ".m4v"].contains(path.suffix(4).lowercased()) else { return nil }
+            seconds = time
+        }
+        self.init(commit: pin, path: path, at: seconds)
+    }
+
+    var text: String {
+        var parts = URLComponents()
+        parts.scheme = "astrafs"
+        parts.host = "view"
+        parts.path = "/" + commit
+        var query = [URLQueryItem(name: "path", value: path)]
+        if let at {
+            let stamp = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), at)
+            query.append(URLQueryItem(name: "at", value: stamp))
+        }
+        parts.queryItems = query
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.string ?? ""
+    }
+}
+
 struct RemoteFile: Decodable, Identifiable, Hashable, Sendable {
     let path: String
     let kind: String
