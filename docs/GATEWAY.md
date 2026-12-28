@@ -108,6 +108,26 @@ Both gateway modes use the v1 reference writer for patches. It carries forward u
 
 After the first successful patch, `GET /v1/meter` includes `patches`, `patch_bytes` (decoded payload also counted in `upload_bytes`), `patch_read_bytes` (source chunk bytes) and `patch_write_bytes` (pack bytes submitted). These counters cover acknowledged publications and exclude JSON, base64 overhead, metadata, retries and storage-provider overhead. In the synthetic 2 GiB gateway test a six-byte edit sends six payload bytes and rebuilds one 16 MiB chunk. The other 127 locators carry forward unchanged.
 
+## Save new bytes under a different name
+
+When an editor changes the contents and name together, send a single upload with `move_from`. The version at `base` must contain a regular file at the source path. The destination must be unused and its parent directory must exist. Both paths need write access. Stage the **entire new file** with the same offsets and checksums as an ordinary upload.
+
+```json
+{
+  "branch": "shots",
+  "base": "<pinned commit>",
+  "move_from": "work/source.blend",
+  "path": "work/approved.blend",
+  "size": 12288,
+  "sha256": "<full replacement digest>",
+  "message": "Publish approved edit"
+}
+```
+
+The successful JSON responses to initiation, each block, commit and cancellation echo both `move_from` and `path`. Check both paths byte for byte, including on an initiation replay. Older gateways reject the new field. Never silently retry as an ordinary upload. Omit the field entirely for a regular upload so existing stage IDs and receipts remain valid.
+
+The commit renames and replaces the file under a single branch precondition and keeps its mode bits. Other clients see either the old name with the old bytes or the new name with the new bytes. A lost commit response can be recovered by replaying the same request. Recovery verifies the receipt, the bytes at the destination and the absence of the old path. Missing metadata fails verification. A competing branch write can cause HTTP 409. Keep the local edit for review and refresh the branch before retrying.
+
 ## Durability and limits
 
 Each upload has a stable ID derived from its immutable request and credential. Repeat the identical initiation request to obtain the last durable offset or published commit. The stage is private to that credential. Rotating it abandons unfinished stages. Each block reaches disk before SQLite records its end offset. A crash can leave an unacknowledged tail, which the next block overwrites. The server verifies SHA-256 for the complete file and asks the engine to create missing authorized parent folders and put the file in one commit. A stale base returns 409. Never silently republish at a newer base.

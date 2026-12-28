@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bridges.cloud.staging import BLOCK, Staging
 from reference.driftfs.layout import FRAME, Packer
+from reference.driftfs.store import Missing
 from scripts import astra_auth, astra_gateway
 
 
@@ -671,6 +672,150 @@ class GatewayTest(unittest.TestCase):
         )
         self.assertEqual(self.request("GET", url.replace(pin, "main"))[1], b"new")
         self.assertEqual(self.json("GET", "/v1/log?limit=1")["commits"][0]["parents"], [pin])
+
+    def test_move_upload_single_commit_resume_and_stable_echo(self):
+        source, path = "inbox/old", "作品/new + #1"
+        pin = self.publish(self.spec(source, b"old"), b"old")
+        batch = self.batch(
+            pin, {"op": "mkdir", "path": "作品"}, {"op": "chmod", "path": source, "mode": 0o640}
+        )
+        base = self.json("POST", "/v1/apply", batch)["commit"]
+        before = self.json("GET", "/v1/tree")
+        data = b"updated bytes"
+        spec = self.spec(path, data, base=base, move_from=source)
+        start = self.begin(spec)
+        key = start["id"]
+        expected = {
+            "id": key, "chunk_size": BLOCK, "commit": None, "offset": 0,
+            "move_from": source, "path": path,
+        }
+        self.assertEqual(start, expected)
+        first = self.put(key, 0, data[:3])
+        self.assertEqual(first, expected | {"offset": 3})
+        self.restart()
+        self.assertEqual(self.begin(spec), first)
+        expected["offset"] = len(data)
+        self.assertEqual(self.put(key, 3, data[3:]), expected)
+        self.assertEqual(self.json("GET", "/v1/tree"), before)
+        reply = self.finish(key)
+        final = reply["commit"]
+        self.assertRegex(final, "^[a-f0-9]{64}$")
+        self.assertEqual(reply, expected | {"commit": final})
+        self.restart()
+        self.assertEqual(self.begin(spec), reply)
+        self.assertEqual(self.finish(key), reply)
+        self.json("DELETE", "/v1/uploads/" + key, status=409)
+        tip = self.json("GET", "/v1/log?limit=1")["commits"][0]
+        self.assertEqual((tip["id"], tip["parents"]), (final, [base]))
+        rows = {e["path"]: e for e in self.json("GET", "/v1/tree")["entries"]}
+        self.assertEqual(set(rows), {"inbox", "作品", path})
+        self.assertEqual(rows[path]["mode"], 0o640)
+        for ref, name, value in ((base, source, b"old"), (final, path, data)):
+            url = "/v1/file?" + urlencode({"ref": ref, "path": name})
+            self.assertEqual(self.request("GET", url)[1], value)
+
+    def test_move_upload_exact_paths_and_preconditions_before_allocation(self):
+        source = self.root / "fixture"
+        (source / "dir").mkdir(parents=True)
+        (source / "dir/file").write_bytes(b"test")
+        (source / "link").symlink_to("dir")
+        (source / "taken").touch()
+        pin = self.server.origin.repo.push("main", source, self.base).id
+        before = self.json("GET", "/v1/tree")
+        spec = self.spec("new", b"", base=pin, move_from="dir/file")
+        for bad in (None, False, 1, {}, [], "", "..", ".", "/x", "dir//x", "a/../b", "x" * 256):
+            self.begin(spec | {"move_from": bad}, status=400)
+        self.begin(spec | {"source": "data"}, status=400)
+        for bad in ("missing", "dir", "link", "link/file"):
+            self.begin(spec | {"move_from": bad}, status=409)
+        for bad in ("dir/file", "taken", "dir", "link", "link/new", "missing/new", "dir/file/new"):
+            self.begin(spec | {"path": bad}, status=409)
+        self.assertEqual(self.json("GET", "/v1/tree"), before)
+        self.assertFalse(any((self.opts.state / "transfers").iterdir()))
+        self.assertEqual(self.json("GET", "/v1/meter")["upload_bytes"], 0)
+
+    def test_move_upload_grants_and_legacy_identity(self):
+        self.credentials(
+            "add", "--name", "sync", "--branch", "main",
+            "--subtree", "work", "--output-dir", str(self.tokens),
+        )
+        pin = self.publish(self.spec("work/file", b"test"), b"test")
+        legacy = self.spec("work/moved", b"x", base=pin)
+        spec = legacy | {"move_from": "work/file"}
+        self.begin(spec, actor="viewer", status=403)
+        for update in (
+            {"move_from": "workshop/file"}, {"path": "workshop/moved"}, {"branch": "other"},
+        ):
+            self.begin(spec | update, actor="sync", status=403)
+        plain = self.begin(legacy, actor="sync")
+        self.assertEqual(set(plain), {"id", "offset", "chunk_size", "commit"})
+        canonical = json.dumps(legacy, separators=(",", ":"), sort_keys=True).encode()
+        owner = sha((self.tokens / "sync.token").read_bytes().strip()).encode()
+        self.assertEqual(plain["id"], sha(owner + b"\0" + canonical)[:32])
+        key = self.begin(spec, actor="sync")["id"]
+        self.assertNotEqual(key, plain["id"])
+        self.put(key, 0, b"x", status=404)
+        self.put(key, 0, b"x", actor="sync")
+        self.credentials("revoke", "--name", "sync")
+        self.finish(key, actor="sync", status=401)
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], pin)
+
+    def test_move_upload_stale_write_does_not_replace_a_winner(self):
+        pin = self.publish(self.spec("old", b"old"), b"old")
+        spec = self.spec("new", b"mine", base=pin, move_from="old")
+        key = self.stage(spec, b"nope")
+        self.finish(key, status=422)
+        self.assertEqual(self.begin(spec)["offset"], 0)
+        self.put(key, 0, b"mine")
+        winner = self.publish(self.spec("new", b"theirs", base=pin), b"theirs")
+        self.finish(key, status=409)
+        self.restart()
+        self.finish(key, status=409)
+        cancelled = self.json("DELETE", "/v1/uploads/" + key)
+        self.assertEqual(cancelled, {"cancelled": True, "move_from": "old", "path": "new"})
+        self.begin(spec, status=409)
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], winner)
+        self.assertEqual(self.request("GET", "/v1/file?path=new")[1], b"theirs")
+        self.assertEqual(self.request("GET", "/v1/file?path=old")[1], b"old")
+
+    def test_move_upload_recovers_only_a_verified_move_after_lost_ack(self):
+        pin = self.publish(self.spec("old", b"old"), b"old")
+        spec = self.spec("moved", b"", base=pin, move_from="old")
+        key = self.stage(spec, b"")
+        with patch.object(self.server.staging, "_complete", side_effect=OSError()):
+            self.finish(key, status=502)
+        original = self.json("GET", "/v1/head")["commit"]
+        winner = self.publish(self.spec("old", b"other", base=original), b"other")
+        self.restart()
+        snapshot_type = type(self.server.origin.repo.snapshot(original))
+        lookup = snapshot_type.entry
+
+        def missing_page(snapshot, name):
+            if name == "old":
+                raise Missing("metadata unavailable")
+            return lookup(snapshot, name)
+
+        with patch.object(snapshot_type, "entry", missing_page):
+            self.finish(key, status=502)
+        result = self.finish(key)
+        self.assertEqual(result["commit"], original)
+        self.assertEqual(self.begin(spec), result)
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], winner)
+
+        # A matching receipt marker and correct target bytes do not prove a move.
+        spec = self.spec("target", b"bytes", base=winner, move_from="old")
+        key = self.stage(spec, b"bytes")
+        with patch.object(self.server.origin, "publish", side_effect=OSError()):
+            self.finish(key, status=502)
+        fixture = self.root / "fixture"
+        fixture.mkdir()
+        (fixture / "old").write_bytes(b"other")
+        (fixture / "target").write_bytes(b"bytes")
+        message = spec["message"] + "\n\nAstra-Upload: " + key
+        self.server.origin.repo.push("main", fixture, winner, message)
+        self.restart()
+        self.finish(key, status=409)
+        self.json("DELETE", "/v1/uploads/" + key, status=409)
 
     def test_upload_restart_interrupted_tail_and_stable_receipt(self):
         spec = self.spec("clip", b"abcdef")

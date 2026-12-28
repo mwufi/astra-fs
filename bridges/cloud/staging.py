@@ -175,37 +175,40 @@ class Staging:
             record = self.db.execute("SELECT * FROM uploads WHERE id = ?", (key,)).fetchone()
             if record is None and not new or record is not None and record["owner"] != actor.id:
                 raise Error(404, "unknown upload")
+            spec = None
             if record is not None:
                 spec = Upload.parse(json.loads(record["request"]))
-                if not actor.can_write(spec.branch, spec.path):
-                    raise Error(403, "write outside grant")
+                spec.authorize(actor)
             if key in self.busy:
                 raise Error(503, "upload busy", **{"Retry-After": "2"})
             self.busy.add(key)
         try:
-            yield record
+            yield record, spec
         finally:
             with self.lock:
                 self.busy.remove(key)
 
     @staticmethod
-    def _status(key, offset, receipt=None):
-        return {"id": key, "offset": offset, "chunk_size": BLOCK, "commit": receipt}
+    def _status(spec, key, offset, receipt=None):
+        return {"id": key, "offset": offset, "chunk_size": BLOCK, "commit": receipt, **spec.echo()}
 
     def begin(self, actor, spec):
-        if not actor.can_write(spec.branch, spec.path):
-            raise Error(403, "write outside grant")
+        spec.authorize(actor)
         if spec.size > self.max_file:
             raise Error(413, "file exceeds the configured upload limit")
-        request = encode(asdict(spec))
+        # Preserve the exact pre-move wire shape and deterministic receipt key.
+        fields = asdict(spec)
+        if spec.move_from is None:
+            del fields["move_from"]
+        request = encode(fields)
         key = hashlib.sha256(actor.id.encode() + b"\x00" + request).hexdigest()[:32]
-        with self._lease(actor, key, new=True) as record:
+        with self._lease(actor, key, new=True) as (record, _):
             if record is not None:
                 if record["request"] != request:
                     raise Error(409, "upload identity collision")
                 if record["receipt"] is None and not record["attempted"]:
                     self.origin.plan(spec, actor)
-                return self._status(key, record["offset"], record["receipt"])
+                return self._status(spec, key, record["offset"], record["receipt"])
             self.origin.plan(spec, actor)
             with self.lock, self.db:
                 count, total = self.db.execute(
@@ -227,14 +230,14 @@ class Staging:
                     "INSERT INTO uploads (id,owner,request,size,offset,updated) VALUES (?,?,?,?,0,?)",
                     (key, actor.id, request, spec.size, int(time.time())),
                 )
-            return self._status(key, 0)
+            return self._status(spec, key, 0)
 
     def append(self, actor, key, offset, payload, digest):
         if not 0 < len(payload) <= BLOCK:
             raise Error(400, "invalid block size")
         if hashlib.sha256(payload).hexdigest() != digest:
             raise Error(422, "block SHA-256 mismatch")
-        with self._lease(actor, key) as record:
+        with self._lease(actor, key) as (record, spec):
             if (
                 record["receipt"]
                 or record["attempted"]
@@ -253,13 +256,12 @@ class Staging:
                 os.fsync(stream.fileno())
             offset += len(payload)
             self._update(key, offset=offset)
-            return self._status(key, offset)
+            return self._status(spec, key, offset)
 
     def commit(self, actor, key):
-        with self._lease(actor, key) as record:
+        with self._lease(actor, key) as (record, spec):
             if record["receipt"]:
-                return self._status(key, record["size"], record["receipt"])
-            spec = Upload.parse(json.loads(record["request"]))
+                return self._status(spec, key, record["size"], record["receipt"])
             if record["offset"] != spec.size:
                 raise Error(409, "upload incomplete")
             data = self.root / key / "data"
@@ -278,14 +280,13 @@ class Staging:
                 self._update(key, attempted=1)
                 receipt = self.origin.publish(spec, actor, key, data)
             self._complete(key, receipt)
-            return self._status(key, spec.size, receipt)
+            return self._status(spec, key, spec.size, receipt)
 
     def cancel(self, actor, key):
-        with self._lease(actor, key) as record:
+        with self._lease(actor, key) as (record, spec):
             if record["receipt"]:
                 raise Error(409, "upload already published")
             if record["attempted"]:
-                spec = Upload.parse(json.loads(record["request"]))
                 receipt = self.origin.recover(
                     spec, key, self.root / key / "data", cancelling=True
                 )
@@ -294,4 +295,4 @@ class Staging:
                     raise Error(409, "upload already published")
             self._forget(key)
             self._reap(key)
-        return {"cancelled": True}
+        return {"cancelled": True, **spec.echo()}

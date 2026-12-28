@@ -97,20 +97,34 @@ class Upload:
     size: int
     sha256: str
     message: str
+    move_from: str | None = None
 
     @classmethod
     def parse(cls, fields):
-        if set(fields) != cls.__annotations__.keys():
-            raise Error(400, "expected branch, base, path, size, sha256 and message")
+        if fields.keys() | {"move_from"} != cls.__annotations__.keys():
+            raise Error(
+                400, "expected branch, base, path, size, sha256, message and optional move_from"
+            )
         spec = cls(**fields)
         branch_name(spec.branch)
         file_path(spec.path)
+        if "move_from" in fields:
+            file_path(spec.move_from)
         if type(spec.size) is not int or not 0 <= spec.size < 1 << 63:
             raise Error(400, "invalid file size")
         if not all(isinstance(s, str) and ID.fullmatch(s) for s in (spec.base, spec.sha256)):
             raise Error(400, "expected a base commit and SHA-256")
         check_message(spec.message)
         return spec
+
+    def authorize(self, actor):
+        if not actor.can_write(self.branch, self.path) or (
+            self.move_from is not None and not actor.can_write(self.branch, self.move_from)
+        ):
+            raise Error(403, "write outside grant")
+
+    def echo(self):
+        return {} if self.move_from is None else {"move_from": self.move_from, "path": self.path}
 
     def receipt_message(self, upload_id):
         return self.message + "\n\nAstra-Upload: " + upload_id
@@ -492,10 +506,23 @@ class Origin:
             return {"commit": view.id, "entries": entries}
 
     def plan(self, spec, actor):
+        spec.authorize(actor)
         if self.repo.head(spec.branch)[0] != spec.base:
             raise Conflict()
         ops = []
         with self.view(spec.base) as view:
+            if spec.move_from is not None:
+                if view.entries.get(spec.move_from, {}).get("kind") != "file":
+                    raise Error(409, "move requires an existing regular file")
+                if spec.path in view.entries:
+                    raise Error(409, "move destination already exists")
+                parent = spec.path.rpartition("/")[0]
+                if view.entries.get(parent, {}).get("kind") != "dir":
+                    raise Error(409, "move requires an existing parent directory")
+                return [
+                    {"op": "rename", "path": spec.move_from, "to": spec.path},
+                    {"op": "replace", "path": spec.path, "source": "data"},
+                ]
             parts = spec.path.split("/")
             for n in range(1, len(parts)):
                 parent = "/".join(parts[:n])
@@ -513,6 +540,15 @@ class Origin:
 
     def recover(self, spec, upload_id, data, *, cancelling=False):
         """Check for a publication that outlived its receipt, including a lost CAS ACK."""
+        def lookup(snapshot, path):
+            try:
+                return snapshot.entry(path)
+            except Missing:
+                # A missing storage object is not evidence the old path disappeared.
+                raise Corrupt("missing receipt metadata") from None
+            except FileNotFoundError:
+                return {}
+
         tip = self.repo.head(spec.branch)[0]
         if tip == spec.base:
             return None
@@ -526,7 +562,9 @@ class Origin:
                 if cancelling and desc["message"] != spec.receipt_message(upload_id):
                     return None
                 if desc["message"] == spec.receipt_message(upload_id):
-                    entry = candidate.entry(spec.path)
+                    if spec.move_from is not None and lookup(candidate, spec.move_from):
+                        raise Conflict()
+                    entry = lookup(candidate, spec.path)
                     if entry.get("kind") == "file" and entry["size"] == spec.size:
                         with data.open("rb") as stream:
                             if all(
@@ -599,9 +637,13 @@ class Origin:
             message = spec.receipt_message(upload_id)
             if self.engine:
                 return self._native_apply(spec, ops, message, data.parent)
-            entries = self.repo.snapshot(spec.base).entries.copy()
-            for op in ops[:-1]:
-                entries[op["path"]] = {"kind": "dir", "mode": 0o755, "mtime": time.time_ns()}
+            base = self.repo.snapshot(spec.base).entries
+            if spec.move_from is not None:
+                entries = NamespaceEdit(spec.branch, spec.base, spec.message, ops[:-1]).plan(base)
+            else:
+                entries = base.copy()
+                for op in ops[:-1]:
+                    entries[op["path"]] = {"kind": "dir", "mode": 0o755, "mtime": time.time_ns()}
             entries[spec.path] = {
                 "kind": "file",
                 "size": spec.size,
