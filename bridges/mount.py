@@ -27,15 +27,17 @@ import subprocess
 import sys
 import threading
 import time
+from array import array
+from bisect import bisect_right
 from functools import lru_cache
+from itertools import accumulate
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from reference.driftfs import mount as fuse
-from reference.driftfs.layout import check_tree
+from reference.driftfs.layout import FRAME, check_tree
 
 ID = re.compile(r"[0-9a-f]{64}")
-FRAME = 128 * 1024
 MAX_READ = 1 << 20
 MAX_INDEX = 512 << 20
 HELLO = struct.Struct("<8s64sQ")
@@ -199,13 +201,19 @@ class Snapshot:
             self.reader = _Stream(engine, revision, *self._options)
             self.id, self.entries = self.reader.id, self.reader.entries
         self._cached = lru_cache(maxsize=512)(self._fetch)
+        self._bounds = lru_cache(maxsize=64)(self._chunk_bounds)
 
     def close(self):
         with self._lock:
             self._closed = True
             self._cached.cache_clear()
+            self._bounds.cache_clear()
             if self.reader is not None:
                 self.reader.close()
+
+    def _chunk_bounds(self, path):
+        sizes = (loc[1] for loc in self.entries[path]["chunks"])
+        return array("Q", accumulate(sizes, initial=0))
 
     def _fetch(self, path, offset, length):
         if self.reader is not None:
@@ -247,11 +255,18 @@ class Snapshot:
                     self._fetch(path, pos, min(end - pos, MAX_READ))
                     for pos in range(offset, end, MAX_READ)
                 )
-            start = offset // FRAME * FRAME
+            # Verification frames restart at each chunk, including a short final frame.
+            bounds = self._bounds(path)
+            index = bisect_right(bounds, offset) - 1
             result = bytearray()
-            for pos in range(start, end, FRAME):
-                frame = self._cached(path, pos, min(FRAME, size - pos))
-                result.extend(frame[max(0, offset - pos) : end - pos])
+            while offset < end:
+                pos = offset - (offset - bounds[index]) % FRAME
+                stop = min(pos + FRAME, bounds[index + 1])
+                frame = self._cached(path, pos, stop - pos)
+                result.extend(frame[offset - pos : end - pos])
+                offset = stop
+                if stop == bounds[index + 1]:
+                    index += 1
             return bytes(result)
 
 

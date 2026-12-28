@@ -6,6 +6,7 @@ Set DRIFT_BIN to the native executable to run the cross-language workflows.
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -13,10 +14,85 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from bridges import mount as bridge
 from reference.driftfs.repo import Repo
+
+
+class FrameTests(unittest.TestCase):
+    @staticmethod
+    def data(offset, length):
+        # A non-power-of-two period exposes off-by-one and frame shifts.
+        start = offset % 251
+        return (bytes(range(251)) * ((start + length) // 251 + 1))[start : start + length]
+
+    def snapshot(self, sizes):
+        with patch.object(bridge, "_Stream") as stream:
+            reader = stream.return_value
+            reader.id = "a" * 64
+            reader.entries = {"asset": {"size": sum(sizes), "chunks": [[None, n] for n in sizes]}}
+            reader.read.side_effect = lambda _, pos, count: self.data(pos, count)
+            view = bridge.Snapshot(None, "main")
+        self.addCleanup(view.close)
+        return view
+
+    def test_unaligned_chunk_uses_one_verified_frame_across_file_grid(self):
+        frame = bridge.FRAME
+        start = 2 * frame + 8193
+        view = self.snapshot([start, 6 * frame])
+        for pos in (4 * frame, start + frame + 7, 4 * frame - 2):
+            self.assertEqual(view.read("asset", pos, 4096), self.data(pos, 4096))
+        view.reader.read.assert_called_once_with("asset", start + frame, frame)
+
+    def test_crossing_short_frames_and_tiny_tail(self):
+        frame = bridge.FRAME
+        boundary = 3 * frame + 11
+        view = self.snapshot([boundary, 5])
+        pos = 3 * frame - 7
+        self.assertEqual(view.read("asset", pos, 99), self.data(pos, 23))
+        self.assertEqual(view.read("asset", boundary, 5), self.data(boundary, 5))
+        self.assertEqual(view.read("asset", boundary + 5, 1), b"")
+        self.assertEqual(
+            view.reader.read.call_args_list,
+            [
+                call("asset", 2 * frame, frame),
+                call("asset", 3 * frame, 11),
+                call("asset", boundary, 5),
+            ],
+        )
+
+    def test_far_seeks_reuse_index_and_large_reads_stay_batched(self):
+        step = 4 * bridge.FRAME + 1
+        view = self.snapshot([step] * 8193)
+        size = bridge.MAX_READ
+        self.assertEqual(view.read("asset", 7, size + 29), self.data(7, size + 29))
+        self.assertEqual(
+            view.reader.read.call_args_list,
+            [call("asset", 7, size), call("asset", 7 + size, 29)],
+        )
+        self.assertEqual(view._bounds.cache_info().currsize, 0)
+        view.reader.read.reset_mock()
+        far = 8192 * step
+        for pos in (far + 7, step, far):
+            self.assertEqual(view.read("asset", pos, 31), self.data(pos, 31))
+        self.assertEqual(
+            view.reader.read.call_args_list,
+            [call("asset", far, bridge.FRAME), call("asset", step, bridge.FRAME)],
+        )
+        self.assertEqual(view._bounds.cache_info().misses, 1)
+        view.close()
+        self.assertEqual(view._bounds.cache_info().currsize, 0)
+
+    def test_failed_second_chunk_is_retried_without_returning_a_prefix(self):
+        boundary = 3 * bridge.FRAME + 11
+        view = self.snapshot([boundary, 1])
+        view.reader.read.side_effect = [b"A" * 11, OSError(errno.EIO, "bad range"), b"B"]
+        with self.assertRaises(OSError) as error:
+            view.read("asset", boundary - 1, 2)
+        self.assertEqual(error.exception.errno, errno.EIO)
+        self.assertEqual(view.read("asset", boundary - 1, 2), b"AB")
+        self.assertEqual(view.reader.read.call_count, 3)
 
 
 class BridgeTests(unittest.TestCase):
