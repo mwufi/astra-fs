@@ -1,0 +1,65 @@
+# Sync an agent's working folder
+
+`scripts/astra_sync.py` keeps ordinary local files and directories in sync with a writable Astra branch. **Deleting a previously synced file on either machine propagates that deletion.** Use a dedicated working folder, a scoped agent token and an independent backup. Keep the client scripts, credentials and sync state outside the folder.
+
+## Connect a folder
+
+Use Python 3.10+ with its standard SQLite module on Linux or macOS. Keep `astra_sync.py` and `astra.py` together in a trusted directory. Run from the root of the agent kit or checkout. This example assumes the operator created branch `render-42` and granted this agent writes under `videos`.
+
+```sh
+export ASTRA_URL=https://astra.internal.example:8443
+export ASTRA_TOKEN_FILE=/run/secrets/render-42.token
+export ASTRA_BRANCH=render-42
+python3 -IB scripts/astra.py access
+
+work="$HOME/Astra renders"
+python3 -IB scripts/astra_sync.py "$work" --subtree videos --once
+```
+
+The first run creates the final directory if absent. Its parent must exist. Use a local filesystem supporting hard links, directory locks and durable renames. The folder must belong to the agent and prohibit group and other writes. Keep the token in a private file owned by that account, mode 0400 or 0600. Every gateway token can read the entire workspace. The subtree constrains which paths this client syncs and must fit the write grant.
+
+Use `--branch NAME` to override `ASTRA_BRANCH` (default `main`). Omit `--subtree` only for a token with write access to the branch root. The selected remote directory maps directly to the local folder. For example, `"$work"/shot.mp4` maps to `videos/shot.mp4`. An empty folder can bind before the remote directory exists. A parent outside the grant must already exist.
+
+For an existing nonempty directory, inspect every file first. Add `--import-existing` on the first invocation to merge it with the branch. This authorizes publishing eligible local files immediately. Files missing on one side at first import are copied to it. A later mismatch in folder identity, gateway, branch or subtree stops the client. To change targets, start with a separate new work folder.
+
+## Work online or offline
+
+Run one pass at job boundaries with `--once`. For ongoing sync, leave the following command running in the foreground.
+
+```sh
+python3 -IB scripts/astra_sync.py "$work" --subtree videos --interval 5
+```
+
+The client polls every five seconds by default and retries transient connection failures. Local files stay usable offline. Stop with Ctrl-C and rerun with the same folder, configuration and token. To avoid publishing an unfinished render, finish and close it outside the folder on the same filesystem, then move it in.
+
+Each completed pass prints one JSON line with the branch and commit, operation counts, conflict paths and skipped paths. Progress and failures go to stderr. Exit 0 means a completed pass, which can include conflicts or deferred files. Exit 3 means repeated concurrent changes prevented convergence. Exit 1 indicates another error. Check the reported cause, then rerun. Counts describe the final comparison, and a retry can reconcile an earlier successful operation without counting it again.
+
+## Limit local storage
+
+Add a per-file download limit **from the first run** and keep it on subsequent runs. This example defers remote files larger than 128 MiB.
+
+```sh
+python3 -IB scripts/astra_sync.py "$work" --subtree videos --once \
+    --max-file-bytes 134217728
+```
+
+A deferred remote file appears in `skipped`. The client leaves its path absent or preserves an existing local version. It creates no placeholder and never treats an unseen file as deleted. Raise or remove the limit to reconcile it. The limit applies to incoming files individually. It does not cap total disk usage, evict existing files, prevent uploads or turn a deletion of a previously synced file into a local eviction. Each downloaded file needs room to stage a complete replacement. For a specific byte range, use `astra.py get` with `--offset` and `--length` outside the sync folder. Use the Mac player's timestamp seek for a movie segment.
+
+## What happens when two agents edit
+
+- The client compares a local SHA-256 and the gateway's immutable file `content_id` with their last common versions. Unchanged local device, inode, size and nanosecond timestamps allow reuse of the previous hash. Reads pin a commit and verify the exact byte ranges. Writes require an exact branch head. A stale head triggers a fresh comparison.
+- If both agents write different bytes at the same path, the branch version keeps the original name. The client saves its local version beside it, for example `shot (conflict 19d30280cc3c).mp4`, and publishes that copy too. Review both versions before removing either. Equal edits converge without another upload. An edit wins over a simultaneous deletion of the previous bytes.
+- Unchanged file moves with a matching inode and digest use a metadata rename. The receiving client can reuse its previous local bytes. A moved folder can involve multiple file renames and empty-directory operations. Only tracked empty directories are removed. A file-versus-directory conflict stops the pass so you can move one version aside.
+- Each upload is a separate commit. Ordered metadata batches contain at most 256 operations. Other clients can see intermediate commits. Use a separate branch when reviewers need to approve a complete set of changes.
+
+## Safety and recovery
+
+Sync covers regular-file contents, paths and empty folders. It does not mirror ownership, modes, timestamps, extended attributes or links. New local files are private. Visible symlinks, hard-linked files, special files, foreign owners, nested devices and ambiguous case or Unicode names stop the pass. Use physical directory paths without symlink components.
+
+The client skips dot names including `.git`, `.env`, `.DS_Store` and `.astra-previews`. It also skips common key, credential, token, editor backup and Finder metadata names. It rejects recognizable Astra bearer tokens and private-key headers in scanned data. These safeguards cannot identify every secret. Review the folder before binding and never put secrets in it.
+
+A private SQLite database records the folder binding, last common versions and interrupted operations. By default it lives under `$XDG_STATE_HOME/astra-sync` or `~/.local/state/astra-sync`. Override with `--state-dir DIR` or `ASTRA_SYNC_STATE_DIR`. Use a durable, owner-only directory outside the working tree. Preserve it across restarts. Only one sync process may hold a given work folder.
+
+Interrupted uploads resume from the gateway's acknowledged offset while the receipt, token and exact upload inputs remain valid. Downloads restart from the pinned source on a fresh comparison. The client uses a private temporary `.astra-sync-*` folder next to each destination during replacement or removal. After an interruption, rerun the same command before touching those folders. If the client reports a retained `old` file, stop other writers and preserve that file and the current visible version before manual recovery. Never clear the database to resolve a conflict.
+
+The gateway supplies the full metadata tree for a comparison. Very large namespaces are subject to the gateway's response limit. In the source checkout, run `python3 -IB tests/test_astra_sync.py` against a disposable loopback gateway. Set `DRIFT_BIN` to exercise the native Linux reader and writer.

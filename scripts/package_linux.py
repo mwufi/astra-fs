@@ -80,11 +80,15 @@ def build(lab, *, agent=False):
     stamp = int(git("show", "-s", "--format=%ct", revision))
     if agent:
         name = f"astra-fs-{version[1]}-agent"
-        include = ("LICENSE", "scripts/astra.py", "scripts/astra_video.py", "docs/AGENT-KIT.md")
+        include = (
+            "LICENSE", "scripts/astra.py", "scripts/astra_video.py", "scripts/astra_sync.py",
+            "docs/AGENT-KIT.md", "docs/SYNC.md",
+        )
         if not all(path in files for path in include):
             raise ValueError("missing client or agent kit guide")
         files = {path: files[path] for path in include}
         files["README.md"] = files.pop("docs/AGENT-KIT.md")
+        files["SYNC.md"] = files.pop("docs/SYNC.md")
     else:
         name = f"astra-fs-{version[1]}-linux-x86_64"
         files["drift"] = binary, 0o755

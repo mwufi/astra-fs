@@ -23,6 +23,8 @@ def source_archive(extra=None):
         "scripts/run": b"example script",
         "scripts/astra.py": b"client",
         "scripts/astra_video.py": b"publisher",
+        "scripts/astra_sync.py": b"sync",
+        "docs/SYNC.md": b"sync guide",
         "docs/AGENT-KIT.md": b"guide",
     }
     if extra:
@@ -81,12 +83,15 @@ class Package(unittest.TestCase):
                 "SHA256SUMS",
                 "scripts/astra.py",
                 "scripts/astra_video.py",
+                "scripts/astra_sync.py",
+                "SYNC.md",
             }
             self.assertEqual(set(tar.getnames()), {root + path for path in expected})
             self.assertEqual(tar.extractfile(root + "README.md").read(), b"guide")
             self.assertEqual(tar.extractfile(root + "REVISION").read(), b"a" * 40 + b"\n")
             self.assertEqual(tar.extractfile(root + "scripts/astra.py").read(), b"client")
             self.assertEqual(tar.extractfile(root + "scripts/astra_video.py").read(), b"publisher")
+            self.assertEqual(tar.extractfile(root + "scripts/astra_sync.py").read(), b"sync")
 
     def test_archive_identity_and_checksums(self):
         name, data = self.package()

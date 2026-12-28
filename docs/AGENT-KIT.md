@@ -1,6 +1,6 @@
 # Astra FS for cloud agents
 
-Use Python 3.10+ on Linux or macOS. The client uses the standard library. Keep both scripts in the same trusted directory. The publisher also needs FFmpeg with the fd protocol, MOV demuxer, libx264 and AAC. The kit contains no secrets or service address.
+Use Python 3.10+ on Linux or macOS. The client uses the standard library. Keep all three scripts in the same trusted directory. The publisher also needs FFmpeg with the fd protocol, MOV demuxer, libx264 and AAC. The kit contains no secrets or service address.
 
 ## Connect
 
@@ -19,6 +19,15 @@ python3 -IB scripts/astra.py access
 The token file must belong to the worker account, mode 0400 or 0600. The token can read every branch and prior version in this workspace. The operator limits writes, expiration and upload sizes. Give each worker its own credential. Never give a worker a viewer token or storage keys.
 
 If the branch is new and the operator explicitly granted permission to create it, run `python3 -IB scripts/astra.py fork "$ASTRA_BRANCH" --base "$(python3 -IB scripts/astra.py head main)"` once.
+
+## Share a live folder
+
+Use a dedicated directory for ordinary files you want to edit on both machines. The first run creates the working directory and records a baseline. Remove `--once` to keep syncing. The example skips downloads above 32 MiB. Use the range reader for those files. Deletions of tracked files propagate both ways. See the [sync guide](SYNC.md) for conflicts, recovery and ignored names.
+
+```sh
+python3 -IB scripts/astra_sync.py job-videos --branch "$ASTRA_BRANCH" --subtree videos \
+    --max-file-bytes 33554432 --once
+```
 
 ## Pin inputs before rendering
 

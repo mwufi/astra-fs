@@ -1,0 +1,437 @@
+"""Two POSIX work folders, two CLI processes and an isolated reference or Blood gateway."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts import astra, astra_auth, astra_gateway, astra_sync
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.a = self.root / "agent A"
+        self.b = self.root / "agent B"
+        auth = str(self.root / "clients.json")
+        tokens = self.root / "tokens"
+        with contextlib.redirect_stdout(io.StringIO()):
+            for cmd in [
+                ["init"], ["add", "--name", "worker", "--branch", "shots", "--subtree", "work"]
+            ]:
+                self.assertEqual(
+                    astra_auth.main([*cmd, "--auth-file", auth, "--output-dir", str(tokens)]), 0
+                )
+        backend = ["--bin", os.environ["DRIFT_BIN"]] if os.getenv("DRIFT_BIN") else ["--reference"]
+        opts = astra_gateway.options(
+            backend
+            + [
+                "--store", str(self.root / "objects"), "--auth-file", auth, "--state",
+                str(self.root / "stage"), "--init", "--port", "0",
+            ]
+        )
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        server = stack.enter_context(astra_gateway.serve(opts))
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        stack.callback(thread.join, 5)
+        stack.callback(server.shutdown)
+        self.env = {
+            "PATH": os.environ["PATH"], "HOME": str(self.root), "TMPDIR": str(self.root),
+            "ASTRA_URL": f"http://127.0.0.1:{server.server_port}",
+            "ASTRA_TOKEN_FILE": str(tokens / "worker.token"),
+            "ASTRA_BRANCH": "shots", "ASTRA_SYNC_STATE_DIR": str(self.root / "private"),
+        }
+        self.api = astra.Gateway(self.env["ASTRA_URL"], str(tokens / "agent.token"))
+        self.addCleanup(self.api.close)
+        self.main = self.api.head("main")
+        self.api.json("fork", {"branch": "shots", "base": self.main})
+        self.options = ["--subtree", "work", "--once"]
+
+    def invoke(self, folder, *args, status=0, env=None, target=None):
+        command = target or [ROOT / "scripts/astra_sync.py"]
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", *command, folder, *self.options, *args],
+            env=self.env | (env or {}), cwd=self.root, capture_output=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, status, (result.stderr, result.stdout))
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertNotIn(Path(self.env["ASTRA_TOKEN_FILE"]).read_bytes().strip(), result.stderr)
+        if status:
+            return result.stderr
+        return json.loads(result.stdout)
+
+    def seed(self, data=b"base"):
+        self.invoke(self.a)
+        (self.a / "note.txt").write_bytes(data)
+        self.invoke(self.a)
+        self.invoke(self.b)
+
+    def meter(self):
+        return self.api.json("meter")
+
+    def paths(self):
+        return {e["path"] for e in self.api.tree("shots")["entries"]}
+
+    def test_bidirectional_files_folders_renames_and_deletes(self):
+        self.invoke(self.a)
+        d = self.a / "old"
+        (d / "empty").mkdir(parents=True)
+        (d / "notes + 1.txt").write_bytes(b"first")
+        (d / "zero").touch()
+        self.assertEqual(self.invoke(self.a)["uploaded"], 2)
+        self.assertEqual(self.invoke(self.b)["downloaded"], 2)
+        self.assertTrue((self.b / "old/empty").is_dir())
+        (self.b / "old/notes + 1.txt").write_bytes(b"second")
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.assertEqual((d / "notes + 1.txt").read_bytes(), b"second")
+        before = self.meter()
+        d.rename(self.a / "new")
+        self.assertEqual(self.invoke(self.a)["renamed"], 2)
+        self.assertEqual(self.invoke(self.b)["renamed"], 2)
+        self.assertEqual(self.meter(), before)
+        self.assertFalse((self.b / "old").exists())
+        self.assertEqual((self.b / "new/notes + 1.txt").read_bytes(), b"second")
+        self.assertTrue((self.b / "new/empty").is_dir())
+        shutil.rmtree(self.b / "new")
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.assertEqual(list(self.a.iterdir()), [])
+        self.assertEqual(self.paths(), {"work"})
+        self.assertEqual(self.api.head("main"), self.main)
+
+    def test_divergent_writes_keep_both_and_identical_edits_converge(self):
+        self.seed()
+        (self.a / "note.txt").write_bytes(b"left")
+        (self.b / "note.txt").write_bytes(b"right")
+        self.invoke(self.b)
+        reply = self.invoke(self.a)
+        self.assertEqual(len(reply["conflicts"]), 1)
+        copy = reply["conflicts"][0]
+        self.assertTrue(copy.endswith(".txt"))
+        self.invoke(self.b)
+        for folder in (self.a, self.b):
+            self.assertEqual((folder / "note.txt").read_bytes(), b"right")
+            self.assertEqual((folder / copy).read_bytes(), b"left")
+            (folder / "note.txt").write_bytes(b"same")
+        tip = self.invoke(self.a)["commit"]
+        self.assertEqual(self.invoke(self.b)["conflicts"], [])
+        self.assertEqual(self.invoke(self.a)["commit"], tip)
+        self.assertEqual(self.paths(), {"work", "work/note.txt", "work/" + copy})
+
+    def test_edit_wins_over_delete_on_either_side(self):
+        self.seed()
+        for changed, deleted, value in [(self.a, self.b, b"new one"), (self.b, self.a, b"new two")]:
+            (changed / "note.txt").write_bytes(value)
+            (deleted / "note.txt").unlink()
+            self.invoke(self.a)
+            self.invoke(self.b)
+            self.invoke(self.a)
+            for work in (self.a, self.b):
+                self.assertEqual((work / "note.txt").read_bytes(), value)
+
+    def test_large_file_deferral_never_installs_a_placeholder_or_deletes_unseen_data(self):
+        self.invoke(self.a)
+        data = b"v" * (astra.BLOCK + 19)
+        (self.a / "movie.mp4").write_bytes(data)
+        tip = self.invoke(self.a)["commit"]
+        before = self.meter()
+        limited = ["--max-file-bytes", "4096"]
+        self.assertEqual(self.invoke(self.b, *limited)["skipped"], ["movie.mp4"])
+        self.assertFalse((self.b / "movie.mp4").exists())
+        (self.b / "movie.mp4").write_bytes(b"local")
+        self.assertEqual(self.invoke(self.b, *limited)["commit"], tip)
+        self.assertEqual((self.b / "movie.mp4").read_bytes(), b"local")
+        self.assertEqual(self.meter(), before)
+        reply = self.invoke(self.b)
+        self.assertEqual((self.b / "movie.mp4").read_bytes(), data)
+        self.assertEqual((self.b / reply["conflicts"][0]).read_bytes(), b"local")
+        self.assertEqual(self.meter()["ranges"] - before["ranges"], 2)
+
+    @contextlib.contextmanager
+    def session(self, folder):
+        with patch.dict(os.environ, self.env), contextlib.ExitStack() as stack:
+            args = astra_sync.arguments([str(folder), *self.options])
+            work = stack.enter_context(astra_sync.workspace(args, self.api.origin))
+            api = astra.Gateway(self.api.origin, self.env["ASTRA_TOKEN_FILE"])
+            stack.callback(api.close)
+            yield astra_sync.Sync(args, work), api
+
+    def test_initial_import_guards_private_names_and_binds_folder_and_origin(self):
+        self.a.mkdir()
+        for name in ("note.txt", ".env", ".DS_Store", "worker.token", "id_rsa", "credentials.json"):
+            (self.a / name).write_bytes(b"one")
+        (self.a / ".git").mkdir()
+        (self.a / ".git/config").write_bytes(b"repository credentials")
+        self.assertIn(b"--import-existing", self.invoke(self.a, status=1))
+        self.assertEqual(self.paths(), set())
+        self.invoke(self.a, "--import-existing")
+        self.assertEqual(self.paths(), {"work", "work/note.txt"})
+        self.assertEqual(self.meter()["upload_bytes"], 3)
+        self.assertEqual(len(list(self.a.iterdir())), 7)
+        moved = self.invoke(self.a, env={"ASTRA_URL": "http://127.0.0.1:1"}, status=1)
+        self.assertIn(b"gateway", moved)
+        self.invoke(self.a, "--branch", "main", status=1)
+        self.invoke(self.a, "--subtree", "work/inner", status=1)
+        self.a.rename(self.root / "moved")
+        self.invoke(self.a, status=1)
+        self.assertFalse(self.a.exists())
+        self.a.mkdir()
+        self.invoke(self.a, status=1)
+        self.assertEqual(self.paths(), {"work", "work/note.txt"})
+
+    def test_deny_credential_aliases_and_symlink_traversal(self):
+        self.invoke(self.a)
+        token = Path(self.env["ASTRA_TOKEN_FILE"])
+        target = self.a / "harmless.bin"
+        for make in (
+            lambda: target.symlink_to(token), lambda: os.link(token, target),
+            lambda: target.write_bytes(token.read_bytes()),
+            lambda: target.write_bytes(b"-----BEGIN PRIVATE KEY-----\n"),
+            lambda: os.mkfifo(target),
+        ):
+            make()
+            self.invoke(self.a, status=1)
+            target.unlink()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("untouched")
+        (self.a / "folder").symlink_to(outside, target_is_directory=True)
+        self.invoke(self.a, status=1)
+        self.invoke(self.a / "folder/new", status=1)
+        self.assertFalse((outside / "new").exists())
+        self.invoke(self.b, "--state-dir", self.b / "wrong", status=1)
+        self.assertEqual(self.paths(), set())
+        self.assertEqual(self.meter()["upload_bytes"], 0)
+        self.assertEqual((outside / "keep").read_text(), "untouched")
+
+    def test_scoped_access_and_single_writer_lock(self):
+        self.invoke(self.a, "--subtree", "wrong", status=1)
+        viewer = str(self.root / "tokens/viewer.token")
+        self.invoke(self.a, env={"ASTRA_TOKEN_FILE": viewer}, status=1)
+        with self.session(self.a):
+            self.assertIn(b"already running", self.invoke(self.a, status=1))
+            other = self.invoke(self.a, "--state-dir", self.root / "extra", status=1)
+            self.assertIn(b"already running", other)
+
+    def test_agent_kit_and_root_namespace_batching(self):
+        kit = self.root / "kit"
+        kit.mkdir()
+        for name in ("astra.py", "astra_sync.py"):
+            shutil.copyfile(ROOT / "scripts" / name, kit / name)
+        env = {"ASTRA_TOKEN_FILE": str(self.root / "tokens/agent.token")}
+        options = ["--subtree", "", "--branch", "main"]
+        self.a.mkdir()
+        for i in range(258):
+            (self.a / f"shot {i}").mkdir()
+        result = self.invoke(
+            self.a, *options, "--import-existing", env=env, target=[kit / "astra_sync.py"]
+        )
+        self.assertEqual(result["created_remote_dirs"], 258)
+        self.assertEqual(len(self.api.tree("main")["entries"]), 258)
+        self.assertEqual(self.api.head("shots"), self.main)
+        for folder in self.a.iterdir():
+            folder.rmdir()
+        result = self.invoke(self.a, *options, env=env, target=[kit / "astra_sync.py"])
+        self.assertEqual(result["deleted_remote"], 258)
+        self.assertEqual(self.api.tree("main")["entries"], [])
+
+    def test_metadata_protects_nonempty_folders_and_case_collisions_fail_closed(self):
+        self.invoke(self.a)
+        (self.a / "work").mkdir()
+        self.invoke(self.a)
+        self.invoke(self.b)
+        hidden = self.b / "work/.DS_Store"
+        hidden.write_bytes(b"Finder")
+        (self.a / "work").rmdir()
+        self.invoke(self.a)
+        self.invoke(self.b)
+        self.assertEqual(hidden.read_bytes(), b"Finder")
+        self.assertEqual(self.paths(), {"work"})
+        self.api.json("apply", {
+            "branch": "shots", "base": self.api.head("shots"), "message": "Ambiguous names",
+            "ops": [{"op": "mkdir", "path": "work/" + name} for name in ("Project", "project")],
+        })
+        self.assertIn(b"ambiguous", self.invoke(self.a, status=1))
+        self.assertEqual(list(self.a.iterdir()), [])
+
+    def test_local_edit_arriving_during_download_becomes_a_conflict_copy(self):
+        self.seed()
+        (self.b / "note.txt").write_bytes(b"remote")
+        self.invoke(self.b)
+        with self.session(self.a) as (sync, api):
+            original = api.read
+            edited = False
+
+            def race(*args, **kwargs):
+                nonlocal edited
+                original(*args, **kwargs)
+                if not edited:
+                    edited = True
+                    (self.a / "note.txt").write_bytes(b"late")
+
+            with patch.object(api, "read", side_effect=race):
+                result = sync.once(api)
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"remote")
+        self.assertEqual((self.a / result["conflicts"][0]).read_bytes(), b"late")
+        self.assertEqual(list(self.a.glob(".astra-sync-*")), [])
+
+    def test_concurrent_writer_invalidates_plan_without_clobbering_either_version(self):
+        self.seed()
+        (self.a / "note.txt").write_bytes(b"alpha")
+        (self.b / "note.txt").write_bytes(b"beta")
+        with self.session(self.a) as (sync, api):
+            original = api.json
+            stale = True
+
+            def race(route, *args, **kwargs):
+                nonlocal stale
+                if stale and route == "uploads":
+                    stale = False
+                    self.invoke(self.b)
+                return original(route, *args, **kwargs)
+
+            with patch.object(api, "json", side_effect=race):
+                result = sync.once(api)
+        self.assertFalse(stale)
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"beta")
+        self.assertEqual((self.a / result["conflicts"][0]).read_bytes(), b"alpha")
+        self.invoke(self.b)
+        self.assertEqual((self.b / result["conflicts"][0]).read_bytes(), b"alpha")
+
+    def test_restart_resumes_partial_upload_and_recognizes_lost_commit(self):
+        self.invoke(self.a)
+        source = self.a / "chunked"
+        source.write_bytes(b"d" * (astra.BLOCK + 31))
+        with self.session(self.a) as (sync, api):
+            original = api.request
+
+            def crash(method, *args, **kw):
+                result = original(method, *args, **kw)
+                if method == "PUT":
+                    raise SystemExit(66)
+                return result
+
+            with patch.object(api, "request", side_effect=crash), self.assertRaises(SystemExit):
+                sync.once(api)
+        self.assertEqual(self.meter()["upload_bytes"], astra.BLOCK)
+        self.invoke(self.a)
+        self.assertEqual(self.meter()["upload_bytes"], source.stat().st_size)
+        source.write_bytes(b"revision")
+        transfer = astra.transfer
+
+        def lose_ack(*args):
+            transfer(*args)
+            raise SystemExit(66)
+
+        with self.session(self.a) as (sync, api):
+            with (
+                patch.object(astra, "transfer", side_effect=lose_ack),
+                self.assertRaises(SystemExit),
+            ):
+                sync.once(api)
+        source.write_bytes(b"last")
+        before = self.meter()
+        self.assertEqual(self.invoke(self.a)["conflicts"], [])
+        self.assertEqual(self.meter()["upload_bytes"], before["upload_bytes"] + 4)
+        self.assertEqual(self.meter()["file_bytes"], 0)
+        self.invoke(self.b)
+        self.assertEqual((self.b / "chunked").read_bytes(), b"last")
+
+    def test_lost_metadata_acknowledgement_replans_without_replaying_the_move(self):
+        self.seed()
+        (self.a / "note.txt").rename(self.a / "moved")
+        before = self.meter()
+        with self.session(self.a) as (sync, api):
+            original = api.json
+            calls = []
+
+            def drop(route, *args, **kwargs):
+                result = original(route, *args, **kwargs)
+                if route == "apply":
+                    calls.append(result)
+                    raise astra.Interrupted("lost response")
+                return result
+
+            with patch.object(api, "json", side_effect=drop):
+                sync.once(api)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.paths(), {"work", "work/moved"})
+        self.assertEqual(self.meter(), before)
+
+    def test_process_death_during_local_replacement_and_conflict_publication(self):
+        self.seed()
+        points = [("rename", "old"), ("link", "new"), ("link", "old")]
+        for i, (method, trigger) in enumerate(points):
+            body = f"remote {i}".encode()
+            (self.b / "note.txt").write_bytes(body)
+            self.invoke(self.b)
+            if i == 2:
+                (self.a / "note.txt").write_bytes(b"local version")
+            code = f"""
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+from scripts import astra_sync
+real = os.{method}
+def crash(a, b, **kw):
+    result = real(a, b, **kw)
+    if (b if '{method}' == 'rename' else a) == '{trigger}':
+        os._exit(67)
+    return result
+os.{method} = crash
+sys.exit(astra_sync.main())
+"""
+            self.invoke(self.a, status=67, target=["-c", code, ROOT])
+            self.assertEqual(len(list(self.a.glob(".astra-sync-*"))), 1)
+            self.invoke(self.a)
+            self.assertEqual((self.a / "note.txt").read_bytes(), body)
+            self.assertEqual(list(self.a.glob(".astra-sync-*")), [])
+        self.invoke(self.b)
+        copies = list(self.b.glob("*conflict*"))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_bytes(), b"local version")
+
+    def test_foreground_reconnects_after_offline_edit(self):
+        self.seed()
+        (self.a / "note.txt").write_text("offline")
+        calls = []
+        actual = astra_sync.Sync.once
+
+        def offline(sync, api):
+            calls.append(1)
+            if len(calls) == 1:
+                raise astra.Interrupted("simulated disconnect")
+            return actual(sync, api)
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(astra_sync.Sync, "once", offline),
+            patch.object(astra_sync, "time") as timer,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            timer.sleep.side_effect = [None, KeyboardInterrupt()]
+            self.assertEqual(astra_sync.main([str(self.a), "--subtree", "work"]), 130)
+        self.assertIn("retrying", errors.getvalue())
+        self.assertEqual(json.loads(output.getvalue())["uploaded"], 1)
+        self.invoke(self.b)
+        self.assertEqual((self.b / "note.txt").read_text(), "offline")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

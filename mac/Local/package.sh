@@ -17,7 +17,7 @@ contents=("$dest"/*)
 cd "$(dirname "$0")/../.."
 for source in \
     mac/Local/local.py \
-    scripts/{astra,astra_auth,astra_gateway,astra_video}.py \
+    scripts/{astra,astra_auth,astra_gateway,astra_sync,astra_video}.py \
     bridges/mount.py \
     bridges/cloud/{__init__,http,origin,staging}.py \
     reference/driftfs/{__init__,cache,chunk,journal,layout,mount,repo,snapshot,store}.py \

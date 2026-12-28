@@ -1,0 +1,827 @@
+#!/usr/bin/env python3
+"""Sync ordinary POSIX files with an Astra branch. Requires Python 3.10+ and astra.py.
+
+Set ASTRA_URL and ASTRA_TOKEN_FILE. Start with a new directory or explicitly
+allow the first import of existing files. Deletions propagate in both directions.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import stat
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+if __package__:
+    from . import astra
+else:
+    # Isolated Python omits the script directory. Never import from the work tree.
+    import importlib.util
+
+    client = Path(__file__).resolve().with_name("astra.py")
+    if not client.is_file():
+        raise SystemExit("astra-sync: place astra.py beside astra_sync.py")
+    spec = importlib.util.spec_from_file_location("astra", client)
+    astra = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(astra)
+
+require = astra.require
+DIR = "dir"
+MESSAGE = "Astra folder sync"
+PRIVATE = re.compile(rb"astra_v1_[a-f0-9]{64}|-----BEGIN [A-Z ]{0,48}PRIVATE KEY-----")
+SENSITIVE_NAME = re.compile(r"(?:^|[._-])(credentials?|secrets?|tokens?)(?:[._-]|$)")
+
+
+def ignored(part):
+    name = part.casefold()
+    return (
+        name.startswith((".", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"))
+        or name in {
+            "__macosx", "icon\r", "thumbs.db", "desktop.ini", "clients.json", "auth.json"
+        }
+        or name.endswith(("~", ".key", ".pem", ".p12", ".pfx", ".jks", ".kdbx"))
+        or SENSITIVE_NAME.search(name) or "astra_v1_" in name
+    )
+
+
+def checked(path):
+    astra.relative(path)
+    parts = path.split("/")
+    require(
+        len(parts) <= 128 and path.isprintable() and not any(map(ignored, parts)),
+        "unsupported or protected sync path",
+    )
+    return path
+
+
+def ancestors(path):
+    while path := path.rpartition("/")[0]:
+        yield path
+
+
+def physical(path):
+    path = Path(os.path.abspath(path))
+    if sys.platform == "darwin" and path.parts[1:2] in (("tmp",), ("var",), ("etc",)):
+        return Path("/private").joinpath(*path.parts[1:])
+    return path
+
+
+@contextlib.contextmanager
+def directory(root, parts, *, create=False):
+    """Resolve one component per syscall. Never follow a symlink in either direction."""
+    fd = os.open("/", astra.DIRECTORY) if root is None else os.dup(root)
+    try:
+        for part in parts:
+            if create:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, 0o700, dir_fd=fd)
+            child = os.open(part, astra.DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def info(fd, name):
+    try:
+        return os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def identity(st):
+    return [st.st_dev, st.st_ino]
+
+
+def stamp(st):
+    return list(astra.stamp(st))
+
+
+def same(a, b):
+    return a is not None and b is not None and os.path.samestat(a, b)
+
+
+class Digest:
+    """Check visible files and hash incoming bytes without a second disk read."""
+
+    def __init__(self, output=None):
+        self.output = output
+        self.sha = hashlib.sha256()
+        self.tail = b""
+
+    def write(self, block):
+        for data in (self.tail + block[:128], block):
+            if b"astra_v1_" in data or b"-----BEGIN " in data:
+                require(not PRIVATE.search(data), "refusing a credential in the sync folder")
+        self.tail = (self.tail + block[-128:])[-128:]
+        self.sha.update(block)
+        return self.output.write(block) if self.output else len(block)
+
+
+class Source:
+    """Do not send a block if the checked source changed while it was read."""
+
+    def __init__(self, stream, observed):
+        self.stream, self.seek, self.observed = stream, stream.seek, observed
+
+    def read(self, count):
+        data = self.stream.read(count)
+        if stamp(os.fstat(self.stream.fileno())) != self.observed:
+            raise astra.Conflict("file changed during upload")
+        return data
+
+
+class Ledger:
+    """One private SQLite transaction per completed file or recoverable local intent."""
+
+    def __init__(self, connection):
+        self.db = connection
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)")
+
+    def get(self, key):
+        row = self.db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def rows(self, prefix):
+        items = self.db.execute("SELECT key,value FROM state WHERE key GLOB ?", (prefix + "*",))
+        return {checked(key[1:]): json.loads(value) for key, value in items}
+
+    def put(self, key, value):
+        if value is None:
+            self.db.execute("DELETE FROM state WHERE key=?", (key,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (key, json.dumps(value)))
+
+
+@contextlib.contextmanager
+def workspace(args, origin):
+    work = physical(args.directory)
+    state = physical(args.state_dir)
+    token = os.getenv("ASTRA_TOKEN_FILE")
+    require(token, "set ASTRA_TOKEN_FILE to a private bearer token file")
+    require(
+        not physical(Path.home()).is_relative_to(work) and not ignored(work.name)
+        and not work.is_relative_to(state) and not state.is_relative_to(work)
+        and not physical(Path(token).resolve()).is_relative_to(work),
+        "choose a dedicated sync folder separate from home, token and state",
+    )
+    key = hashlib.sha256(os.fsencode(work)).hexdigest() + ".sqlite3"
+    with contextlib.ExitStack() as stack:
+        private = stack.enter_context(directory(None, state.parts[1:], create=True))
+        st = os.fstat(private)
+        require(
+            st.st_uid == os.geteuid() and not st.st_mode & 0o077, "use a private state directory"
+        )
+        # On macOS flock on the database itself conflicts with SQLite's locks.
+        for item in (key, key + ".lock"):
+            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(item, flags, 0o600, dir_fd=private)
+            stack.callback(os.close, fd)
+            st = os.fstat(fd)
+            require(
+                stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid()
+                and not st.st_mode & 0o077, "invalid private sync state",
+            )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise astra.Error("sync already running for this folder") from None
+        db = stack.enter_context(contextlib.closing(sqlite3.connect(state / key)))
+        ledger = Ledger(db)
+        binding = ledger.get("binding")
+        parent = stack.enter_context(directory(None, work.parts[1:-1]))
+        if binding is None:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(work.name, 0o700, dir_fd=parent)
+        root = stack.enter_context(directory(parent, [work.name]))
+        root_info = os.fstat(root)
+        require(
+            root_info.st_uid == os.geteuid() and not root_info.st_mode & 0o022,
+            "choose a folder you own without group or other write access",
+        )
+        try:
+            fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise astra.Error("sync already running for this folder") from None
+        expected = {
+            "version": 1, "origin": origin, "branch": args.branch, "subtree": args.subtree,
+            "directory": str(work), "identity": identity(root_info),
+        }
+        if binding is None:
+            require(
+                args.import_existing or not os.listdir(root),
+                "initial folder is not empty, review files before using --import-existing",
+            )
+        else:
+            require(binding == expected, "folder identity, gateway, branch or subtree changed")
+        yield Folder(root, work, ledger, expected, args.import_existing)
+
+
+class Folder:
+    def __init__(self, root, work, ledger, binding, allow_import):
+        self.root = root
+        self.work = work
+        self.ledger = ledger
+        self.binding = binding
+        self.allow_import = allow_import
+
+    def check_root(self):
+        with directory(None, self.work.parts[1:]) as current:
+            require(same(os.fstat(current), os.fstat(self.root)), "sync folder moved or replaced")
+
+    def parent(self, path):
+        return directory(self.root, checked(path).split("/")[:-1])
+
+    def unchanged(self, path, row):
+        self.check_root()
+        try:
+            with self.parent(path) as fd:
+                actual = info(fd, path.rpartition("/")[2])
+        except FileNotFoundError:
+            actual = None
+        if row is None:
+            ok = actual is None
+        elif row["sha"] == DIR:
+            ok = actual is not None and identity(actual) == row["stamp"]
+        else:
+            ok = actual is not None and stamp(actual) == row["stamp"]
+        if not ok:
+            raise astra.Conflict("local file changed, rescanning")
+
+    def scan(self, base, token):
+        self.check_root()
+        files, protected = {}, set()
+
+        def visit(fd, prefix):
+            for name in os.listdir(fd):
+                if ignored(name):
+                    protected.update(ancestors(prefix + name))
+                    continue
+                path = checked(prefix + name)
+                current = info(fd, name)
+                if current is None:
+                    raise astra.Conflict("local file moved during scan")
+                require(
+                    current.st_dev == os.fstat(self.root).st_dev and current.st_uid == os.geteuid(),
+                    "foreign owner or nested mount in sync folder",
+                )
+                if stat.S_ISDIR(current.st_mode):
+                    with directory(fd, [name]) as child:
+                        require(same(current, os.fstat(child)), "directory changed during scan")
+                        files[path] = {"sha": DIR, "stamp": identity(current)}
+                        visit(child, path + "/")
+                    continue
+                require(
+                    stat.S_ISREG(current.st_mode) and current.st_nlink == 1
+                    and not same(current, token),
+                    "links, special files and token files are not supported",
+                )
+                old = base.get(path, {})
+                mark = stamp(current)
+                if old.get("stamp") == mark:
+                    digest = old["sha"]
+                else:
+                    with astra.regular(name, directory=fd) as stream:
+                        if stamp(os.fstat(stream.fileno())) != mark:
+                            raise astra.Conflict("file changed during scan")
+                        sink = Digest()
+                        shutil.copyfileobj(stream, sink, astra.BLOCK)
+                        digest = sink.sha.hexdigest()
+                        if stamp(os.fstat(stream.fileno())) != mark:
+                            raise astra.Conflict("file changed during scan")
+                files[path] = {"sha": digest, "stamp": mark}
+
+        visit(self.root, "")
+        return files, protected
+
+    def mkdir(self, path):
+        name = path.rpartition("/")[2]
+        with self.parent(path) as fd:
+            os.mkdir(name, 0o700, dir_fd=fd)
+            os.fsync(fd)
+            return {"sha": DIR, "stamp": identity(info(fd, name))}
+
+    def rmdir(self, path, row):
+        self.unchanged(path, row)
+        with self.parent(path) as fd:
+            try:
+                os.rmdir(path.rpartition("/")[2], dir_fd=fd)
+            except OSError as exc:
+                if exc.errno == errno.ENOTEMPTY:
+                    raise astra.Conflict("local folder is no longer empty") from None
+                raise
+            os.fsync(fd)
+
+    def recover(self):
+        """Undo an interrupted displacement or finish removing our own staging links."""
+        job = self.ledger.get("local")
+        if not job:
+            return
+        path, stage = checked(job["path"]), job["stage"]
+        require(re.fullmatch(r"\.astra-sync-[0-9a-f]{32}", stage), "invalid local journal")
+        name = path.rpartition("/")[2]
+        with self.parent(path) as fd:
+            st = info(fd, stage)
+            if st is not None:
+                require(identity(st) == job["identity"], "sync staging folder changed")
+                with directory(fd, [stage]) as tmp:
+                    old, new, target = info(tmp, "old"), info(tmp, "new"), info(fd, name)
+                    if old is not None:
+                        require(
+                            stat.S_ISREG(old.st_mode) and stamp(old)[:4] == job["previous"][:4],
+                            f"changed file retained in {stage}/old, manual recovery required",
+                        )
+                        saved = job.get("copy")
+                        preserved = saved and same(old, info(fd, saved))
+                        if not job.get("done") and not preserved and not same(new, target):
+                            if target is None:
+                                os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
+                            else:
+                                require(
+                                    same(old, target),
+                                    f"concurrent file in {stage}/old, manual recovery required",
+                                )
+                            os.fsync(fd)
+                        os.unlink("old", dir_fd=tmp)
+                    if new is not None:
+                        require(stat.S_ISREG(new.st_mode), "invalid staged file")
+                        os.unlink("new", dir_fd=tmp)
+                    os.fsync(tmp)
+                os.rmdir(stage, dir_fd=fd)
+                os.fsync(fd)
+        with self.ledger.db:
+            self.ledger.put("local", None)
+
+    def install(self, path, local, remote=None, download=None, copy=None):
+        """Publish without overwriting a racing writer. Capture only the scanned inode."""
+        name = path.rpartition("/")[2]
+        stage = ".astra-sync-" + secrets.token_hex(16)
+        with self.parent(path) as fd:
+            os.mkdir(stage, 0o700, dir_fd=fd)
+            os.fsync(fd)
+            job = {
+                "path": path, "stage": stage, "identity": identity(info(fd, stage)),
+                "previous": local and local["stamp"], "copy": copy and copy.rpartition("/")[2],
+            }
+            with self.ledger.db:
+                self.ledger.put("local", job)
+            try:
+                with directory(fd, [stage]) as tmp:
+                    row = None
+                    if remote:
+                        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                        with os.fdopen(os.open("new", flags, 0o600, dir_fd=tmp), "wb") as stream:
+                            sink = Digest(stream)
+                            download(sink)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                            require(stream.tell() == remote["size"], "incorrect download size")
+                            digest = sink.sha.hexdigest()
+                            incoming = stamp(os.fstat(stream.fileno()))
+                        row = {"id": remote["id"], "sha": digest, "stamp": None}
+                    self.unchanged(path, local)
+                    if local and row and local["sha"] == row["sha"]:
+                        with self.ledger.db:
+                            self.ledger.put("F" + path, dict(row, stamp=local["stamp"]))
+                        return False
+                    if local:
+                        os.rename(name, "old", src_dir_fd=fd, dst_dir_fd=tmp)
+                        os.fsync(tmp)
+                        captured = info(tmp, "old")
+                        require(
+                            stamp(captured)[:4] == local["stamp"][:4] and captured.st_nlink == 1,
+                            "local file changed during replacement",
+                        )
+                        if copy:
+                            os.link("old", job["copy"], src_dir_fd=tmp, dst_dir_fd=fd)
+                    if remote:
+                        os.link("new", name, src_dir_fd=tmp, dst_dir_fd=fd)
+                    os.fsync(fd)
+                    with self.ledger.db:
+                        self.ledger.put("F" + path, row)
+                        self.ledger.put("local", dict(job, done=True))
+            finally:
+                self.recover()
+            if remote:
+                actual = info(fd, name)
+                if actual and stamp(actual)[:4] == incoming[:4]:
+                    with self.ledger.db:
+                        self.ledger.put("F" + path, dict(row, stamp=stamp(actual)))
+        return bool(copy)
+
+
+def remote_files(tree, subtree):
+    files, protected, missing = {}, set(), set()
+    if subtree:
+        missing = {subtree, *ancestors(subtree)}
+    for entry in tree["entries"]:
+        name = entry["path"]
+        if name in missing:
+            require(entry["kind"] == DIR, "a subtree component is not a directory")
+            missing.remove(name)
+        if subtree and not name.startswith(subtree + "/"):
+            continue
+        path = name[len(subtree) + 1 :] if subtree else name
+        if any(map(ignored, path.split("/"))):
+            protected.update(ancestors(path))
+            continue
+        checked(path)
+        require(entry["kind"] != "link", "links in the remote sync subtree are not supported")
+        if entry["kind"] == DIR:
+            files[path] = {"id": DIR}
+        else:
+            files[path] = {"id": astra.commit(entry["content_id"]), "size": entry["size"]}
+    return files, protected, missing
+
+
+def check_names(base, local, remote):
+    aliases = {}
+    for path in base.keys() | local.keys() | remote.keys():
+        key = unicodedata.normalize("NFC", path).casefold()
+        require(aliases.setdefault(key, path) == path, "ambiguous case or Unicode names")
+        kinds = {t[path][field] == DIR for t, field in (
+            (base, "id"), (local, "sha"), (remote, "id")
+        ) if path in t}
+        require(len(kinds) == 1, f"file/directory conflict at {path!r}, move one version aside")
+    return aliases
+
+
+def conflict_name(path, digest, aliases):
+    parent, sep, name = path.rpartition("/")
+    suffix = Path(name).suffix
+    if len(suffix.encode()) > 32:
+        suffix = ""
+    stem = name.removesuffix(suffix)
+    for index in range(1, 1001):
+        label = f" (conflict {digest[:12]}" + (f"-{index}" if index > 1 else "") + ")"
+        limit = 255 - len((label + suffix).encode())
+        result = parent + sep + stem.encode()[:limit].decode(errors="ignore") + label + suffix
+        key = unicodedata.normalize("NFC", result).casefold()
+        if key not in aliases:
+            aliases[key] = result
+            return checked(result)
+    raise astra.Error("too many conflict copies")
+
+
+class Plan:
+    def __init__(self, local, remote, base, max_file_bytes):
+        self.aliases = check_names(base, local, remote)
+        self.put, self.pull, self.remove_here, self.remove_there = set(), set(), set(), set()
+        self.conflicts, self.skipped, self.dirs = set(), set(), set()
+        self.moves = {}
+        known = {(row["sha"], row["id"]) for row in base.values()}
+        files = set()
+        for path in set(local) | set(remote):
+            left, right, old = local.get(path), remote.get(path), base.get(path, {})
+            if (left or {}).get("sha") == DIR or (right or {}).get("id") == DIR:
+                if not old or left and right:
+                    self.dirs.add(path)
+                continue
+            same_left = left and old.get("sha") == left["sha"]
+            same_right = right and old.get("id") == right["id"]
+            if not right and same_left:
+                self.remove_here.add(path)
+                continue
+            if not left and same_right:
+                self.remove_there.add(path)
+                continue
+            files.add(path)
+            if left and right and (left["sha"], right["id"]) in known:
+                continue
+            if not right or same_right:
+                self.put.add(path)
+            elif max_file_bytes is not None and right["size"] > max_file_bytes:
+                self.skipped.add(path)
+            else:
+                self.pull.add(path)
+                if left and not same_left:
+                    self.conflicts.add(path)
+
+        # A move needs both an unchanged source and an absent destination.
+        # Match by inode and digest. Copies and edited moves use ordinary uploads.
+        sources = {
+            (tuple(base[p]["stamp"][:2]), base[p]["sha"]): p
+            for p in self.remove_there if base[p].get("stamp")
+        }
+        for path in sorted(self.put):
+            row = local[path]
+            src = sources.get((tuple(row["stamp"][:2]), row["sha"]))
+            if src and path not in remote and path not in base:
+                self.moves[src] = path
+                self.put.remove(path)
+                self.remove_there.remove(src)
+        for path in files | self.dirs:
+            self.dirs.update(ancestors(path))
+        available = {base[p]["id"]: p for p in sorted(self.remove_here)}
+        self.reuse = {}
+        for path in sorted(self.pull - local.keys()):
+            if source := available.pop(remote[path]["id"], None):
+                self.reuse[path] = source
+
+
+class Sync:
+    def __init__(self, args, folder):
+        self.args = args
+        self.folder = folder
+        self.ledger = folder.ledger
+        self.tree = None
+
+    def remote(self, path):
+        return astra.relative(self.args.subtree + "/" + path if self.args.subtree else path)
+
+    def apply(self, operations):
+        def send(batch):
+            self.mutating = True
+            self.folder.check_root()
+            result = self.api.json(
+                "apply",
+                {"branch": self.args.branch, "base": self.pin, "ops": batch, "message": MESSAGE},
+                repeat=False, timeout=1260,
+            )
+            self.pin = astra.commit(result["commit"])
+
+        batch, size = [], 0
+        for op in operations:
+            count = len(astra.encode(op)) + 1
+            if len(batch) == 256 or size + count > 63 * 1024:
+                send(batch)
+                batch, size = [], 0
+            batch.append(op)
+            size += count
+        if batch:
+            send(batch)
+
+    def payload(self, path, base, row):
+        return {
+            "branch": self.args.branch, "base": base, "path": self.remote(path),
+            "sha256": row["sha"], "size": row["stamp"][2], "message": MESSAGE,
+        }
+
+    def recover_uploads(self, remote):
+        # A crash may leave an accepted upload without a local baseline. Inspect
+        # its exact receipt before treating a later edit as a new conflict.
+        for path, pending in self.ledger.rows("U").items():
+            base, row = pending["base"], pending["row"]
+            receipt = None
+            if base != self.pin:
+                request = self.payload(path, base, row)
+                with contextlib.suppress(astra.Conflict):
+                    response = self.api.json("uploads", request)
+                    receipt = astra.position(response, request["size"])["commit"]
+            with self.ledger.db:
+                if receipt:
+                    published = remote
+                    if receipt != self.pin:
+                        published = remote_files(self.api.tree(receipt), self.args.subtree)[0]
+                    self.remember(path, row, published[path])
+                self.ledger.put("U" + path, None)
+
+    def remember(self, path, row, entry):
+        require(
+            row["sha"] == DIR and entry["id"] == DIR
+            or row["sha"] != DIR and row["stamp"][2] == entry.get("size"),
+            "published file does not match the expected metadata",
+        )
+        self.ledger.put("F" + path, dict(row, id=entry["id"]))
+
+    def publish(self, paths, local):
+        if not paths:
+            return
+        for path in sorted(paths):
+            row = local[path]
+            payload = self.payload(path, self.pin, row)
+            self.folder.unchanged(path, row)
+            with self.folder.parent(path) as fd, astra.regular(
+                path.rpartition("/")[2], directory=fd
+            ) as source:
+                actual = os.fstat(source.fileno())
+                require(
+                    stamp(actual) == row["stamp"] and actual.st_nlink == 1
+                    and not same(actual, self.api.token_stat), "unsafe or changed upload source",
+                )
+                with self.ledger.db:
+                    self.ledger.put("U" + path, {"base": self.pin, "row": row})
+                self.mutating = True
+                self.pin = astra.transfer(
+                    self.api, Source(source, row["stamp"]), payload,
+                    lambda: self.folder.unchanged(path, row),
+                )
+        # All writes form one conditional chain. One pinned tree is enough to
+        # learn every new content_id, even if a peer has since moved the branch.
+        self.tree = self.api.tree(self.pin)
+        published = remote_files(self.tree, self.args.subtree)[0]
+        with self.ledger.db:
+            for path in paths:
+                self.remember(path, local[path], published[path])
+                self.ledger.put("U" + path, None)
+
+    def fetch(self, path, local, remote, plan):
+        def download(stream):
+            if path in plan.reuse:
+                source = plan.reuse[path]
+                self.folder.unchanged(source, local[source])
+                with self.folder.parent(source) as fd, astra.regular(
+                    source.rpartition("/")[2], directory=fd
+                ) as inp:
+                    require(stamp(os.fstat(inp.fileno())) == local[source]["stamp"], "changed move")
+                    shutil.copyfileobj(inp, stream, astra.BLOCK)
+                self.folder.unchanged(source, local[source])
+            else:
+                self.api.read(self.pin, self.remote(path), stream, remote[path]["size"])
+
+        copy = None
+        if path in plan.conflicts:
+            copy = conflict_name(path, local[path]["sha"], plan.aliases)
+            self.remote(copy)
+        if self.folder.install(path, local.get(path), remote[path], download, copy):
+            with self.folder.parent(copy) as fd:
+                saved = info(fd, copy.rpartition("/")[2])
+            require(
+                saved and stamp(saved)[:4] == local[path]["stamp"][:4], "conflict copy changed"
+            )
+            local[copy] = dict(local[path], stamp=stamp(saved))
+            plan.put.add(copy)
+            self.copies.add(copy)
+
+    def reconcile(self):
+        grant = self.api.json("access")
+        subtree, branch = self.args.subtree, self.args.branch
+        scope = grant["subtree"]
+        require(
+            grant["branch"] in ("*", branch)
+            and (scope is None or subtree == scope or subtree.startswith(scope + "/")),
+            "select a writable branch and subtree within this token's grant",
+        )
+        if self.tree is None or self.tree["commit"] != self.api.head(branch):
+            self.tree = self.api.tree(branch)
+        self.pin = self.tree["commit"]
+        remote, guarded_remote, missing = remote_files(self.tree, subtree)
+        self.recover_uploads(remote)
+        base = self.ledger.rows("F")
+        local, guarded_local = self.folder.scan(base, self.api.token_stat)
+        plan = Plan(local, remote, base, self.args.max_file_bytes)
+        if self.ledger.get("binding") is None:
+            require(
+                self.folder.allow_import or not local, "review files before using --import-existing"
+            )
+            with self.ledger.db:
+                self.ledger.put("binding", self.folder.binding)
+
+        # Never interpret the absence of an unhydrated file as a deletion.
+        local_dirs = {p for p, row in local.items() if row["sha"] == DIR}
+        remote_dirs = {p for p, row in remote.items() if row["id"] == DIR}
+        make_here = plan.dirs - local_dirs
+        make_there = plan.dirs - remote_dirs
+        empty_here = local_dirs - plan.dirs - guarded_local
+        empty_there = remote_dirs - plan.dirs - guarded_remote
+        with self.ledger.db:
+            for path in base.keys() - local.keys() - remote.keys():
+                self.ledger.put("F" + path, None)
+            for path in (local.keys() & remote.keys()) - plan.put - plan.pull - plan.skipped:
+                if base.get(path) != dict(local[path], id=remote[path]["id"]):
+                    self.remember(path, local[path], remote[path])
+
+        for path in sorted(make_here):
+            local[path] = self.folder.mkdir(path)
+        for path in sorted(plan.pull):
+            self.fetch(path, local, remote, plan)
+
+        # A metadata move is conditional on the same tree as our comparison.
+        # Create all missing parents explicitly and delete empty folders last.
+        create = {self.remote(p) for p in make_there}
+        if create or plan.put or plan.moves:
+            create.update(missing)
+        require(
+            not scope or all(p == scope or p.startswith(scope + "/") for p in create),
+            "create parents above the grant root before syncing",
+        )
+        operations = [{"op": "mkdir", "path": path} for path in sorted(create)]
+        for old, new in plan.moves.items():
+            self.folder.unchanged(old, None)
+            self.folder.unchanged(new, local[new])
+            operations.append({"op": "rename", "path": self.remote(old), "to": self.remote(new)})
+        self.apply(operations)
+        with self.ledger.db:
+            for path in make_here | make_there:
+                self.remember(path, local[path], {"id": DIR})
+            for old, new in plan.moves.items():
+                self.remember(new, local[new], remote[old])
+                self.ledger.put("F" + old, None)
+
+        self.publish(plan.put, local)
+        removals = sorted(plan.remove_there) + sorted(empty_there, reverse=True)
+        for path in removals:
+            self.folder.unchanged(path, None)
+        self.apply({"op": "delete", "path": self.remote(p)} for p in removals)
+        with self.ledger.db:
+            for path in removals:
+                self.ledger.put("F" + path, None)
+        if self.api.head(branch) != self.pin:
+            raise astra.Conflict("branch advanced during synchronization")
+        for path in sorted(plan.remove_here):
+            self.folder.install(path, local[path])
+        for path in sorted(empty_here, reverse=True):
+            self.folder.rmdir(path, local[path])
+            with self.ledger.db:
+                self.ledger.put("F" + path, None)
+        return {
+            "branch": branch, "commit": self.pin, "uploaded": len(plan.put),
+            "downloaded": len(plan.pull) - len(plan.reuse),
+            "renamed": len(plan.moves) + len(plan.reuse),
+            "deleted_local": len(plan.remove_here) - len(plan.reuse) + len(empty_here),
+            "deleted_remote": len(removals), "created_local_dirs": len(make_here),
+            "created_remote_dirs": len(create), "conflicts": sorted(self.copies),
+            "skipped": sorted(plan.skipped),
+        }
+
+    def once(self, api):
+        self.api = api
+        self.copies = set()
+        for attempt in range(4):
+            self.mutating = False
+            self.folder.check_root()
+            self.folder.recover()
+            try:
+                return self.reconcile()
+            except (astra.Conflict, astra.Interrupted, FileExistsError) as exc:
+                if attempt == 3 or isinstance(exc, astra.Interrupted) and not self.mutating:
+                    raise
+                self.tree = None
+                time.sleep(0.1 * 2**attempt)
+
+
+def arguments(argv):
+    state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "astra-sync"
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("-b", "--branch", default=os.getenv("ASTRA_BRANCH", "main"))
+    parser.add_argument("--subtree", default="", help="remote directory mapped to the local root")
+    parser.add_argument("--once", action="store_true", help="perform one reconciliation and exit")
+    parser.add_argument("--interval", type=int, default=5, help="poll interval in seconds")
+    parser.add_argument("--import-existing", action="store_true", help="allow first import")
+    parser.add_argument("--max-file-bytes", type=int, help="defer larger remote files")
+    parser.add_argument(
+        "--state-dir", type=Path, default=os.getenv("ASTRA_SYNC_STATE_DIR") or state,
+        help="private state outside the sync folder",
+    )
+    args = parser.parse_args(argv)
+    astra.branch(args.branch)
+    if args.subtree:
+        checked(args.subtree)
+    require(1 <= args.interval <= 86400, "choose an interval between 1 and 86400 seconds")
+    require(args.max_file_bytes is None or astra.number(args.max_file_bytes), "invalid byte limit")
+    return args
+
+
+def main(argv=None):
+    try:
+        args = arguments(argv)
+        url = os.getenv("ASTRA_URL")
+        parts = astra.endpoint(url)
+        with workspace(args, f"{parts.scheme}://{parts.netloc}") as folder:
+            sync = Sync(args, folder)
+            delay = args.interval
+            while True:
+                try:
+                    with contextlib.closing(
+                        astra.Gateway(url, os.getenv("ASTRA_TOKEN_FILE"))
+                    ) as api:
+                        result = sync.once(api)
+                    print(json.dumps(result, separators=(",", ":")), flush=True)
+                    delay = args.interval
+                except (astra.Conflict, astra.Interrupted) as exc:
+                    if args.once:
+                        raise
+                    print(f"astra-sync: {exc}, retrying in {delay}s", file=sys.stderr, flush=True)
+                    time.sleep(delay)
+                    delay = min(60, delay * 2)
+                    continue
+                if args.once:
+                    return 0
+                time.sleep(args.interval)
+    except (astra.Error, OSError, sqlite3.Error) as exc:
+        print(f"astra-sync: {exc}", file=sys.stderr)
+        return 3 if isinstance(exc, astra.Conflict) else 1
+    except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        print("astra-sync: invalid URL, state or gateway response", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

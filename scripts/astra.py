@@ -137,14 +137,26 @@ def retry(operation):
 
 class Gateway:
     def __init__(self, url, token_file):
-        parts = endpoint(url)
-        self.origin = f"{parts.scheme}://{parts.netloc}"
         require(token_file, "set ASTRA_TOKEN_FILE to a private bearer token file")
         with regular(token_file, private=True) as stream:
             self.token_stat = os.fstat(stream.fileno())
             raw = stream.read(128)
             require(re.fullmatch(rb"astra_v1_[a-f0-9]{64}(?:\r?\n)?", raw), "invalid token file")
-            self.token = raw.strip().decode("ascii")
+            self._configure(url, raw.strip().decode("ascii"))
+
+    @classmethod
+    def session(cls, url, token):
+        """Use an in-memory credential supplied over a private app pipe."""
+        require(isinstance(token, str) and re.fullmatch("astra_v1_[a-f0-9]{64}", token), "invalid session")
+        api = cls.__new__(cls)
+        api.token_stat = None
+        api._configure(url, token)
+        return api
+
+    def _configure(self, url, token):
+        parts = endpoint(url)
+        self.origin = f"{parts.scheme}://{parts.netloc}"
+        self.token = token
         if parts.scheme == "https":
             self.conn = http.client.HTTPSConnection(
                 parts.hostname, parts.port, context=ssl.create_default_context()
@@ -508,7 +520,8 @@ def push(api, args):
     base = resolve_base(api, args.base) if args.base is not None else api.head(args.branch)
     with regular(args.source) as source:
         info = os.fstat(source.fileno())
-        require(not os.path.samestat(info, api.token_stat), "cannot upload the gateway token file")
+        require(api.token_stat is None or not os.path.samestat(info, api.token_stat),
+                "cannot upload the gateway token file")
 
         def check_source():
             current = os.stat(args.source, follow_symlinks=False)
