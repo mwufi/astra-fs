@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Publish a local MOV or MP4 and a seekable H.264 preview to Astra FS.
 
-Set ASTRA_URL and ASTRA_TOKEN_FILE as for astra.py. Use the same --base,
-message, source bytes and encoder when resuming after interruption.
+Set ASTRA_URL and ASTRA_TOKEN_FILE as for astra.py. Resume with the same
+base (--base ID or --base-from DIR), message, source bytes and encoder.
 """
 
 import argparse
@@ -16,7 +16,15 @@ from pathlib import Path
 if __package__:
     from . import astra
 else:
-    import astra
+    # Python -I omits the script directory. Load only our sibling client.
+    import importlib.util
+
+    client = Path(__file__).resolve().with_name("astra.py")
+    if not client.is_file():
+        raise SystemExit("astra-video: place astra.py beside astra_video.py")
+    spec = importlib.util.spec_from_file_location("astra", client)
+    astra = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(astra)
 
 PREVIEWS = ".astra-previews"
 SCALE = (
@@ -64,7 +72,7 @@ def encode(source, output):
 
 def publish(api, args):
     astra.branch(args.branch)
-    astra.commit(args.base)
+    args.base = astra.resolve_base(api, args.base)
     path = astra.relative(args.path)
     astra.require(
         path.lower().endswith((".mp4", ".mov", ".m4v")) and PREVIEWS not in path.split("/"),
@@ -122,7 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("source", type=Path)
     parser.add_argument("path", metavar="REMOTE_PATH")
-    parser.add_argument("--base", required=True, metavar="ID", help="expected branch head")
+    astra.add_upload_base(parser, required=True)
     parser.add_argument("-b", "--branch", default=os.getenv("ASTRA_BRANCH", "main"))
     parser.add_argument("-m", "--message", help="original movie commit message")
     args = parser.parse_args()

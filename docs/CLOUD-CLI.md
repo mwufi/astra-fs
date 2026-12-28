@@ -26,6 +26,12 @@ For an existing branch, start with `base=$(python3 "$client" head daily-render)`
 
 Check `access` before a long render. It reports the write branch, subtree, fork permission, expiration and maximum upload size in bytes. A null branch means read-only. Every valid gateway token can read this workspace's history and files. Use a separate workspace for information the agent must never read. Give a viewer the commit ID and path.
 
+For a movie with a second, lower-bitrate quality, run [the video publisher](VIDEO-PUBLISH.md) in place of the single-file push. Hand off the original file path and the final commit. A [Mac viewer](MAC.md) can open the resulting link with ⌘L. The link contains the path, time and revision. It cannot set the server address or grant access.
+
+```sh
+python3 "$client" link videos/shot-01.mp4 --ref "$tip" --at 12.50
+```
+
 ## Read a segment or select inputs
 
 `get` accepts a byte offset and count. This example requests one MiB near the end of a 2 GB movie. Its output is a binary excerpt. Playback at a time in seconds also requires the container index, nearby keyframe and decoder. The Mac player handles those requests.
@@ -54,6 +60,21 @@ python3 "$client" pull job --only tools/render.py --only assets/sky.exr \
 - Reads pin the commit first and use [HTTP byte ranges](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2) of at most 8 MiB. The client checks the 206 status, exact span, size, commit, strong ETag and SHA-256 for each response. The gateway supplies the digest and is trusted to verify the origin.
 - `meter` reports gateway-wide payload counters since startup. Isolate other clients when comparing deltas. These counts exclude metadata, transport and the extra bytes needed to verify chunks at the storage service.
 
+## Keep the write tied to the inputs
+
+Suppose a trusted coordinator has already forked a worker branch containing `videos/shot.json`. The worker may read the entire workspace and can write to `videos` on that branch. Run the following in a private directory with the same client and environment as above.
+
+```sh
+set -eu
+python3 "$client" clone review-job
+python3 "$client" pull review-job --only videos/shot.json --max-bytes 1048576
+# Edit the selected file here.
+python3 "$client" push review-job/videos/shot.json videos/shot.json \
+    --base-from review-job -m "Adjust shot settings"
+```
+
+`--base-from` takes the saved commit from the clone and checks its gateway address. It is an alternative to `--base ID`. The destination branch still comes from `-b` or `ASTRA_BRANCH`. Protect the local metadata as part of the job. The command leaves the original clone pinned. A stale head fails instead of overwriting a concurrent change. A different tunnel port has a different origin, so supply an independently verified `--base` after reconnecting through a new tunnel. If neither option is supplied to `push`, it observes the current branch head just before publication. That mode cannot detect changes made while the agent worked on an older version.
+
 ## Recover an interrupted push
 
 The client hashes a finished regular file in bounded blocks, then streams the missing bytes. Keep the source unchanged through publication. The gateway verifies each block and the completed file. A successful push prints a commit ID to stdout. The base, upload ID and initial byte offset go to stderr.
@@ -79,7 +100,8 @@ Use `python3 scripts/astra.py [-b BRANCH] COMMAND`. The branch defaults to `ASTR
 | `pull DIR --only PATH` | Add selected files at the clone's pin |
 | `checkout DIR --only PATH [--ref REF]` | Sparse export to a new directory |
 | `get PATH [--ref REF] [--offset N] [--length N] [-o FILE]` | Exact binary data |
-| `push SOURCE PATH [--base ID] [-m MESSAGE]` | Upload or resume one file and print the new ID |
+| `link PATH [--ref REF] [--at SECONDS]` | A pinned `astrafs://` link for a file or movie timestamp, checked using metadata only |
+| `push SOURCE PATH [--base ID or --base-from DIR] [-m MESSAGE]` | Upload or resume one file and print the new ID |
 | `cancel UPLOAD_ID`, `meter` | JSON cancellation status or transfer counters |
 
 Git's [partial clone](https://git-scm.com/docs/git-clone) defers object retrieval. [Sparse checkout](https://git-scm.com/docs/git-sparse-checkout) selects working-tree paths. Astra uses its own HTTP protocol and [DriftFS snapshots](FORMAT.md) for those workflows and for reads inside large files. Tree operations still require the full metadata response. Use the [native Linux client](../README.md#build-and-run) for a mounted workspace, merge, audit or multi-file transaction.

@@ -349,6 +349,44 @@ class AgentClient(unittest.TestCase):
         self.assertEqual(spec["path"], VIDEO)
         self.assertEqual(data, state.source.read_bytes())
 
+    def test_push_from_clone_retries_same_receipt_but_rejects_a_stale_edit(self):
+        state = self.server
+        self.cli("clone", "job")
+        self.cli("fork", "agent", "--base", BASE)
+        self.cli("pull", "job", "--only", TEXT)
+        source = self.work / "job" / TEXT
+        source.write_bytes(b"edited")
+        state.calls.clear()
+        args = ("-b", "agent", "push", source, TEXT, "--base-from", "job")
+        self.cli(*args, "--base", BASE, status=2)
+        for _ in range(2):
+            self.assertEqual(self.cli(*args).decode().strip(), NEXT)
+        source.write_bytes(b"different edit")
+        self.cli(*args, status=3)
+        self.assertEqual(state.commits, 1)
+        self.assertEqual(state.offsets, [0])
+        self.assertEqual(state.branches, {"main": BASE, "agent": NEXT})
+        self.assertTrue(all(path.startswith("/v1/uploads") for _, path, _ in state.calls))
+
+    def test_push_from_clone_checks_origin_permissions_and_tree_before_contacting_gateway(self):
+        state = self.server
+        state.source.write_bytes(b"local")
+        self.cli("clone", "job")
+        pin = self.work / "job" / ".astra.json"
+        metadata = json.loads(pin.read_bytes())
+        state.calls.clear()
+        args = ("push", state.source, TEXT, "--base-from", "job")
+        pin.chmod(0o644)
+        self.cli(*args, status=1)
+        pin.chmod(0o600)
+        pin.write_text(json.dumps(dict(metadata, origin="https://other.invalid")))
+        self.cli(*args, status=1)
+        self.cli("pull", "job", "--only", TEXT, status=1)
+        metadata["tree"]["entries"][0]["path"] = "../unsafe"
+        pin.write_text(json.dumps(metadata))
+        self.cli(*args, status=1)
+        self.assertEqual(state.calls, [])
+
     def test_retry_from_new_process(self):
         state = self.server
         state.source.write_bytes(b"a" * 30)

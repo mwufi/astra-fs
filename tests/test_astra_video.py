@@ -133,7 +133,7 @@ class Video(unittest.TestCase):
         }
         script = ROOT / "scripts" / ("astra_video.py" if video else "astra.py")
         result = subprocess.run(
-            [sys.executable, script, *args],
+            [sys.executable, "-I", "-B", script, *args],
             cwd=self.root,
             env=env,
             capture_output=True,
@@ -176,6 +176,28 @@ class Video(unittest.TestCase):
         history = json.loads(self.cli("log"))["commits"]
         self.assertEqual([item["id"] for item in history], [pin, original, self.base])
         self.assertEqual(self.cli("head", "main").decode().strip(), self.base)
+
+    def test_publish_from_clone_reuses_receipts_and_rejects_stale_or_foreign_pin(self):
+        sample(self.source, "320x240")
+        self.gateway()
+        self.cli("clone", "job")
+        args = [self.source, REMOTE, "--base-from", "job", "-m", "Render Tide"]
+        self.invoke(*args[:2], video=True, status=2)
+        self.invoke(*args, "--base", self.base, video=True, status=2)
+        pin = self.invoke(*args, video=True).stdout
+        uploaded = self.meter()
+        self.assertEqual(self.invoke(*self.args, video=True).stdout, pin)
+        self.assertEqual(self.invoke(*args, video=True).stdout, pin)
+        self.invoke(*args[:-1], "Different render", video=True, status=3)
+        clone = self.root / "job" / ".astra.json"
+        metadata = json.loads(clone.read_bytes())
+        clone.write_text(json.dumps(dict(metadata, origin="https://other.invalid")))
+        failure = self.invoke(*args, video=True, status=1)
+        self.assertIn(b"different gateway than this clone", failure.stderr)
+        self.assertNotIn(b"encoded", failure.stderr)
+        self.assertEqual(self.meter(), uploaded)
+        self.assertEqual(self.cli("head"), pin)
+        self.assertEqual(len(json.loads(self.cli("log"))["commits"]), 3)
 
     def test_partial_publication_resumes_at_exact_source_pin(self):
         sample(self.source, "320x240")

@@ -20,10 +20,17 @@ base=$(python3 scripts/astra.py head)
 tip=$(python3 scripts/astra_video.py render.mp4 videos/shot-01.mp4 \
     --base "$base" -m "Render shot 01")
 python3 scripts/astra.py ls videos --ref "$tip"
-python3 scripts/astra.py link videos/shot-01.mp4 --ref "$tip" --at 72.96
 ```
 
-The optional `-b BRANCH` overrides `ASTRA_BRANCH`. Only the final commit ID goes to stdout. Progress, including the original's commit ID, goes to stderr. Open the final revision in the Mac app so it can see both files.
+For a [metadata clone](CLOUD-CLI.md#keep-the-write-tied-to-the-inputs), use `--base-from DIR` in place of `--base ID`. The optional `-b BRANCH` overrides `ASTRA_BRANCH`. Only the final commit ID goes to stdout. Progress, including the original's commit ID, goes to stderr. Open the final revision in the Mac app so it can see both files.
+
+To review a specific moment, send the viewer a link made with the **original path and final commit**. Pick a time within the movie.
+
+```sh
+python3 scripts/astra.py link videos/shot-01.mp4 --ref "$tip" --at 12.50
+```
+
+The viewer needs access to the same gateway in Astra FS. The link includes the path, revision and seek time. It grants no access by itself. The app can switch between Preview and Original at the current time.
 
 The second path is `videos/.astra-previews/<content_id>.mp4`. For a root-level original it is `.astra-previews/<content_id>.mp4`. The gateway computes this ID from the original's ordered chunk digests and lengths. Replacing a movie with different bytes selects a different preview path. Earlier previews remain in the snapshot unless removed separately. A content-derived name helps pair the files. A writer with access to the directory can replace the preview, so use trusted publishers.
 

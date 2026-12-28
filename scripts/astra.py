@@ -2,7 +2,7 @@
 """Access an Astra FS gateway from a POSIX agent with Python 3.10+.
 
 Set ASTRA_URL and ASTRA_TOKEN_FILE. ASTRA_BRANCH defaults to main.
-Use an exact --base for retryable pushes and a commit --ref for repeatable reads.
+Use --base ID or --base-from DIR for retryable pushes and --ref ID for repeatable reads.
 """
 
 from __future__ import annotations
@@ -381,16 +381,21 @@ def select(tree, requested, maximum):
     return selected, total
 
 
+def clone_tree(api, target):
+    with folder(target) as root, regular(CLONE, directory=root, private=True) as state:
+        raw = state.read(METADATA + 1)
+        require(len(raw) <= METADATA, "clone metadata is too large")
+        metadata = decode(raw)
+        require(metadata["origin"] == api.origin, "different gateway than this clone")
+        tree = metadata["tree"]
+        validate_tree(tree)
+        return tree
+
+
 def workspace(api, args):
     target = args.directory
     if args.action == "pull":
-        with folder(target) as root, regular(CLONE, directory=root, private=True) as state:
-            raw = state.read(METADATA + 1)
-            require(len(raw) <= METADATA, "clone metadata is too large")
-            metadata = decode(raw)
-            require(metadata["origin"] == api.origin, "different gateway than this clone")
-            tree = metadata["tree"]
-            validate_tree(tree)
+        tree = clone_tree(api, target)
     else:
         tree = api.tree(args.ref or args.branch)
         if args.action == "clone":
@@ -479,9 +484,28 @@ def stamp(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def add_upload_base(parser, *, required=False):
+    group = parser.add_mutually_exclusive_group(required=required)
+    default = "" if required else ", defaults to current head"
+    group.add_argument("--base", metavar="ID", help="expected branch head" + default)
+    group.add_argument(
+        "--base-from",
+        dest="base",
+        type=Path,
+        metavar="DIR",
+        help="expect the commit pinned by a metadata clone from this gateway",
+    )
+
+
+def resolve_base(api, value):
+    if isinstance(value, Path):
+        return clone_tree(api, value)["commit"]
+    return commit(value)
+
+
 def push(api, args):
     path = relative(args.path)
-    base = commit(args.base) if args.base is not None else api.head(args.branch)
+    base = resolve_base(api, args.base) if args.base is not None else api.head(args.branch)
     with regular(args.source) as source:
         info = os.fstat(source.fileno())
         require(not os.path.samestat(info, api.token_stat), "cannot upload the gateway token file")
@@ -620,9 +644,7 @@ def arguments():
     upload.add_argument("source", type=Path)
     upload.add_argument("path", help="remote relative path")
     upload.add_argument("-m", "--message")
-    upload.add_argument(
-        "--base", metavar="ID", help="expected branch head, defaults to current head"
-    )
+    add_upload_base(upload)
     return parser.parse_args()
 
 
