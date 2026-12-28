@@ -1,0 +1,778 @@
+"""Live path and inode view over an Astra branch or immutable revision."""
+
+from __future__ import annotations
+
+import base64
+import errno
+import hashlib
+import itertools
+import os
+import sqlite3
+import threading
+import time
+import unicodedata
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from functools import wraps
+from pathlib import PurePosixPath
+
+import astra
+from journal import PAGE, Attempt, Edit, Journal, Pages
+
+ROOT = 1
+FINDER = {".DS_Store", ".Spotlight-V100", ".TemporaryItems", ".Trashes", ".fseventsd", "Icon\r"}
+SIDECAR_BYTES = 32 << 20
+
+
+def fail(code):
+    raise OSError(code, os.strerror(code))
+
+
+def name_key(name):
+    return unicodedata.normalize("NFC", name)
+
+
+def check_name(name):
+    if not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\0" in name:
+        fail(errno.EINVAL)
+    if len(name.encode()) > 255:
+        fail(errno.ENAMETOOLONG)
+
+
+def local_name(path):
+    return any(name in FINDER or name.startswith("._") for name in path.split("/"))
+
+
+def changed_part(offset, data, previous):
+    """Trim unchanged page edges without another remote read or a byte-by-byte scan."""
+    if previous is None or not data:
+        return offset, data
+    if data == previous:
+        # A no-op write still needs a valid nonempty patch, including after an
+        # app issues a page-aligned save of data it never changed.
+        return offset, data[:1]
+    first, end = 0, len(data)
+    lo, hi = first, end
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if data[lo:mid + 1] == previous[lo:mid + 1]:
+            lo = mid + 1
+        else:
+            hi = mid
+    first = lo
+    lo, hi = first + 1, end
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if data[mid:hi] == previous[mid:hi]:
+            hi = mid
+        else:
+            lo = mid + 1
+    return offset + first, data[first:lo]
+
+
+def operation(method):
+    @wraps(method)
+    def invoke(self, *args, **kwargs):
+        with self.lock:
+            if self.closed:
+                fail(errno.ESTALE)
+            try:
+                return method(self, *args, **kwargs)
+            except astra.Conflict:
+                self.changed.set()
+                fail(errno.EAGAIN)
+            except astra.Interrupted:
+                fail(errno.ENETDOWN)
+            except (astra.Error, sqlite3.Error, KeyError, ValueError, TypeError):
+                fail(errno.EIO)
+    return invoke
+
+
+@dataclass
+class Node:
+    ino: int
+    path: str
+    kind: str
+    mode: int
+    mtime: int
+    size: int
+    edit: Edit | None = None
+
+
+class FileSystem:
+    """Single-writer journal with concurrent pinned reads and async publication."""
+
+    def __init__(self, api, ref, folder, *, writable=True, delay=0.8):
+        self.api = api
+        self.remote = astra.Gateway.session(api.origin, api.token)
+        self.pinned = bool(astra.COMMIT.fullmatch(ref))
+        self.ref = astra.commit(ref) if self.pinned else astra.branch(ref)
+        access = api.json("access")
+        self.writable = bool(writable and not self.pinned and access["branch"] in ("*", ref))
+        self.scope = access["subtree"]
+        self.limit = int(access["max_upload"])
+        self.patch_max = min(4 << 20, int(access.get("patch_max", 0)))
+        self.lock = threading.RLock()
+        self.sync_lock = threading.Lock()
+        self.closed = False
+        self.changed = threading.Event()
+        self.delay = delay
+        self.pages = Pages(api)
+        self.upload_pages = Pages(self.remote, 8 << 20)
+        self.writing = None
+        self.conflicts = 0
+        self.publications = 0
+        self.last_change = {}
+        self.ids = itertools.count(ROOT + 1)
+        self.nodes = {}
+        self.paths = {}
+        self.children = {}
+        self.system = {}
+        self.pin = None
+        self.entries = {}
+        tree = self.api.tree(self.ref)
+        self.journal = Journal(folder)
+        try:
+            self._recover(tree)
+            self._load(tree)
+        except BaseException:
+            self.journal.close()
+            raise
+
+    def _allowed(self, path):
+        return self.writable and (not self.scope or path == self.scope or path.startswith(self.scope + "/"))
+
+    def _check(self, path):
+        if not self._allowed(path):
+            fail(errno.EROFS if not self.writable else errno.EACCES)
+        if len(path.encode()) > 4095:
+            fail(errno.ENAMETOOLONG)
+
+    def _node(self, ino):
+        node = self.nodes.get(ino)
+        if node is None:
+            fail(errno.ESTALE)
+        return node
+
+    def _directory(self, ino):
+        node = self._node(ino)
+        if node.kind != "dir":
+            fail(errno.ENOTDIR)
+        return node
+
+    def _child(self, parent, name, new=False):
+        root = self._directory(parent)
+        check_name(name)
+        name = name_key(name)
+        child = self.children[parent].get(name)
+        if child is not None:
+            return self._node(child).path
+        if not new:
+            fail(errno.ENOENT)
+        return (root.path + "/" if root.path else "") + name
+
+    def _conflict(self, edit, entries, used):
+        directory, _, name = edit.path.rpartition("/")
+        if directory and entries.get(directory, {}).get("kind") != "dir":
+            directory = self.scope or ""
+            if directory and entries.get(directory, {}).get("kind") != "dir":
+                fail(errno.ESTALE)
+        prefix = directory + "/" if directory else ""
+        suffix = PurePosixPath(name).suffix
+        stem = name[:-len(suffix)] if suffix else name
+        if len(suffix.encode()) > 40:
+            suffix = ""
+        for attempt in range(64):
+            extra = "" if not attempt else f"-{attempt}"
+            tail = f" (conflict {edit.key[:8]}{extra}){suffix}"
+            room = min(255, 4095 - len(prefix.encode())) - len(tail.encode())
+            if room < 1:
+                fail(errno.ENAMETOOLONG)
+            path = prefix + stem.encode()[:room].decode("utf-8", "ignore") + tail
+            if name_key(path) not in used:
+                self._check(path)
+                return replace(edit, path=path, expected=None)
+        fail(errno.EEXIST)
+
+    def _load(self, tree, moved=None):
+        """Overlay unacknowledged edits, never overwrite a newer remote file."""
+        entries = {}
+        now = time.time_ns()
+        for item in tree["entries"]:
+            path = item["path"]
+            if item["kind"] == "link" or local_name(path):
+                continue
+            if item["kind"] == "file":
+                astra.commit(item["content_id"])
+            entries[path] = item
+        edits = self.journal.edits()
+        dirty = {e.key for e in edits}
+        # The Mac kernel can leave an AppleDouble file behind when a different
+        # machine removes its parent. Never let it block subsequent refreshes.
+        for path in list(self.system):
+            parent, slash, name = path.rpartition("/")
+            asset = parent + slash + name[2:] if name.startswith("._") else None
+            orphan = not moved and asset in self.entries and asset not in entries
+            if orphan or parent and entries.get(parent, {}).get("kind") != "dir":
+                self.system.pop(path)
+        pending = {}
+        used = {name_key(p) for p in entries} | {name_key(e.path) for e in edits}
+        with self.journal.db:
+            for edit in edits:
+                self._check(edit.path)
+                target = entries.get(edit.path)
+                current = target.get("content_id") if target else None
+                parent = edit.path.rpartition("/")[0]
+                if (current != edit.expected or target and target["kind"] != "file"
+                        or parent and entries.get(parent, {}).get("kind") != "dir"):
+                    edit = self._conflict(edit, entries, used)
+                    self.journal.save(edit)
+                    used.add(name_key(edit.path))
+                    self.conflicts += 1
+                elif target and not edit.mode_changed and edit.mode != target["mode"]:
+                    # Content edits must not undo a collaborator's chmod.
+                    edit = replace(edit, mode=target["mode"])
+                    self.journal.save(edit)
+                pending[edit.path] = edit
+
+        prior = {n.path: n for n in self.nodes.values()}
+        by_edit = {n.edit.key: n for n in self.nodes.values() if n.edit is not None}
+        if moved:
+            old, new = moved
+            for path in list(prior):
+                if path == old or path.startswith(old + "/"):
+                    prior[new + path[len(old):]] = prior.pop(path)
+        root_time = self.nodes[ROOT].mtime if ROOT in self.nodes else now
+        nodes = {ROOT: Node(ROOT, "", "dir", 0o755, root_time, 4096)}
+        paths = {"": ROOT}
+        children = defaultdict(dict)
+        changed_dirs = set()
+        for path in sorted(entries.keys() | pending.keys() | self.system.keys()):
+            edit = pending.get(path)
+            if edit:
+                kind, mode, mtime, size = "file", edit.mode, edit.mtime, edit.size
+                old = by_edit.get(edit.key) or prior.get(path)
+            elif path in self.system:
+                blob = self.system[path]
+                kind, mode, mtime, size = "file", 0o600, blob[0], len(blob[1])
+                old = prior.get(path)
+            else:
+                obj = entries[path]
+                kind, mode, mtime = obj["kind"], obj["mode"], obj["mtime"]
+                size = obj.get("size", 4096)
+                old = prior.get(path)
+                if old and old.edit and old.edit.key in dirty:
+                    old = None
+            parent, _, name = path.rpartition("/")
+            if parent not in paths:
+                raise astra.Error("Missing drive parent")
+            if old and old.kind == kind and old.ino not in nodes:
+                ino = old.ino
+            else:
+                ino = next(self.ids)
+                changed_dirs.add(parent)
+            siblings = children[paths[parent]]
+            if name_key(name) in siblings:
+                raise astra.Error("Ambiguous Unicode file names on Mac")
+            paths[path] = ino
+            nodes[ino] = Node(ino, path, kind, mode, mtime, size, edit)
+            siblings[name_key(name)] = ino
+        for ino, node in nodes.items():
+            if node.kind == "dir":
+                old = self.nodes.get(ino)
+                if node.path in changed_dirs or children[ino] != self.children.get(ino, {}):
+                    node.mtime = now
+                elif old:
+                    node.mtime = max(old.mtime, node.mtime)
+        self.nodes, self.paths, self.children = nodes, paths, children
+        self.pin, self.entries = tree["commit"], entries
+
+    def _reload(self):
+        self._load({"commit": self.pin, "entries": list(self.entries.values())})
+
+    @operation
+    def getattr(self, ino):
+        node = self._node(ino)
+        mode = node.mode & 0o777
+        if not self._allowed(node.path):
+            mode &= ~0o222
+        return dict(kind=node.kind, size=node.size, mtime=node.mtime, mode=mode)
+
+    @operation
+    def lookup(self, parent, name):
+        directory = self._directory(parent)
+        if name == ".":
+            return parent
+        if name == "..":
+            return self.paths[directory.path.rpartition("/")[0]]
+        return self.paths[self._child(parent, name)]
+
+    @operation
+    def readdir(self, ino):
+        self._directory(ino)
+        return [(self.nodes[child].path.rpartition("/")[2], child) for child in self.children[ino].values()]
+
+    @operation
+    def read(self, ino, offset, count):
+        node = self._node(ino)
+        if node.kind != "file":
+            fail(errno.EISDIR)
+        if offset < 0 or not 0 <= count <= 1 << 20:
+            fail(errno.EINVAL)
+        if offset >= node.size or count == 0:
+            return b""
+        if node.path in self.system:
+            return self.system[node.path][1][offset:offset + count]
+        if node.edit:
+            return self.journal.read(self.pages, node.edit, offset, count)
+        return self.pages.part(self.pin, node.path, node.size, offset, min(node.size, offset + count))
+
+    def _edit(self, node):
+        self._check(node.path)
+        if node.kind != "file":
+            fail(errno.EISDIR)
+        if node.edit:
+            return node.edit
+        return Edit(uuid.uuid4().hex, node.path, node.size, node.mtime, node.mode,
+                    self.entries[node.path]["content_id"], self.pin, node.path, node.size, node.size)
+
+    def _mark(self, node, edit):
+        node.size, node.mtime, node.mode, node.edit = edit.size, edit.mtime, edit.mode, edit
+        self.last_change[edit.key] = time.monotonic()
+        self.changed.set()
+
+    def _sidecar_limit(self, path, size):
+        if size > 8 << 20:
+            fail(errno.EFBIG)
+        if size > len(self.system[path][1]) and size + sum(
+            len(data) for p, (_, data) in self.system.items() if p != path
+        ) > SIDECAR_BYTES:
+            fail(errno.ENOSPC)
+
+    @operation
+    def write(self, ino, offset, data):
+        node = self._node(ino)
+        self._check(node.path)
+        if node.kind != "file":
+            fail(errno.EISDIR)
+        if offset < 0 or len(data) > 1 << 20:
+            fail(errno.EINVAL)
+        if not data:
+            return 0
+        end = offset + len(data)
+        if end > self.limit:
+            fail(errno.EFBIG)
+        if node.path in self.system:
+            self._sidecar_limit(node.path, end)
+            blob = bytearray(self.system[node.path][1])
+            if len(blob) < end:
+                blob.extend(bytes(end - len(blob)))
+            blob[offset:end] = data
+            self.system[node.path] = (time.time_ns(), bytes(blob))
+            node.mtime, node.size = self.system[node.path][0], len(blob)
+        else:
+            with self.journal.db:
+                edit = self.journal.write(self.pages, self._edit(node), offset, data)
+                edit = replace(edit, mtime=time.time_ns(), version=edit.version + 1)
+                self.journal.save(edit)
+            self._mark(node, edit)
+        return len(data)
+
+    @operation
+    def fsync(self, ino):
+        # Each accepted edit has already committed with SQLite synchronous=FULL.
+        self._node(ino)
+        self.changed.set()
+
+    def _apply(self, ops):
+        if not ops:
+            return {"commit": self.pin, "entries": list(self.entries.values())}
+        payload = {"branch": self.ref, "base": self.pin, "message": "Edit files in Finder", "ops": ops}
+        reply = self.api.json("apply", payload, repeat=False)
+        self.publications += 1
+        return self.api.tree(astra.commit(reply["commit"]))
+
+    @operation
+    def create(self, parent, name, mode, *, directory=False, exclusive=False):
+        path = self._child(parent, name, new=True)
+        self._check(path)
+        if path in self.paths:
+            if directory or exclusive:
+                fail(errno.EEXIST)
+            node = self._node(self.paths[path])
+            if node.kind == "dir":
+                fail(errno.EISDIR)
+            return node.ino
+        if local_name(path):
+            # Finder sidecars live only in this mount and never enter history.
+            if directory:
+                fail(errno.EACCES)
+            if len(self.system) >= 8192:
+                fail(errno.ENOSPC)
+            self.system[path] = (time.time_ns(), b"")
+            self._reload()
+        elif directory:
+            self._load(self._apply([{"op": "mkdir", "path": path, "mode": mode & 0o777}]))
+        else:
+            edit = Edit(uuid.uuid4().hex, path, 0, time.time_ns(), mode & 0o777, None, None, None, 0, 0)
+            with self.journal.db:
+                self.journal.save(edit)
+            self._reload()
+            self._mark(self._node(self.paths[path]), edit)
+        return self.paths[path]
+
+    @operation
+    def setattr(self, ino, *, size=None, mode=None, mtime=None):
+        node = self._node(ino)
+        self._check(node.path)
+        if not node.path:
+            fail(errno.EPERM)
+        if size is not None:
+            if node.kind == "dir":
+                fail(errno.EISDIR)
+            if not 0 <= size <= self.limit:
+                fail(errno.EFBIG)
+        mode = node.mode if mode is None else mode & 0o777
+        stamp = mtime if mtime is not None else time.time_ns()
+        if node.path in self.system:
+            if size is not None:
+                self._sidecar_limit(node.path, size)
+            data = self.system[node.path][1]
+            if size is not None:
+                data = data[:size].ljust(size, b"\0")
+            self.system[node.path] = stamp, data
+            node.mode, node.size, node.mtime = mode, len(data), stamp
+        elif node.edit or size is not None and size != node.size:
+            edit = self._edit(node)
+            with self.journal.db:
+                if size is not None:
+                    edit = self.journal.resize(edit, size)
+                edit = replace(edit, mode=mode, mtime=stamp, version=edit.version + 1,
+                               mode_changed=edit.mode_changed or mode != edit.mode)
+                self.journal.save(edit)
+            self._mark(node, edit)
+        elif mode != node.mode:
+            self._load(self._apply([{"op": "chmod", "path": node.path, "mode": mode}]))
+        elif mtime is not None:
+            # The gateway assigns publication times. Preserve local editor hints
+            # until the next branch refresh without reading any content.
+            node.mtime = stamp
+
+    def _busy(self, path):
+        return any(n.edit and n.edit.key == self.writing
+                   and (n.path == path or n.path.startswith(path + "/")) for n in self.nodes.values())
+
+    @operation
+    def remove(self, parent, name, *, directory=False):
+        path = self._child(parent, name)
+        self._check(path)
+        node = self._node(self.paths[path])
+        if directory != (node.kind == "dir"):
+            fail(errno.ENOTDIR if directory else errno.EISDIR)
+        if self._busy(path):
+            fail(errno.EBUSY)
+        if directory and any(not local_name(self.nodes[n].path) for n in self.children[node.ino].values()):
+            fail(errno.ENOTEMPTY)
+        tree = self._apply([{"op": "delete", "path": path}] if path in self.entries else [])
+        if node.edit:
+            with self.journal.db:
+                self.journal.forget(node.edit)
+            self.last_change.pop(node.edit.key, None)
+        for key in list(self.system):
+            if key == path or key.startswith(path + "/"):
+                self.system.pop(key)
+        self._load(tree)
+
+    @operation
+    def rename(self, parent, name, to_parent, to_name):
+        source = self._child(parent, name)
+        dest = self._child(to_parent, to_name, new=True)
+        self._check(source)
+        self._check(dest)
+        if source == dest:
+            return
+        if dest.startswith(source + "/"):
+            fail(errno.EINVAL)
+        if self._busy(source) or self._busy(dest):
+            fail(errno.EBUSY)
+        node = self._node(self.paths[source])
+        target = self.nodes.get(self.paths.get(dest))
+        if target:
+            if node.kind != target.kind:
+                fail(errno.ENOTDIR if node.kind == "dir" else errno.EISDIR)
+            if target.kind == "dir" and self.children[target.ino]:
+                fail(errno.ENOTEMPTY)
+        if local_name(source) or local_name(dest):
+            if source not in self.system or not local_name(dest):
+                fail(errno.EACCES)
+            self.system[dest] = self.system.pop(source)
+            self._reload()
+            return
+        ops = []
+        if source in self.entries:
+            if dest in self.entries:
+                ops.append({"op": "delete", "path": dest})
+            ops.append({"op": "rename", "path": source, "to": dest})
+        # An uncommitted editor temporary can replace a regular file in a
+        # single subsequent conditional upload. No missing-file window.
+        edits = []
+        for item in self.journal.edits():
+            if item.path != source and not item.path.startswith(source + "/"):
+                continue
+            path = dest + item.path[len(source):]
+            self._check(path)
+            expected = item.expected if ops else self.entries.get(path, {}).get("content_id")
+            edits.append(replace(item, path=path, expected=expected,
+                                 mode_changed=item.mode_changed or not ops))
+        tree = self._apply(ops)
+        with self.journal.db:
+            if target and target.edit:
+                self.journal.forget(target.edit)
+                self.last_change.pop(target.edit.key, None)
+            for item in edits:
+                self.journal.save(item)
+        for path in list(self.system):
+            if path.startswith(source + "/"):
+                self.system[dest + path[len(source):]] = self.system.pop(path)
+        self._load(tree, moved=(source, dest))
+        self.changed.set()
+
+    def _record(self, attempt):
+        with self.lock, self.journal.db:
+            self.journal.record(attempt)
+
+    def _patch(self, frozen, base, message):
+        edit = frozen.edit
+        if (not self.patch_max or edit.expected is None or edit.pin is None
+                or edit.size - edit.keep > self.patch_max):
+            return None
+        parts, checks, count = [], [], 0
+        for index, data in frozen.db.execute(
+            "SELECT page,body FROM pieces WHERE file=? ORDER BY page", (edit.key,)
+        ):
+            offset = index * PAGE
+            with self.lock:
+                prior = self.pages.cached(edit.pin, edit.source, offset)
+            keep = max(0, edit.keep - offset)
+            if keep == 0 or prior is not None:
+                prior = (prior or b"")[:min(keep, len(data))].ljust(len(data), b"\0")
+            offset, data = changed_part(offset, data, prior)
+            count += len(data)
+            if count > self.patch_max or len(parts) >= 256:
+                return None
+            parts.append({"offset": offset, "data": base64.b64encode(data).decode("ascii")})
+            checks.append((offset, len(data), hashlib.sha256(data).hexdigest()))
+        if not parts and edit.keep == edit.size == edit.original:
+            return None
+        if edit.size > edit.keep:
+            # Include zero-filled gaps, even where there are no journal pages.
+            frozen.seek(edit.keep)
+            suffix = frozen.read(edit.size - edit.keep)
+            checks.append((edit.keep, len(suffix), hashlib.sha256(suffix).hexdigest()))
+        payload = {"branch": self.ref, "base": base, "message": message, "path": edit.path,
+                   "keep": edit.keep, "size": edit.size, "parts": parts}
+        attempt = Attempt(edit, base, message, checks=tuple(checks))
+        self._record(attempt)
+        try:
+            reply = self.remote.json("patch", payload, repeat=False, timeout=300)
+        except astra.Error as error:
+            if not str(error).startswith("gateway returned HTTP 413"):
+                raise
+            return None
+        return replace(attempt, commit=astra.commit(reply["commit"]))
+
+    def _publish(self, frozen, base):
+        edit = frozen.edit
+        # Stable across retries of this exact generation. A competing writer
+        # cannot predict the marker from earlier public commit messages.
+        identity = astra.encode([edit.key, edit.version, edit.path, base])
+        message = f"Save from Finder ({hashlib.sha256(identity).hexdigest()[:32]})"
+        if (edit.expected and edit.pin and edit.original == edit.keep == edit.size
+                and not frozen.db.execute("SELECT 1 FROM pieces WHERE file=?", (edit.key,)).fetchone()):
+            # Recovery may leave just the requested permission change pending.
+            result = base
+        else:
+            attempt = self._patch(frozen, base, message)
+            if attempt is None:
+                attempt = Attempt(edit, base, message, sha256=frozen.digest())
+                self._record(attempt)
+                payload = self._upload_payload(attempt)
+                result = astra.transfer(self.remote, frozen, payload, lambda: None)
+                attempt = replace(attempt, commit=astra.commit(result))
+            self._record(attempt)
+            result = attempt.commit
+        tree = self.remote.tree(result)
+        current = next(row for row in tree["entries"] if row["path"] == edit.path)
+        if result == base and current.get("content_id") != edit.expected:
+            raise astra.Conflict("Permission target changed")
+        if current["mode"] != edit.mode:
+            change = dict(branch=self.ref, base=result, message="Save Finder permissions",
+                          ops=[dict(op="chmod", path=edit.path, mode=edit.mode)])
+            # The recorded content receipt lets refresh retry only the
+            # permission update after a concurrent commit or a lost reply.
+            ack = self.remote.json("apply", change, repeat=False)
+            tree = self.remote.tree(astra.commit(ack["commit"]))
+        return tree
+
+    def _upload_payload(self, attempt):
+        return {"branch": self.ref, "base": attempt.base, "message": attempt.message,
+                "path": attempt.edit.path, "size": attempt.edit.size, "sha256": attempt.sha256}
+
+    def _receipt(self, attempt, child):
+        """Recover a full upload by its owner-bound request and original SHA-256."""
+        size = attempt.edit.size
+        try:
+            state = astra.position(self.remote.json("uploads", self._upload_payload(attempt)), size)
+            if child["message"] != attempt.message + "\n\nAstra-Upload: " + state["id"]:
+                return False
+            if state["commit"] is None and state["offset"] == size:
+                # The branch has advanced. A lost CAS acknowledgment can only
+                # be recovered by the gateway after checking the staged bytes.
+                reply = self.remote.json("uploads/" + state["id"] + "/commit", {}, repeat=False)
+                state = astra.position(reply, size, state["id"])
+            return state["commit"] == child["id"]
+        except astra.Conflict:
+            return False
+
+    def _verified_patch(self, attempt, pin):
+        edit = attempt.edit
+        for start, length, expected in attempt.checks:
+            data = self.upload_pages.part(pin, edit.path, edit.size, start, start + length)
+            if hashlib.sha256(data).hexdigest() != expected:
+                return False
+        if not attempt.checks and edit.size:
+            # A pure truncate has no dirty pages. Compare its surviving edge.
+            first = max(0, edit.size - PAGE)
+            old = self.upload_pages.part(edit.pin, edit.source, edit.original, first, edit.size)
+            return old == self.upload_pages.part(pin, edit.path, edit.size, first, edit.size)
+        return True
+
+    def _accepted(self, attempt, tree):
+        """Only the direct child of the attempted base can have won its CAS."""
+        tip = tree["commit"]
+        history = self.remote.json(f"log?ref={tip}&limit=64")["commits"]
+        for child in history:
+            astra.require(child["id"] == tip, "Inconsistent drive history")
+            parents = child["parents"]
+            if not parents:
+                return None
+            if parents != [attempt.base]:
+                tip = astra.commit(parents[0])
+                continue
+            if attempt.commit is not None and tip != attempt.commit:
+                return None
+            if attempt.sha256:
+                if not child["message"].startswith(attempt.message + "\n\nAstra-Upload: "):
+                    return None
+                if not attempt.commit and not self._receipt(attempt, child):
+                    return None
+            elif child["message"] != attempt.message:
+                return None
+            saved = tree if tip == tree["commit"] else self.remote.tree(tip)
+            row = next((r for r in saved["entries"] if r["path"] == attempt.edit.path), None)
+            if not row or row["kind"] != "file" or row["size"] != attempt.edit.size:
+                return None
+            if not attempt.sha256 and not self._verified_patch(attempt, tip):
+                return None
+            return tip, row
+        return None
+
+    def _recover(self, tree):
+        """Resolve uncertain saves before the normal conflict-copy decision."""
+        for attempt in self.journal.attempts():
+            edit = attempt.edit
+            if tree["commit"] == attempt.base or not self._allowed(edit.path):
+                continue
+            current = next(e for e in self.journal.edits() if e.key == edit.key)
+            result = self._accepted(attempt, tree) if current.path == edit.path else None
+            if result is None:
+                with self.journal.db:
+                    self.journal.clear_attempt(edit.key)
+                continue
+            pin, row = result
+            active = next((r for r in tree["entries"] if r["path"] == edit.path), None)
+            mode_pending = (row["mode"] != edit.mode and active is not None
+                            and active.get("content_id") == row["content_id"]
+                            and active["mode"] == row["mode"])
+            self._settle(current, edit, pin, row, mode_pending)
+
+    def _settle(self, current, edit, pin, row, mode_pending=False):
+        content = astra.commit(row["content_id"])
+        with self.journal.db:
+            self.journal.clear_attempt(edit.key)
+            if current.version == edit.version and not mode_pending:
+                self.journal.forget(edit)
+                self.last_change.pop(edit.key, None)
+            else:
+                # A local writer changed the file during upload. All dirty
+                # pages are still private. Rebase the pending tail on our ACK.
+                keep = min(current.keep, edit.size)
+                if current.version == edit.version:
+                    self.journal.db.execute("DELETE FROM pieces WHERE file=?", (edit.key,))
+                    keep = edit.size
+                self.journal.save(replace(current, expected=content, original=edit.size,
+                                          mode_changed=current.mode_changed or mode_pending,
+                                          keep=keep, pin=pin, source=edit.path))
+        self.publications += 1
+
+    def _acknowledge(self, tree, edit):
+        row = next(row for row in tree["entries"] if row["path"] == edit.path)
+        current = self._node(self.paths[edit.path]).edit
+        if current is None or current.key != edit.key:
+            fail(errno.ESTALE)
+        self._settle(current, edit, tree["commit"], row)
+        self._load(tree)
+
+    def refresh(self):
+        if self.pinned:
+            return
+        pin = self.remote.head(self.ref)
+        with self.lock:
+            before = self.pin
+        if pin != before:
+            tree = self.remote.tree(pin)
+            with self.lock:
+                if self.pin == before:
+                    self._recover(tree)
+                    self._load(tree)
+
+    def synchronize(self, *, force=False):
+        """Refresh the branch and publish one stable local generation, if any."""
+        with self.sync_lock:
+            if self.closed:
+                fail(errno.ESTALE)
+            self.refresh()
+            if not self.writable:
+                return False
+            with self.lock:
+                now = time.monotonic()
+                edit = next((e for e in self.journal.edits()
+                             if force or now - self.last_change.get(e.key, 0) >= self.delay), None)
+                if not edit:
+                    return False
+                self.writing = edit.key
+                base = self.pin
+            try:
+                with self.journal.freeze(self.upload_pages, edit) as frozen:
+                    tree = self._publish(frozen, base)
+                with self.lock:
+                    self._acknowledge(tree, edit)
+                return True
+            finally:
+                with self.lock:
+                    self.writing = None
+
+    def status(self):
+        with self.lock:
+            return dict(commit=self.pin, pending=len(self.journal.edits()), conflicts=self.conflicts,
+                        writable=self.writable, publications=self.publications,
+                        received=self.pages.received + self.upload_pages.received)
+
+    def close(self):
+        with self.sync_lock, self.lock:
+            if not self.closed:
+                self.closed = True
+                self.journal.close()
+                self.api.close()
+                self.remote.close()

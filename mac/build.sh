@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
     echo 'Usage: mac/build.sh [--output DIR] [--universal] [--with-finder] [--with-workspace] [--app-only | --zip]'
     echo 'The default build produces an app, a read-only disk image and a SHA-256 file.'
-    echo 'Use --with-finder to bundle the optional read-only Finder helper.'
+    echo 'Use --with-finder to bundle the live Finder drive.'
     echo 'Use --with-workspace to include a local workspace and the generated sample video.'
     echo 'Use --zip to add an app archive or --app-only to skip all packaging.'
 }
@@ -132,6 +132,7 @@ compile_target() {
 
 compile_target AstraDesktop 5 "$exe" "${sources[@]}" "${playback[@]}"
 if [[ "$finder" == yes ]]; then
+    bash mac/Drive/package.sh "$resources/Drive"
     helper="$app/Contents/Helpers/astra-finder"
     mkdir -p "$app/Contents/Helpers"
     compile_target AstraFinder 6 "$helper" "${helper_sources[@]}" mac/Finder/Finder.swift

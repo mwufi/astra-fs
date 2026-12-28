@@ -1,6 +1,6 @@
 # Build and install Astra FS on a Mac
 
-Astra FS 0.5.1 targets macOS 14 and later. The full build includes the desktop app, a private local workspace with a sample movie and a read-only Finder helper. Cloud storage requires a [separate gateway](GATEWAY.md) and a workspace credential.
+Astra FS 0.6.0 targets macOS 14 and later. The full build includes the desktop app, a private local workspace with a sample movie and a live Finder drive. Cloud storage requires a [separate gateway](GATEWAY.md) and a workspace credential.
 
 ## Build a local installer
 
@@ -8,7 +8,7 @@ Use a trusted checkout on a Mac with Xcode selected, the macOS SDK and a Swift 6
 
 - **At build time**, `--with-workspace` needs `python3` 3.10+ and `ffmpeg` with the `libx264` encoder on your shell’s `PATH`. The [sample generator](../scripts/media_lab/sample.py) renders a silent H.264 movie locally. FFprobe is optional for inspecting it.
 - **To open the local workspace**, install Python 3.10+ with SQLite support. The app checks `/opt/homebrew/bin/python3`, `/usr/local/bin/python3` and `/Library/Frameworks/Python.framework/Versions/Current/bin/python3` in that order. A shell alias or virtual environment alone won’t work. The bundle contains the workspace scripts and finished movie. Playback needs no FFmpeg.
-- **For remote workspaces**, the Mac can connect, preview, transfer files and mount the bundled Finder volume without Python.
+- **For remote workspaces**, the Mac can browse, preview and transfer files without Python. The optional Finder drive and local workspace need Python 3.10+ with SQLite.
 
 From the repository root, build a universal disk image and check it before opening it.
 
@@ -17,16 +17,16 @@ From the repository root, build a universal disk image and check it before openi
   set -eu
   out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
   mac/build.sh --output "$out" --universal --with-workspace --with-finder
-  (cd "$out" && shasum -a 256 -c Astra-FS-0.5.1-universal.dmg.sha256)
-  hdiutil verify "$out/Astra-FS-0.5.1-universal.dmg"
-  open "$out/Astra-FS-0.5.1-universal.dmg"
+  (cd "$out" && shasum -a 256 -c Astra-FS-0.6.0-universal.dmg.sha256)
+  hdiutil verify "$out/Astra-FS-0.6.0-universal.dmg"
+  open "$out/Astra-FS-0.6.0-universal.dmg"
 )
 ```
 
 Drag **Astra FS** onto **Applications** in the mounted image or copy it to `~/Applications` for one user. Eject the disk image, then open the installed app.
 
 1. Choose **Open local workspace**. On first setup, open **Videos → Tide.mp4**, enter `0:18` and choose **Go**. The player may buffer this small movie in full. Reinstalling preserves existing workspaces and won’t add the sample to them.
-2. Choose **Open in Finder** to mount the current version read-only. Movies and files over 8 MiB appear as small `.astrafile` links. Finder may read smaller files in full. See [Finder behavior and limits](FINDER.md).
+2. Choose **Finder drive… → Open in Finder**. Confirm ordinary file names, edits and remote updates on a writable test branch. See [Finder behavior and limits](FINDER.md).
 3. Follow the [Mac walkthrough](MAC.md) to connect an agent or browse a remote workspace. The [local workspace](../mac/Local/README.md) uses disk space under `~/Library/Application Support/Astra FS/Local`, including retained versions. Its loopback gateway runs only while connected.
 
 ## Build options
@@ -38,7 +38,7 @@ Drag **Astra FS** onto **Applications** in the mounted image or copy it to `~/Ap
 | `--app-only` | Create `Astra FS.app` and skip the archives. Existing archives stay unchanged. |
 | `--universal` | Compile arm64 and x86_64 and combine each executable's slices. |
 | `--zip` | Add a ZIP containing the app and a separate ZIP checksum. Incompatible with `--app-only`. |
-| `--with-finder` | Also build and sign the optional `Contents/Helpers/astra-finder` executable. |
+| `--with-finder` | Sign the sidebar helper and include the private mount runtime in `Contents/Resources/Drive`. |
 | `--with-workspace` | Include the [workspace scripts](../mac/Local/package.sh) and generate `Tide.mp4` before signing. |
 
 Use a separate output directory for each feature combination. Archive names include the version and architecture only. The build renders [the icon](../mac/Packaging/Icon.swift) locally, embeds the license and signs the Finder helper, if present, before signing the enclosing app. Signatures are ad hoc with the hardened runtime enabled. The disk image is read-only and unsigned. Its SHA-256 file checks for accidental changes and cannot authenticate the publisher.

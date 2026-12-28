@@ -248,7 +248,7 @@ priv fn store_root(path:str) -> str needs {std.sys.Fs} fails {format.Invalid,std
 priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     let a = parse_args(std.os.args())?
     if a.cmd == "help" { output(USAGE)?; return }
-    if a.cmd == "version" { output("Astra FS 0.5.1 (drift, storage v1)")?; return }
+    if a.cmd == "version" { output("Astra FS 0.6.0 (drift, storage v1)")?; return }
     let root = store_root(a.root)?
     let cache = ""
     let budget:Option<u64> = .None

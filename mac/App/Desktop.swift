@@ -10,9 +10,7 @@ struct AstraDesktopApp: App {
         Window("Astra FS", id: "workspace") {
             Desktop(model: model)
                 .onOpenURL { url in model.openDocument(url) }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    model.disconnect()
-                }
+                .onAppear { delegate.workspace = model }
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1120, height: 710)
@@ -34,7 +32,7 @@ struct AstraDesktopApp: App {
                     Button("Finder Drive…") { model.sheet = .drive }
                         .disabled(!model.connected || model.locked || model.sheet != nil)
                     if model.mounted != nil {
-                        Button("Eject Astra FS") { model.unmount() }.disabled(model.locked)
+                        Button("Eject Astra FS") { Task { await model.unmount() } }.disabled(model.locked)
                     }
                 }
             }
@@ -43,6 +41,21 @@ struct AstraDesktopApp: App {
 }
 
 final class AstraDelegate: NSObject, NSApplicationDelegate {
+    weak var workspace: Workspace?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let workspace else { return .terminateNow }
+        if workspace.locked {
+            workspace.notify("Finish the current operation before quitting Astra FS.")
+            return .terminateCancel
+        }
+        Task {
+            let ready = await workspace.disconnect()
+            sender.reply(toApplicationShouldTerminate: ready)
+        }
+        return .terminateLater
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -260,9 +273,9 @@ struct Browser: View {
                 Button {
                     if model.mounted == nil { model.sheet = .drive } else { Task { await model.showInFinder() } }
                 } label: { Image(systemName: "externaldrive") }
-                    .help("Open read-only volume in Finder").accessibilityLabel("Open in Finder")
+                    .help("Open the Astra FS drive in Finder").accessibilityLabel("Open in Finder")
                 if model.mounted != nil {
-                    Button { model.unmount() } label: { Image(systemName: "eject") }
+                    Button { Task { await model.unmount() } } label: { Image(systemName: "eject") }
                         .help("Eject Astra FS").accessibilityLabel("Eject Astra FS")
                 }
             }
@@ -349,14 +362,15 @@ struct Sidebar: View {
             Spacer()
             if Companion.finder != nil {
                 Button { model.sheet = .drive } label: {
-                    Label(model.mounted == nil ? "Finder drive…" : "Drive connected", systemImage: "externaldrive")
+                    Label(model.drive?.summary ?? "Finder drive…", systemImage: "externaldrive")
+                        .lineLimit(1)
                         .foregroundStyle(model.mounted == nil ? Color.primary : Color.accentColor)
                 }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16)
-                    .help("Open a read-only drive or add Astra FS to Finder Favorites")
+                    .help(model.drive.map { "Finder drive · " + $0.summary } ?? "Open the drive or add Astra FS to Finder Favorites")
             }
             Button { model.sheet = .endpoint } label: { Label("Workspace details", systemImage: "info.circle") }
                 .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
-            Button { model.disconnect() } label: {
+            Button { Task { await model.disconnect() } } label: {
                 Label(model.localMode ? "Close workspace" : "Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
             }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16).padding(.bottom, 18)
         }.background(.regularMaterial)
@@ -377,6 +391,15 @@ struct FinderDriveForm: View {
         _automatic = State(initialValue: model.autoMountLocal)
     }
 
+    private var writable: Bool {
+        model.drive?.writable ?? (!model.connected || (!model.isPast && model.access?.writable(model.branch) == true))
+    }
+
+    private var scope: String {
+        if let prefix = model.access?.subtree, !prefix.isEmpty { return "Edit inside \(prefix)" }
+        return "Read & write"
+    }
+
     private func open(pin: Bool) {
         model.sheet = nil
         Task {
@@ -393,24 +416,30 @@ struct FinderDriveForm: View {
                 Image(systemName: "externaldrive").font(.system(size: 33)).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Astra FS in Finder").font(.title2.bold())
-                    Text(model.connected ? "\(model.title) · \(model.revision) · Read only" : "On My Mac · Read only")
+                    Text("\(model.connected ? model.title : "On My Mac") · \(model.isPast ? model.revision : model.branch) · \(writable ? scope : "Read only")")
                         .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
             }
-            Text(model.connected
-                 ? "Browse this version as a drive. Movies and files over 8 MiB open in Astra FS through small links. Finder may download smaller files for previews."
-                 : "Open your local workspace as a drive. Movies and files over 8 MiB open through small links. Finder may download smaller files for previews. Choose Cancel to connect to a different workspace.")
+            Text(writable
+                 ? "Open files in their usual apps. Saves, moves and deletions sync to this branch. If two people edit the same file, Astra FS keeps a conflict copy."
+                 : "Open files in their usual apps. To edit them, open a writable branch.")
             .fixedSize(horizontal: false, vertical: true)
+            Text("Astra FS reads data as apps request it. A preview or an editor can request the whole file.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let status = model.drive {
+                Label(status.summary, systemImage: status.retrying ? "arrow.triangle.2.circlepath" : "externaldrive")
+                    .font(.callout.weight(.medium))
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Label("Keep Astra FS in Favorites", systemImage: "sidebar.left").font(.headline)
-                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T) with the Astra FS folder selected. Your shortcut stays after you eject. Open it to find the connected drive.")
+                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T) with Astra FS selected. Open the drive from Favorites, even after you reconnect.")
                     .fixedSize(horizontal: false, vertical: true)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             if !model.connected || model.localMode {
                 Toggle("Mount automatically when I open this local workspace", isOn: $automatic)
                 if automatic {
-                    Text("The drive reconnects when the selected version changes. Eject it to pause until you reopen the workspace.")
+                    Text("Eject to pause. Reopen the workspace to reconnect.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

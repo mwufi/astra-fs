@@ -231,8 +231,9 @@ def main():
                     b"Astra FS 0.4.0 (drift, storage v1)",
                     b"Astra FS 0.5.0 (drift, storage v1)",
                     b"Astra FS 0.5.1 (drift, storage v1)",
+                    b"Astra FS 0.6.0 (drift, storage v1)",
                 },
-                "expected drift 0.4.0, 0.5.0 or 0.5.1",
+                "expected drift 0.4.0, 0.5.0, 0.5.1 or 0.6.0",
             )
             return
         return result.stdout, json.loads(result.stderr.splitlines()[-1])

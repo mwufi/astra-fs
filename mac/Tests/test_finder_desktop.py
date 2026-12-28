@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 from test_workspace_api import gateway
 
 
-def build(home, env):
+def build(home, env, *, live=False):
     # Keep the actual Info.plist and helper layout. The test main runs directly,
     # without asking Launch Services to register a second copy of the app.
     contents = home / "Finder Test.app/Contents"
@@ -87,8 +87,9 @@ def build(home, env):
         )
     compile_swift(
         "5",
-        [MAC / "App" / name for name in ("WorkspaceAPI.swift", "Helpers.swift", "FileLink.swift")]
-        + [finder / "Sources/Snapshot.swift", HERE / "FinderDesktopChecks.swift"],
+        [MAC / "App" / name for name in ("WorkspaceAPI.swift", "Helpers.swift")]
+        + ([MAC / "App/Workspace.swift", MAC / "Drive/DesktopChecks.swift"] if live else
+           [MAC / "App/FileLink.swift", finder / "Sources/Snapshot.swift", HERE / "FinderDesktopChecks.swift"]),
         app,
     )
     return app
@@ -196,11 +197,8 @@ def controller(home, env, app, port):
 class DesktopLinks(unittest.TestCase):
     def test_document_declaration(self):
         plist = plistlib.loads((MAC / "Packaging/Info.plist").read_bytes())
-        for identifier, suffix in (
-            ("dev.astrafs.file-link", "astrafile"),
-            ("dev.astrafs.drive-link", "astradrive"),
-        ):
-            self.check_document_type(plist, identifier, suffix)
+        self.check_document_type(plist, "dev.astrafs.drive-link", "astradrive")
+        self.assertNotIn("astrafile", plistlib.dumps(plist).decode())
 
     def check_document_type(self, plist, identifier, suffix):
         declaration = next(

@@ -82,6 +82,27 @@ enum Credentials {
     }
 }
 
+struct DriveStatus: Decodable, Sendable, Equatable {
+    let path: String
+    let ref: String
+    let commit: String
+    let writable: Bool
+    let pending: Int
+    let conflicts: Int
+    let retrying: Bool
+    let busy: Bool
+    let received: Int64
+
+    var summary: String {
+        if busy { return "Close files to eject" }
+        if retrying { return pending > 0 ? "Retrying · \(pending) saved locally" : "Reconnecting…" }
+        if pending > 0 { return "Syncing \(pending) \(pending == 1 ? "file" : "files")" }
+        if conflicts > 0 { return "\(conflicts) conflict \(conflicts == 1 ? "copy" : "copies")" }
+        if !writable { return "Read only" }
+        return "Synced"
+    }
+}
+
 final class Companion: @unchecked Sendable {
     let process = Process()
     private let input = Pipe()
@@ -149,7 +170,7 @@ final class Companion: @unchecked Sendable {
         }
         let startupError = local
             ? "Could not start the local workspace. Check that Python 3.10 or later is installed and no other copy is using it."
-            : "Finder could not mount this snapshot. Check the network and use the browser inside Astra FS."
+            : "Finder could not mount Astra FS. Check the connection and close any previous Astra FS drive."
         let outputFile = output.fileHandleForReading
         do {
             return try await Task.detached(priority: .userInitiated) {
@@ -222,6 +243,54 @@ final class Companion: @unchecked Sendable {
         }
     }
 
+    func mountDrive(_ origin: SessionOrigin, ref: String, personal: Bool) async throws -> (URL, DriveStatus) {
+        guard validBranch(ref) || validID(ref),
+              let script = Bundle.main.url(forResource: "drive", withExtension: "py", subdirectory: "Drive"),
+              let python = await Self.supportedPython() else {
+            throw AstraError("The Finder drive needs the full app and Python 3.10+ with SQLite from python.org or Homebrew.")
+        }
+        let folder = try await Companion(local: false).prepareSidebar()
+        var arguments = ["-IB", script.path, "--origin", origin.url.absoluteString, "--ref", ref]
+        if personal { arguments.append("--personal") }
+        let data = try await start(python, arguments, token: origin.token)
+        guard let first = try? decodeDrive(data, ref: ref), first.path == folder.path else {
+            stop()
+            throw AstraError("The Finder drive did not match this workspace.")
+        }
+        return (folder, first)
+    }
+
+    private func decodeDrive(_ line: Data, ref: String) throws -> DriveStatus {
+        let state = try JSONDecoder().decode(DriveStatus.self, from: line)
+        guard state.path == Self.sidebar.path, state.ref == ref, validID(state.commit),
+              !validID(ref) || (ref == state.commit && !state.writable),
+              state.pending >= 0, state.conflicts >= 0, state.received >= 0 else {
+            throw AstraError("Unexpected Finder drive status.")
+        }
+        return state
+    }
+
+    // Status stays on the private stdout pipe. The helper never writes its
+    // address, paths, or credentials into a shared status file.
+    func updates(for ref: String) -> AsyncStream<DriveStatus> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
+            let reader = Task.detached { [self] in
+                defer { stream.finish() }
+                do {
+                    for try await line in output.fileHandleForReading.bytes.lines {
+                        guard !Task.isCancelled, line.utf8.count <= 8192 else { return }
+                        stream.yield(try decodeDrive(Data(line.utf8), ref: ref))
+                    }
+                } catch {
+                    if !Task.isCancelled { stop() }
+                }
+            }
+            stream.onTermination = { _ in reader.cancel() }
+        }
+    }
+
+    #if ASTRA_FINDER_TEST
+    // Retain coverage for the standalone WebDAV compatibility test only.
     func mount(_ origin: SessionOrigin, commit: String) async throws -> URL {
         guard let finder = Self.finder, validID(commit) else { throw AstraError("No Finder helper is installed.") }
         struct Mount: Decodable { let path: String; let commit: String }
@@ -236,6 +305,7 @@ final class Companion: @unchecked Sendable {
         }
         return expected
     }
+    #endif
 
     func stop() {
         try? input.fileHandleForWriting.close()

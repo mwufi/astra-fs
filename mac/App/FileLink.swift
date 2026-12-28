@@ -1,3 +1,4 @@
+#if ASTRA_FINDER_TEST
 import Foundation
 
 extension RemoteFile {
@@ -29,3 +30,4 @@ enum FileLink {
         return entries.first { $0.isFinderLink && $0.path == original }
     }
 }
+#endif

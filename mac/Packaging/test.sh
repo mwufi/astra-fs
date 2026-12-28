@@ -35,7 +35,11 @@ echo 'let probeMessage = "Astra FS fixture"' > mac/Playback/Sources/ProbeMessage
 mkdir -p mac/Finder/Sources
 echo 'let helperMessage = "Finder fixture"' > mac/Finder/Sources/HelperMessage.swift
 echo '@main struct Fixture { static func main() { print(helperMessage) } }' > mac/Finder/Finder.swift
-mkdir -p mac/Local scripts/media_lab
+mkdir -p mac/Local mac/Drive scripts/media_lab
+cp "$root/mac/Drive/package.sh" mac/Drive/
+for module in drive filesystem journal nfs; do echo "fixture = '$module'" > "mac/Drive/$module.py"; done
+echo "fixture = 'gateway'" > scripts/astra.py
+echo 'do not include' > mac/Drive/test_drive.py
 cat > mac/Local/package.sh <<'SH'
 set -eu
 mkdir "$1"
@@ -67,6 +71,10 @@ check_bundle() {
         [[ "$("$helper")" == 'Finder fixture' ]]
         for cpu in arm64 x86_64; do xcrun lipo -verify_arch "$cpu" "$helper"; done
         [[ "$(cat "$workspace/Tide.mp4")" == 'Media fixture' ]]
+        local drive="$app/Contents/Resources/Drive"
+        for module in drive filesystem journal nfs; do cmp "$drive/$module.py" "mac/Drive/$module.py"; done
+        cmp "$drive/astra.py" scripts/astra.py
+        [[ ! -e "$drive/test_drive.py" ]]
     else
         [[ ! -e "$helper" && ! -e "$workspace" ]]
     fi

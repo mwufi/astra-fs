@@ -1,0 +1,430 @@
+"""Exercise two independent kernel-facing filesystems against a real gateway."""
+
+import base64
+import contextlib
+import errno
+import os
+import random
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(ROOT / "scripts"), str(HERE.parent / "Tests")]
+import astra
+from filesystem import FileSystem, changed_part
+from journal import PAGE
+from test_workspace_api import gateway
+
+
+class Drive(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="astra-journal-"))).resolve()
+        self.port = stack.enter_context(gateway(self.folder, dict(os.environ), max_upload=128 << 20))
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.left, self.right = self.connect("left"), self.connect("right")
+
+    def connect(self, name, role="agent", ref="main"):
+        token = (self.folder / f"tokens/{role}.token").read_text().strip()
+        api = astra.Gateway.session(self.url, token)
+        self.addCleanup(api.close)
+        fs = FileSystem(api, ref, self.folder / name, delay=0)
+        self.addCleanup(fs.close)
+        return fs
+
+    def create(self, fs, name, data, parent=1, *, publish=True):
+        ino = fs.create(parent, name, 0o644, exclusive=True)
+        for pos in range(0, len(data), PAGE):
+            fs.write(ino, pos, data[pos : pos + PAGE])
+        fs.fsync(ino)
+        if publish:
+            self.assertTrue(fs.synchronize(force=True))
+        return ino
+
+    def test_cross_machine_and_stale_writer(self):
+        a, b = self.left, self.right
+        # Independent clients with the same original version and different edits.
+        left = self.create(a, "sample.mov", b"begin")
+        before = a.pin
+        b.synchronize()
+        right = b.lookup(1, "sample.mov")
+        self.assertEqual(b.read(right, 0, 5), b"begin")
+        a.write(left, 0, b"alpha")
+        b.write(right, 0, b"bravo")
+        self.assertTrue(a.synchronize())
+        self.assertTrue(b.synchronize())
+        a.synchronize()
+        self.assertEqual(len(a.readdir(1)), 2)
+        self.assertEqual(b.status()["conflicts"], 1)
+        self.assertEqual({a.read(i, 0, 5) for _, i in a.readdir(1)}, {b"alpha", b"bravo"})
+        self.assertEqual(a.read(a.lookup(1, "sample.mov"), 0, 5), b"alpha")
+        past = self.connect("pinned", ref=before)
+        self.assertEqual(past.read(past.lookup(1, "sample.mov"), 0, 5), b"begin")
+        with self.assertRaises(OSError) as ro:
+            past.write(past.lookup(1, "sample.mov"), 0, b"x")
+        self.assertEqual(ro.exception.errno, errno.EROFS)
+
+    def test_finder_atomic_save_rename_and_remote_delete(self):
+        a, b = self.left, self.right
+        d = a.create(1, "Cuts", 0o755, directory=True)
+        self.create(a, "notes.txt", b"saved", d)
+        b.synchronize()
+        self.create(a, ".editor.tmp", b"edited", d, publish=False)
+        a.rename(d, ".editor.tmp", d, "notes.txt")
+        self.assertEqual(a.read(a.lookup(d, "notes.txt"), 0, 6), b"edited")
+        a.synchronize()
+        b.synchronize()
+        other = b.lookup(1, "Cuts")
+        self.assertEqual(b.read(b.lookup(other, "notes.txt"), 0, 10), b"edited")
+        self.assertEqual([n for n, _ in b.readdir(other)], ["notes.txt"])
+        b.rename(other, "notes.txt", other, "script.txt")
+        b.rename(1, "Cuts", 1, "Shots")
+        a.synchronize()
+        new = a.lookup(1, "Shots")
+        self.assertEqual(a.read(a.lookup(new, "script.txt"), 0, 10), b"edited")
+        with self.assertRaises(OSError) as nonempty:
+            a.remove(1, "Shots", directory=True)
+        self.assertEqual(nonempty.exception.errno, errno.ENOTEMPTY)
+        a.remove(new, "script.txt")
+        a.remove(1, "Shots", directory=True)
+        b.synchronize()
+        self.assertEqual(b.readdir(1), [])
+
+    def test_offline_save_reconnect_with_wal(self):
+        a, b = self.left, self.right
+        ino = self.create(a, "offline.txt", b"new", publish=False)
+        with patch.object(a.remote, "head", side_effect=astra.Interrupted("offline")):
+            with self.assertRaises(astra.Interrupted):
+                a.synchronize()
+            a.write(ino, 3, b" bytes")
+            a.fsync(ino)
+        a.close()
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 1)
+        self.assertEqual(resumed.read(resumed.lookup(1, "offline.txt"), 0, 99), b"new bytes")
+        self.assertTrue(resumed.synchronize())
+        b.synchronize()
+        self.assertEqual(b.read(b.lookup(1, "offline.txt"), 0, 99), b"new bytes")
+        self.assertEqual(resumed.status()["pending"], 0)
+
+    def test_write_during_publication(self):
+        a, b = self.left, self.right
+        ino = self.create(a, "work", b"first", publish=False)
+        entered, release = threading.Event(), threading.Event()
+        old = a._publish
+        errors = []
+
+        def slow(stream, base):
+            entered.set()
+            self.assertTrue(release.wait(8))
+            return old(stream, base)
+
+        def push():
+            try:
+                a.synchronize()
+            except Exception as exc:
+                errors.append(exc)
+
+        with patch.object(a, "_publish", slow):
+            writer = threading.Thread(target=push)
+            writer.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                a.write(ino, 0, b"second")
+            finally:
+                release.set()
+                writer.join(20)
+        self.assertFalse(writer.is_alive())
+        self.assertFalse(errors, errors)
+        self.assertEqual(a.status()["pending"], 1)
+        b.synchronize()
+        self.assertEqual(b.read(b.lookup(1, "work"), 0, 50), b"first")
+        self.assertEqual(a.read(ino, 0, 50), b"second")
+        self.assertTrue(a.synchronize())
+        b.synchronize()
+        self.assertEqual(b.read(b.lookup(1, "work"), 0, 50), b"second")
+
+    def test_lost_upload_receipt_then_another_commit(self):
+        a, b = self.left, self.right
+        data = b"v" * (PAGE * 3 + 1)
+        self.create(a, "take", data, publish=False)
+        transfer = astra.transfer
+
+        def lost(*args):
+            transfer(*args)
+            raise astra.Interrupted("lost commit reply")
+
+        with patch.object(astra, "transfer", lost), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        b.synchronize()
+        self.create(b, "other", b"another save")
+        a.close()
+        before = b.api.json("meter")
+        resumed = self.connect("left")
+        self.assertFalse(resumed.synchronize())
+        self.assertEqual(resumed.status()["conflicts"], 0)
+        self.assertEqual(resumed.status()["pending"], 0)
+        self.assertEqual(resumed.pin, b.pin)
+        self.assertEqual(b.api.json("meter"), before)
+        self.assertEqual(resumed.read(resumed.lookup(1, "take"), 0, len(data)), data)
+
+    def test_lost_patch_reply_checks_just_the_changed_page(self):
+        a = self.left
+        size, pos = PAGE * 65, PAGE * 37 + 5
+        ino = self.create(a, "scene", b"a" * size)
+        a.write(ino, pos, b"edited")
+        send = a.remote.json
+
+        def lost(route, *args, **kwargs):
+            reply = send(route, *args, **kwargs)
+            if route == "patch":
+                raise astra.Interrupted("lost patch reply")
+            return reply
+
+        with patch.object(a.remote, "json", lost), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        a.close()
+        before = self.right.api.json("meter")
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 0)
+        self.assertEqual(resumed.status()["conflicts"], 0)
+        self.assertFalse(resumed.synchronize())
+        after = self.right.api.json("meter")
+        self.assertEqual(after["file_bytes"] - before["file_bytes"], PAGE)
+        self.assertEqual(after["upload_bytes"], before["upload_bytes"])
+        self.assertEqual(after["patches"], 1)
+        self.assertEqual(resumed.read(resumed.lookup(1, "scene"), pos, 6), b"edited")
+
+    def test_lost_reply_preserves_a_newer_generation(self):
+        a, b = self.left, self.right
+        ino = self.create(a, "work", b"first")
+        a.write(ino, 0, b"alpha")
+        send = a.remote.json
+
+        def lost(route, *args, **kwargs):
+            reply = send(route, *args, **kwargs)
+            if route == "patch":
+                a.write(ino, 0, b"bravo")
+                raise astra.Interrupted("lost patch reply")
+            return reply
+
+        with patch.object(a.remote, "json", lost), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        b.synchronize()
+        self.assertEqual(b.read(b.lookup(1, "work"), 0, 5), b"alpha")
+        a.close()
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 1)
+        self.assertEqual(resumed.status()["conflicts"], 0)
+        self.assertEqual(resumed.read(resumed.lookup(1, "work"), 0, 5), b"bravo")
+        self.assertTrue(resumed.synchronize())
+        b.synchronize()
+        self.assertEqual(b.read(b.lookup(1, "work"), 0, 5), b"bravo")
+        self.assertEqual(len(b.readdir(1)), 1)
+
+    def test_newer_local_and_remote_changes_after_lost_ack_both_survive(self):
+        a, b = self.left, self.right
+        ino = self.create(a, "work", b"first")
+        a.write(ino, 0, b"alpha")
+        send = a.remote.json
+
+        def lost(route, *args, **kwargs):
+            reply = send(route, *args, **kwargs)
+            if route == "patch":
+                raise astra.Interrupted("lost patch reply")
+            return reply
+
+        with patch.object(a.remote, "json", lost), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        a.write(ino, 0, b"local")
+        b.synchronize()
+        b.write(b.lookup(1, "work"), 0, b"other")
+        self.assertTrue(b.synchronize())
+        a.close()
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["conflicts"], 1)
+        self.assertEqual(resumed.status()["pending"], 1)
+        self.assertTrue(resumed.synchronize())
+        b.synchronize()
+        self.assertEqual({b.read(i, 0, 5) for _, i in b.readdir(1)}, {b"local", b"other"})
+        self.assertEqual(b.read(b.lookup(1, "work"), 0, 5), b"other")
+
+    def test_truncate_ack_survives_interrupted_tree_fetch(self):
+        a = self.left
+        ino = self.create(a, "work", b"t" * (PAGE * 6))
+        a.setattr(ino, size=PAGE * 3)
+        with (
+            patch.object(a.remote, "tree", side_effect=astra.Interrupted("offline")),
+            self.assertRaises(astra.Interrupted),
+        ):
+            a.synchronize()
+        a.close()
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 0)
+        self.assertEqual(resumed.status()["conflicts"], 0)
+        self.assertEqual(resumed.status()["received"], 2 * PAGE)
+        self.assertEqual(resumed.getattr(resumed.lookup(1, "work"))["size"], PAGE * 3)
+
+    def test_matching_message_alone_cannot_discard_an_edit(self):
+        a = self.left
+        ino = self.create(a, "work", b"first")
+        a.write(ino, 0, b"saved")
+        send = a.remote.json
+
+        def competing(route, *args, **kwargs):
+            if route == "patch":
+                other = dict(args[0], parts=[{"offset": 0, "data": base64.b64encode(b"other").decode()}])
+                send(route, other, **kwargs)
+                raise astra.Interrupted("lost reply")
+            return send(route, *args, **kwargs)
+
+        with patch.object(a.remote, "json", competing), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        a.refresh()
+        self.assertEqual(a.status()["conflicts"], 1)
+        self.assertEqual(a.status()["pending"], 1)
+        self.assertEqual({a.read(i, 0, 5) for _, i in a.readdir(1)}, {b"saved", b"other"})
+        self.assertTrue(a.synchronize())
+        self.assertEqual(a.read(a.lookup(1, "work"), 0, 5), b"other")
+
+    def test_content_ack_before_interrupted_permissions(self):
+        a = self.left
+        ino = a.create(1, "private", 0o600)
+        a.write(ino, 0, b"private data")
+        send = a.remote.json
+
+        def offline(route, *args, **kwargs):
+            if route == "apply":
+                raise astra.Interrupted("connection unavailable")
+            return send(route, *args, **kwargs)
+
+        with patch.object(a.remote, "json", offline), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        a.close()
+        before = self.right.api.json("meter")
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 1)
+        self.assertEqual(resumed.status()["conflicts"], 0)
+        self.assertTrue(resumed.synchronize())
+        self.assertEqual(self.right.api.json("meter"), before)
+        self.right.synchronize()
+        found = self.right.lookup(1, "private")
+        self.assertEqual(self.right.getattr(found)["mode"], 0o600)
+        self.assertEqual(self.right.read(found, 0, 100), b"private data")
+
+    def test_permissions_won_but_reply_was_lost(self):
+        a = self.left
+        ino = a.create(1, "private", 0o600)
+        a.write(ino, 0, b"private data")
+        send = a.remote.json
+
+        def lost(route, *args, **kwargs):
+            reply = send(route, *args, **kwargs)
+            if route == "apply":
+                raise astra.Interrupted("lost permissions reply")
+            return reply
+
+        with patch.object(a.remote, "json", lost), self.assertRaises(astra.Interrupted):
+            a.synchronize()
+        before = a.api.head("main")
+        self.assertFalse(a.synchronize())
+        self.assertEqual(a.pin, before)
+        self.assertEqual(a.status()["pending"], 0)
+        self.assertEqual(a.status()["conflicts"], 0)
+        self.assertEqual(a.getattr(a.lookup(1, "private"))["mode"], 0o600)
+
+    def test_sparse_real_name_random_writes_and_truncation(self):
+        a, b = self.left, self.right
+        rng = random.Random(702)
+        data = bytearray(rng.randbytes(12 * 1024 * 1024 + 714))
+        self.create(a, "scene.blend", bytes(data))
+        b.synchronize()
+        ino = b.lookup(1, "scene.blend")
+        self.assertEqual(b.getattr(ino)["size"], len(data))
+        self.assertEqual(b.status()["received"], 0)
+        self.assertEqual(b.read(ino, len(data) - 100, 100), data[-100:])
+        self.assertLessEqual(b.status()["received"], PAGE)
+        for _ in range(55):
+            offset = rng.randrange(len(data) - 600)
+            blob = rng.randbytes(379)
+            b.write(ino, offset, blob)
+            data[offset:offset + len(blob)] = blob
+        b.setattr(ino, size=PAGE * 3 + 601)
+        del data[PAGE * 3 + 601:]
+        b.setattr(ino, size=8 * PAGE)
+        data.extend(bytes(8 * PAGE - len(data)))
+        b.write(ino, PAGE * 6 + 37, b"end")
+        data[PAGE * 6 + 37 : PAGE * 6 + 40] = b"end"
+        self.assertEqual(b.read(ino, 0, 8 * PAGE), data)
+        b.synchronize()
+        a.synchronize()
+        self.assertEqual(a.read(a.lookup(1, "scene.blend"), 0, 8 * PAGE), data)
+
+    def test_small_patch_and_concurrent_remote_chmod(self):
+        a, b = self.left, self.right
+        source = b"x" * (4 * PAGE)
+        ino = self.create(a, "notes.raw", source)
+        b.synchronize()
+        right = b.lookup(1, "notes.raw")
+        # The client may already hold an old page while another writer
+        # changes only file permissions. Preserve both changes.
+        a.write(ino, PAGE + 123, b"revision")
+        b.setattr(right, mode=0o600)
+        self.assertTrue(a.synchronize())
+        meter = a.api.json("meter")
+        self.assertEqual(meter["patch_bytes"], 8)
+        b.synchronize()
+        self.assertEqual(b.getattr(right)["mode"], 0o600)
+        self.assertEqual(b.read(right, PAGE + 123, 8), b"revision")
+
+    def test_trimmed_patches_preserve_untouched_edges(self):
+        rng = random.Random(821)
+        for _ in range(1000):
+            old = rng.randbytes(rng.randint(1, 4097))
+            a, b = sorted(rng.sample(range(len(old) + 1), 2))
+            new = old[:a] + rng.randbytes(b - a) + old[b:]
+            offset, part = changed_part(PAGE, new, old)
+            start = offset - PAGE
+            self.assertEqual(old[:start] + part + old[start + len(part):], new)
+            self.assertLessEqual(len(part), b - a)
+
+    def test_tags_do_not_survive_remote_deletion(self):
+        a, b = self.left, self.right
+        self.create(a, "clip", b"video")
+        metadata = a.create(1, "._clip", 0o600)
+        a.write(metadata, 0, b"local only")
+        b.synchronize()
+        self.assertEqual([name for name, _ in b.readdir(1)], ["clip"])
+        b.remove(1, "clip")
+        a.synchronize()
+        self.assertEqual(a.readdir(1), [])
+
+    def test_private_mount_and_read_only_grant(self):
+        a = self.left
+        before = a.pin
+        ino = a.create(1, ".DS_Store", 0o600)
+        a.write(ino, 0, b"Finder")
+        self.assertFalse(a.synchronize())
+        self.assertEqual(a.pin, before)
+        self.assertEqual(self.right.readdir(1), [])
+        self.assertEqual(a.lookup(1, ".."), 1)
+        with self.assertRaises(OSError):
+            a.create(1, "../escape", 0o600)
+        with self.assertRaises(OSError):
+            a.create(1, "", 0o600)
+        viewer = self.connect("viewer", role="viewer")
+        self.assertFalse(viewer.writable)
+        with self.assertRaises(OSError):
+            viewer.create(1, "unsafe", 0o600)
+        with self.assertRaises(OSError):
+            self.connect("left")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -2,11 +2,11 @@
 
 **Branchable workspaces for agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
 
-**Publish from a worker and watch on a Mac.** [Install the Mac app](docs/MAC.md) to browse a snapshot, open a file from Finder, or follow a link to a timestamp. A [Python client](docs/CLOUD-CLI.md) gives cloud agents Git-like commands for a [private gateway](docs/GATEWAY.md). The [video publisher](docs/VIDEO-PUBLISH.md) can attach a compact streaming copy. In a [live Boat test](docs/CLOUD-VIDEO.md), the Mac app displayed a frame near the end of a 2.15 GB original after receiving 2.1 MB of video data.
+**Share real files with a Mac.** Mount [Astra FS in Finder](docs/FINDER.md) to edit a live branch or browse a historical revision. An agent can [sync a working directory](docs/SYNC.md), including file moves and deletions, or fetch exact ranges of large assets. [Install the Mac app](docs/MAC.md) to browse a snapshot, open a file from Finder, or follow a link to a timestamp. A [Python client](docs/CLOUD-CLI.md) gives cloud agents Git-like commands for a [private gateway](docs/GATEWAY.md). The [video publisher](docs/VIDEO-PUBLISH.md) can attach a compact streaming copy. In a [live Boat test](docs/CLOUD-VIDEO.md), the Mac app displayed a frame near the end of a 2.15 GB original after receiving 2.1 MB of video data.
 
 For the current review build, clone `codex/agent-filesystem`. Start with the app’s **Open local workspace** to try a 24-second sample. For remote storage, [operate the gateway](docs/GATEWAY-OPS.md) against a durable directory or dedicated S3-compatible prefix. Your provider sets capacity and prices. This build targets trusted teams and requires [independent backups](docs/BACKUPS.md). The lab VMs are temporary.
 
-Astra FS 0.5.1 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
+Astra FS 0.6.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
 [Research](docs/RESEARCH.md) · [Run a sparse task](docs/TASKS.md) · [Agent workflow](docs/WORKFLOWS.md) · [Combined review](docs/REVIEW.md) · [Blender and large assets](docs/ASSETS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
 
@@ -17,6 +17,7 @@ Astra FS 0.5.1 uses the `drift` CLI and DriftFS v1 storage format. The native cl
 | Give several agents a common base | Pin `head main`, then `fork ID NAME` per agent. Each branch has its own conditional updates. |
 | Change several files in one operation | Use [`apply`](docs/APPLY.md) with a versioned manifest or the [stdio MCP server](docs/MCP.md) with a branch and optional subtree. |
 | Approve the proposed changes | Stage exact IDs with path grants using `integrate`, [test the combined tree](docs/REVIEW.md), then run `promote ID --base ID`. |
+| Edit a shared folder | Open the [Mac drive](docs/FINDER.md) on the same branch as a [sync client](docs/SYNC.md). |
 | Work in a shell, editor or compiler | Use a [pinned Linux mount](docs/STREAM.md) or `checkout REV DIR --only PATH`. |
 | Open an asset in Blender | Discover linked inputs on a pinned mount, then [export the selected files and test offline](docs/ASSETS.md). |
 | Catch up after being offline | Page through `changes REV --since ID` and inspect the net changes. |
@@ -42,7 +43,7 @@ Open the resulting link in Astra FS with **⌘L**. The Mac must have its own acc
 The tested configuration is x86-64 Linux with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
 
 ```sh
-# From the root of the 0.5.1 source checkout
+# From the root of the 0.6.0 source checkout
 blood --version
 blood check
 blood test --release --engine native
@@ -76,7 +77,7 @@ Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptograph
 | store/s3_bridge.py | Optional S3 SDK worker and conditional branch updates |
 | bridges/cloud/, scripts/astra_gateway.py | Authenticated HTTP ranges, durable upload receipts and native publication |
 | scripts/astra.py, scripts/astra_video.py | Remote agent operations, pinned viewer links and optional video encoding |
-| mac/ | Native Swift desktop, read-only Finder helper, range loader and installer |
+| mac/ | Native Swift desktop, writable Finder drive, range loader and installer |
 | deploy/gateway/, scripts/astra_backup.py | Private TLS gateway deployment, backup, verification and restore |
 | bridges/mount.py | Optional FUSE adapter, pinned Blood reader and local writable overlay |
 | bridges/agent_mcp.py | Optional stdio MCP adapter with a fixed branch and optional subtree |

@@ -55,11 +55,14 @@ final class Workspace: ObservableObject {
     @Published var busy: String?
     @Published var transfer: Transfer?
     @Published var mounted: URL?
+    @Published private(set) var drive: DriveStatus?
     @Published private(set) var autoMountLocal = UserDefaults.standard.bool(forKey: "mountLocalDrive")
     @Published var notice: String?
     private var job: Task<Void, Never>?
     private var local: Companion?
     private var volume: Companion?
+    private var driveMonitor: Task<Void, Never>?
+    private var treeRefresh: Task<Void, Never>?
     private var noticeJob: Task<Void, Never>?
     var savedAddresses: [String] { SavedGateways().all }
     var hasKey: Bool { SavedGateways().contains(address) }
@@ -170,11 +173,13 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func disconnect() {
+    @discardableResult
+    func disconnect() async -> Bool {
+        guard !locked else { return false }
+        if !(await unmount()) { return false }
         job?.cancel()
         job = nil
         transfer = nil
-        unmount()
         local?.stop()
         local = nil
         tree = nil
@@ -190,6 +195,7 @@ final class Workspace: ObservableObject {
         landing = nil
         notice = nil
         navigate()
+        return true
     }
 
     func forget() {
@@ -225,9 +231,12 @@ final class Workspace: ObservableObject {
             else { throw AstraError("This version does not contain the linked file.") }
         }
         landing = nil
-        let changed = tree?.commit != snapshot.commit
-        let follow = changed && localMode && autoMountLocal && volume?.process.isRunning == true
-        if changed { unmount() }
+        // The live volume follows its branch. Advancing that branch must not
+        // invalidate open files or replace the user's Finder sidebar location.
+        let follow = volume != nil && drive?.ref != ref
+        if follow {
+            guard await ejectDrive() else { throw CancellationError() }
+        }
         tree = snapshot
         branches = listed
         access = permissions
@@ -269,28 +278,78 @@ final class Workspace: ObservableObject {
         } catch { report(error) }
     }
 
-    private func attachDrive() async throws -> URL {
+    func attachDrive() async throws -> URL {
         guard let api, let tree else { throw CancellationError() }
         if let mounted, volume?.process.isRunning == true { return mounted }
-        unmount()
+        clearDrive()
+        let ref = isPast ? tree.commit : branch
         let bridge = Companion(local: false)
-        let mount = try await bridge.mount(api.origin, commit: tree.commit)
+        let (mount, first) = try await bridge.mountDrive(api.origin, ref: ref, personal: localMode)
         guard !Task.isCancelled, self.tree?.commit == tree.commit, self.api != nil, volume == nil else {
             bridge.stop()
             throw CancellationError()
         }
         volume = bridge
         mounted = mount
+        drive = first
+        refreshFromDrive(first)
+        driveMonitor = Task { [weak self, weak bridge] in
+            guard let bridge else { return }
+            for await state in bridge.updates(for: ref) {
+                guard let self, self.volume === bridge, !Task.isCancelled else { return }
+                if state.conflicts > (self.drive?.conflicts ?? 0) {
+                    self.notify("Both edits are safe. Look for a conflict copy in Finder.")
+                }
+                self.drive = state
+                self.refreshFromDrive(state)
+            }
+        }
         bridge.process.terminationHandler = { [weak self, weak bridge] _ in
             Task { @MainActor in
-                if let self, let bridge, self.volume === bridge { self.mounted = nil; self.volume = nil }
+                if let self, let bridge, self.volume === bridge {
+                    if bridge.process.terminationStatus != 0 {
+                        self.notify("Drive disconnected. Reconnect this workspace to retry pending saves.")
+                    }
+                    self.clearDrive()
+                }
             }
         }
         guard bridge.process.isRunning else {
-            unmount()
+            clearDrive()
             throw AstraError("The Finder drive disconnected. Try opening it again.")
         }
         return mount
+    }
+
+    private func refreshFromDrive(_ state: DriveStatus) {
+        guard !isPast, state.ref == branch, let api,
+              state.commit != tree?.commit, !state.retrying else { return }
+        treeRefresh?.cancel()
+        treeRefresh = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, self.drive?.commit == state.commit {
+                if self.locked {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    continue
+                }
+                do {
+                    // A normal upload may already have advanced the branch.
+                    // Read its current tip instead of restoring an older event.
+                    let snapshot = try await api.tree(state.ref)
+                    guard !Task.isCancelled, !self.isPast, self.drive?.ref == state.ref else { return }
+                    if self.locked { continue }
+                    self.tree = snapshot
+                    if !self.folder.isEmpty && !self.entries.contains(where: { $0.isFolder && $0.path == self.folder }) {
+                        self.navigate()
+                    } else if !self.entries.contains(where: { $0.path == self.selection }) {
+                        self.selection = nil
+                    }
+                    return
+                } catch {
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+        }
     }
 
     private func reconnectDrive() async {
@@ -304,16 +363,21 @@ final class Workspace: ObservableObject {
         busy = pin ? "Preparing Finder shortcut…" : "Opening Finder…"
         defer { busy = nil }
         do {
-            let mount = try await attachDrive()
+            let mount: URL
+            if pin && mounted == nil {
+                // Pin the stable, local directory. It is still present when
+                // the volume is ejected and keeps its bookmark across mounts.
+                mount = try await Companion(local: false).prepareSidebar()
+            } else {
+                mount = try await attachDrive()
+            }
             if localMode, let automatic {
                 autoMountLocal = automatic
                 UserDefaults.standard.set(automatic, forKey: "mountLocalDrive")
             }
             if pin {
-                let folder = try await Companion(local: false).prepareSidebar()
-                guard mounted == mount else { throw CancellationError() }
                 notify("In Finder, press ⌃⌘T to add Astra FS to Favorites.")
-                NSWorkspace.shared.activateFileViewerSelecting([folder])
+                NSWorkspace.shared.activateFileViewerSelecting([mount])
             } else {
                 reveal(mount)
             }
@@ -323,10 +387,12 @@ final class Workspace: ObservableObject {
 
     private func reveal(_ mount: URL) {
         // Never perform synchronous LaunchServices openURL on a network root.
-        let first = entries.first { $0.parent.isEmpty && $0.kind != "link" }
-        let name = first.map { $0.path + ($0.isFinderLink ? ".astrafile" : "") }
-        let target = name.map { URL(fileURLWithPath: mount.path + "/" + $0, isDirectory: first?.isFolder ?? false) }
-        NSWorkspace.shared.activateFileViewerSelecting([target ?? mount])
+        NSWorkspace.shared.open(mount, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            guard error != nil else { return }
+            Task { @MainActor [weak self] in
+                self?.notify("The drive is mounted. Open Astra FS from Finder’s sidebar.")
+            }
+        }
     }
 
     func openDocument(_ url: URL) {
@@ -364,13 +430,7 @@ final class Workspace: ObservableObject {
             if connected { sheet = .location }
             return
         }
-        guard let mounted, volume?.process.isRunning == true,
-              let item = FileLink.resolve(url, volume: mounted, entries: entries) else {
-            error = "Open a file link on the active Astra Finder volume."
-            return
-        }
-        navigate(item.parent)
-        open(item)
+        error = "Open an Astra workspace link or its Finder drive shortcut."
     }
 
     func visit(_ target: SnapshotLink) async {
@@ -387,10 +447,41 @@ final class Workspace: ObservableObject {
         } catch { report(error) }
     }
 
-    func unmount() {
-        volume?.stop()
+    private func clearDrive() {
+        driveMonitor?.cancel()
+        driveMonitor = nil
+        treeRefresh?.cancel()
+        treeRefresh = nil
+        drive = nil
         volume = nil
         mounted = nil
+    }
+
+    private func ejectDrive() async -> Bool {
+        guard let bridge = volume else { return true }
+        bridge.stop()
+        let deadline = ContinuousClock.now + .seconds(25)
+        while bridge.process.isRunning, ContinuousClock.now < deadline {
+            if drive?.busy == true {
+                error = "Close files on Astra FS. The drive will eject when they’re closed."
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !bridge.process.isRunning else {
+            error = "Astra FS is still finishing saves. Try again in a moment."
+            return false
+        }
+        if volume === bridge { clearDrive() }
+        return true
+    }
+
+    @discardableResult
+    func unmount() async -> Bool {
+        guard !locked else { return false }
+        busy = "Finishing drive saves…"
+        defer { busy = nil }
+        return await ejectDrive()
     }
 
     func copyAgent() {
