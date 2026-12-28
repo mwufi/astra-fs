@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from itertools import groupby
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,10 +38,10 @@ class Video(unittest.TestCase):
         self.source = self.root / "original.mp4"
         self.preview = self.root / "preview.mp4"
 
-    def inspect(self, size, audio=False):
+    def probe(self):
         data = self.preview.read_bytes()
         self.assertLess(data.index(b"moov"), data.index(b"mdat"))
-        info = json.loads(
+        return json.loads(
             subprocess.check_output(
                 [
                     "ffprobe",
@@ -55,6 +56,9 @@ class Video(unittest.TestCase):
                 timeout=30,
             )
         )
+
+    def inspect(self, size, audio=False):
+        info = self.probe()
         streams = info["streams"]
         self.assertEqual([s["codec_name"] for s in streams], ["h264", "aac"] if audio else ["h264"])
         if audio:
@@ -263,6 +267,41 @@ class Video(unittest.TestCase):
         self.invoke(*self.args, video=True, actor="viewer", status=1)
         self.assertEqual(self.meter(), 0)
         self.assertEqual(self.cli("head").decode().strip(), self.base)
+
+    def test_audio_read_ahead_uses_few_runs_without_changing_sample_times(self):
+        # 9.6 seconds is exactly 240 video frames and 450 complete AAC frames.
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-n"]
+        cmd += ["-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=9.6"]
+        cmd += ["-f", "lavfi", "-i", "anoisesrc=c=pink:r=48000:d=9.6:s=405:a=0.001"]
+        cmd += ["-c:a", "aac", "-c:v", "libx264", "-threads:v", "1", "-preset", "ultrafast"]
+        subprocess.run([*cmd, self.source], check=True, timeout=30)
+        with self.source.open("rb") as stream:
+            astra_video.encode(stream, self.preview)
+        info = self.probe()
+        video, audio = info["streams"]
+        self.assertEqual((video["codec_name"], audio["codec_name"]), ("h264", "aac"))
+        self.assertEqual(audio["time_base"], "1/48000")
+        self.assertGreater(int(audio["bit_rate"]), 30_000)
+        for track in (video, audio):
+            self.assertEqual((float(track["start_time"]), float(track["duration"])), (0, 9.6))
+
+        packets = sorted(info["packets"], key=lambda p: int(p["pos"]))
+        picture = [p for p in packets if p["codec_type"] == "video"]
+        samples = [p["pts"] for p in packets if p["codec_type"] == "audio" and p["pts"] >= 0]
+        self.assertEqual(samples, list(range(0, 460800, 1024)))
+        self.assertEqual(
+            sorted(float(p["pts_time"]) for p in picture), [n / 25 for n in range(240)]
+        )
+        self.assertEqual(
+            [float(p["pts_time"]) for p in picture if "K" in p["flags"]], list(range(10))
+        )
+        # Inspect physical offsets. The default MP4 layout scatters AAC between ~240 pictures.
+        runs = [
+            (kind, sum(int(p["size"]) for p in rows))
+            for kind, rows in groupby(packets, key=lambda p: p["codec_type"])
+        ]
+        self.assertIn(sum(kind == "audio" for kind, _ in runs), (3, 4))
+        self.assertLess(max(length for _, length in runs), 1 << 20)
 
     def test_silent_portrait_and_small_sources_keep_frame_rate(self):
         for dimensions, expected in (

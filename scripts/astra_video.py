@@ -58,6 +58,9 @@ def encode(source, output):
     cmd += ["-b:v", "1000k", "-maxrate:v", "1400k", "-bufsize:v", "1400k"]
     cmd += ["-force_key_frames:v", "expr:gte(t,n_forced)", "-forced-idr", "1", "-sc_threshold", "0"]
     cmd += ["-c:a", "aac", "-b:a", "96k", "-ac", "2", "-ar", "48000"]
+    # Group each track's packets on disk so AAC read-ahead crosses fewer video pages.
+    # This muxer option is in microseconds and leaves keyframes and timestamps alone.
+    cmd += ["-chunk_duration", "4000000"]
     cmd += ["-movflags", "+faststart", "-f", "mp4", output.name]
     env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(output.parent), "LANG": "C"}
     try:
