@@ -1,0 +1,109 @@
+"""Exercise offline packaging with synthetic lab data and no network or Boat call."""
+
+import hashlib
+import io
+import json
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import package_linux as pack
+
+
+def source_archive(extra=None):
+    data = io.BytesIO()
+    files = {
+        "package.blood": b'Package { version: "1.2.3" }',
+        "LICENSE": b"example",
+        "legal/BLOOD-LICENSE": b"example",
+        "scripts/run": b"example script",
+    }
+    if extra:
+        files[extra] = b"unexpected"
+    with tarfile.open(fileobj=data, mode="w") as tar:
+        for path, body in files.items():
+            entry = tarfile.TarInfo(path)
+            entry.mode = 0o755 if path == "scripts/run" else 0o644
+            entry.size = len(body)
+            tar.addfile(entry, io.BytesIO(body))
+    return data.getvalue()
+
+
+class Package(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lab = Path(tmp.name)
+        self.archive = source_archive()
+        self.binary = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00" + bytes(64)
+        (self.lab / "drift-linux-x86_64").write_bytes(self.binary)
+        digest = hashlib.sha256(self.binary).hexdigest()
+        self.data = {
+            "revision": "a" * 40,
+            "binary_sha256": digest,
+            "archive_sha256": hashlib.sha256(self.archive).hexdigest(),
+            "passed": True,
+            "peers": [
+                {
+                    "peer": label,
+                    "binary_sha256": digest,
+                    "race_status": code,
+                    "integrated": "c" * 64,
+                }
+                for label, code in (("a", 0), ("b", 3))
+            ],
+            "selfhost": {"source": "1" * 64, "candidate": "2" * 64, "published": "3" * 64},
+        }
+        (self.lab / "selfhost.json").write_text(json.dumps(self.data["selfhost"]))
+
+    def package(self):
+        (self.lab / "summary.json").write_text(json.dumps(self.data))
+        with patch.object(pack, "git", side_effect=[self.archive, b"1000000000"]):
+            return pack.build(self.lab)
+
+    def test_archive_identity_and_checksums(self):
+        name, data = self.package()
+        self.assertEqual(name, "astra-fs-1.2.3-linux-x86_64.tar.gz")
+        self.assertEqual((name, data), self.package())
+        root = name.removesuffix(".tar.gz") + "/"
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            self.assertEqual(tar.getmember(root + "drift").mode, 0o755)
+            self.assertEqual(tar.getmember(root + "scripts/run").mode, 0o755)
+            self.assertEqual(tar.extractfile(root + "drift").read(), self.binary)
+            self.assertEqual(tar.extractfile(root + "REVISION").read(), b"a" * 40 + b"\n")
+            lines = tar.extractfile(root + "SHA256SUMS").read().decode().splitlines()
+            self.assertEqual(len(lines), len(tar.getnames()) - 1)
+            for line in lines:
+                sha, path = line.split("  ", 1)
+                self.assertEqual(
+                    hashlib.sha256(tar.extractfile(root + path).read()).hexdigest(), sha
+                )
+
+    def test_rejects_failed_or_mismatched_build(self):
+        for field, value in (
+            ("passed", False),
+            ("revision", "--help"),
+            ("binary_sha256", "e" * 64),
+            ("archive_sha256", "f" * 64),
+            ("peers", self.data["peers"][:1]),
+            ("selfhost", {"published": "4" * 64}),
+        ):
+            with (
+                self.subTest(field=field),
+                patch.dict(self.data, {field: value}),
+                self.assertRaises(ValueError),
+            ):
+                self.package()
+
+    def test_rejects_unsafe_and_reserved_names(self):
+        for name in ("../escape", "/absolute", "drift", "REVISION", "SHA256SUMS", "line\nbreak"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                pack.sources(source_archive(name))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

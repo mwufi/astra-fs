@@ -16,6 +16,18 @@ Add `--extended` to the two-guest command for release qualification. It uses the
 
 The [self-host exercise](../scripts/boat-selfhost.sh) uses its own prefix on the private gateway. A publishes a clean Git archive. B compares the mount with its own archive, runs the native tests and rebuilds Astra on the mount. A reviews the binary and checksum in a staging commit, compares them with its independent build and promotes the tested ID. A restored executable must verify its local mirror with an empty credential environment. B reads the released build back by ID. Look for `selfhost.json`, stage logs and a digest-matched `drift-linux-x86_64` in the local result directory. The downloaded copy remains non-executable until packaged.
 
+### Package a verified Linux build
+
+On the trusted controller, supply the exact local result directory from a successful extended run. Keep the corresponding Git commit available locally. This step uses no guest, network or credentials. It checks the recorded source archive and executable hashes, both peers and the self-host result, then packages the tested revision with the executable, source, notices, quick start and a SHA-256 manifest. It excludes lab logs and refuses to overwrite an existing package. The lab records are trusted inputs and the checksums are unsigned.
+
+```sh
+python3 scripts/package_linux.py test-results/astra-REPLACE-WITH-RUN-ID
+```
+
+Compare the archive with its published digest before extracting into a fresh Linux directory. Follow `QUICKSTART.md` inside the directory. Scripts added after the tested Git revision are available separately in the review branch. Run `python3 tests/package_linux.py` for offline packaging tests.
+
+### Reuse an existing guest
+
 Use `--new 1` for the single-machine suite. To reuse two existing **disposable** guests instead, run the following. Their owner remains responsible for stopping them. Each guest retains a separate checkout under `/home/user/astra-*` until the guest is discarded.
 
 ```sh
