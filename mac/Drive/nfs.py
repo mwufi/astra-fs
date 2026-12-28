@@ -621,14 +621,24 @@ def _private_dir(path):
 
 
 class Volume:
-    """One unprivileged native mount. The app owns the underlying directory."""
+    """One unprivileged native mount. The app owns the underlying directory.
 
-    def __init__(self, fs, writable, *, readahead=0):
-        if not isinstance(writable, bool) or readahead not in (0, 1, 2):
+    Set browse=False for a directly pinned desktop path. Darwin unconditionally
+    uses "<socket>:/export" as the AF_LOCAL source, which Finder can mislabel
+    as "<" under Locations. MNT_DONTBROWSE suppresses that duplicate entry.
+    """
+
+    def __init__(self, fs, writable, *, readahead=0, browse=True):
+        if (
+            not isinstance(writable, bool)
+            or not isinstance(browse, bool)
+            or readahead not in (0, 1, 2)
+        ):
             raise ValueError("Invalid drive options")
         self.fs = fs
         self.writable = writable
         self.readahead = int(readahead)
+        self.browse = browse
         self._server = self._socket = self._point = self._source = self._fsid = None
         self._staging = None
         self._lifecycle = threading.RLock()
@@ -696,6 +706,7 @@ class Volume:
                     f"soft,intr,timeo=50,retrans=3,readahead={self.readahead},"
                     f"rsize={_READ},wsize={_WRITE},actimeo=1,acrootdirmin=1,acrootdirmax=1"
                     + ("" if self.writable else ",ro")
+                    + ("" if self.browse else ",nobrowse")
                 )
                 with _open_private_dir(point) as fd:
                     # A second process could have started since our first check.
@@ -713,8 +724,9 @@ class Volume:
                 if rc or entry is None or protocol.mounting:
                     raise OSError(errno.EIO, "macOS could not mount the private Astra drive")
                 self._fsid = entry.fsid
-                # MNT_RDONLY, SYNCHRONOUS, NOEXEC, NOSUID, NODEV, !DONTBROWSE.
-                if (entry.flags & 0x10001F) != (0x1E | int(not self.writable)):
+                # MNT_RDONLY, SYNCHRONOUS, NOEXEC, NOSUID, NODEV, DONTBROWSE.
+                expected = 0x1E | int(not self.writable) | (0 if self.browse else 0x100000)
+                if (entry.flags & 0x10001F) != expected:
                     raise OSError(errno.EACCES, "Unsafe drive mount options")
             except BaseException:
                 self.close()

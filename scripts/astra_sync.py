@@ -618,7 +618,7 @@ class Sync:
                 self.mutating = True
                 self.pin = astra.transfer(
                     self.api, Source(source, row["stamp"]), payload,
-                    lambda: self.folder.unchanged(path, row),
+                    lambda path=path, row=row: self.folder.unchanged(path, row),
                 )
         # All writes form one conditional chain. One pinned tree is enough to
         # learn every new content_id, even if a peer has since moved the branch.

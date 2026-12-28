@@ -66,7 +66,7 @@ class SyncTest(unittest.TestCase):
         command = target or [ROOT / "scripts/astra_sync.py"]
         result = subprocess.run(
             [sys.executable, "-I", "-B", *command, folder, *self.options, *args],
-            env=self.env | (env or {}), cwd=self.root, capture_output=True, timeout=60,
+            env=self.env | (env or {}), cwd=self.root, capture_output=True, timeout=60, check=False,
         )
         self.assertEqual(result.returncode, status, (result.stderr, result.stdout))
         self.assertNotIn(b"Traceback", result.stderr)
@@ -339,12 +339,12 @@ class SyncTest(unittest.TestCase):
             transfer(*args)
             raise SystemExit(66)
 
-        with self.session(self.a) as (sync, api):
-            with (
-                patch.object(astra, "transfer", side_effect=lose_ack),
-                self.assertRaises(SystemExit),
-            ):
-                sync.once(api)
+        with (
+            self.session(self.a) as (sync, api),
+            patch.object(astra, "transfer", side_effect=lose_ack),
+            self.assertRaises(SystemExit),
+        ):
+            sync.once(api)
         source.write_bytes(b"last")
         before = self.meter()
         self.assertEqual(self.invoke(self.a)["conflicts"], [])

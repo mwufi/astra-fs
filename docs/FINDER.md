@@ -9,7 +9,7 @@ Astra FS 0.6 mounts a branch as a volume named **Astra FS**. Files keep their or
 3. Choose **Open in Finder**. The live files appear directly inside the volume. When disconnected, the underlying folder contains a reconnect action. Keep your own files out of this folder until connected. The app refuses to cover unexpected items.
 4. Save a file and wait for **Synced**. A [folder sync agent](SYNC.md) receives changes on its next pass. The Mac polls for other clients’ updates. Close files before changing branches, viewing a different revision or ejecting. Choose **Eject Astra FS** to disconnect the drive. Your Favorite stays in place.
 
-The stable directory is `~/.astra-fs/Sidebar/Astra FS`. Other [Finder sidebar settings](https://support.apple.com/guide/mac-help/mchlp1039/mac) can also show the connected volume under Locations. No administrator permission, kernel extension or system-wide NFS service is required.
+The stable directory is `~/.astra-fs/Sidebar/Astra FS`. The desktop suppresses the duplicate server entry under Locations. The [Favorite](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) still opens the native volume. No administrator permission, kernel extension or system-wide NFS service is required.
 
 ## What persists
 

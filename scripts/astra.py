@@ -125,12 +125,12 @@ def endpoint(url):
     return parts
 
 
-def retry(operation):
-    for attempt in range(4):
+def retry(operation, attempts=4):
+    for attempt in range(attempts):
         try:
             return operation()
         except Interrupted as exc:
-            if attempt == 3:
+            if attempt + 1 == attempts:
                 raise
             time.sleep(max(exc.delay, 0.25 * 2**attempt))
 
@@ -157,6 +157,10 @@ class Gateway:
         parts = endpoint(url)
         self.origin = f"{parts.scheme}://{parts.netloc}"
         self.token = token
+        self.read_attempts = 4
+        self.read_timeout = 90
+        self.operation_timeout = None
+        self.last_request = None
         if parts.scheme == "https":
             self.conn = http.client.HTTPSConnection(
                 parts.hostname, parts.port, context=ssl.create_default_context()
@@ -169,6 +173,17 @@ class Gateway:
         self.conn.close()
 
     def request(self, method, target, *, body=None, headers=None, limit=METADATA, timeout=90):
+        if method in ("HEAD", "GET"):
+            timeout = min(timeout, self.read_timeout)
+        if self.operation_timeout is not None:
+            timeout = min(timeout, self.operation_timeout)
+        # The gateway releases idle keep-alive sockets after 15 seconds. A
+        # mounted client can be idle for hours before an application opens a
+        # file or starts a non-repeatable namespace operation.
+        now = time.monotonic()
+        if self.last_request is not None and now - self.last_request >= 10:
+            self.close()
+        self.last_request = now
         # Connect directly to the configured origin. Never follow a redirect with credentials.
         fields = {
             "Authorization": "Bearer " + self.token,
@@ -236,7 +251,7 @@ class Gateway:
                 timeout=timeout,
             )
 
-        _, raw = retry(once) if repeat else once()
+        _, raw = retry(once, self.read_attempts) if repeat else once()
         return decode(raw)
 
     def head(self, ref):
@@ -252,7 +267,7 @@ class Gateway:
 
     def info(self, pin, path):
         name = resource(pin, path)
-        response, _ = retry(lambda: self.request("HEAD", name, limit=(1 << 63) - 1))
+        response, _ = retry(lambda: self.request("HEAD", name, limit=(1 << 63) - 1), self.read_attempts)
         return int(response.getheader("Content-Length")), etag(response, pin)
 
     def read(self, pin, path, stream, size, start=0, length=None, tag=None):
@@ -264,7 +279,8 @@ class Gateway:
             if tag is not None:
                 headers["If-Match"] = tag
             response, data = retry(
-                partial(self.request, "GET", name, headers=headers, limit=end + 1 - start)
+                partial(self.request, "GET", name, headers=headers, limit=end + 1 - start),
+                self.read_attempts,
             )
             current = etag(response, pin)
             require(

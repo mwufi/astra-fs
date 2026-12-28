@@ -176,7 +176,10 @@ class Journal:
             dbfd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             os.close(dbfd)
             self.db = sqlite3.connect(self.path, check_same_thread=False)
+            # New queues return free pages to the OS as edits are acknowledged.
+            self.db.execute("PRAGMA auto_vacuum=FULL")
             self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA journal_size_limit=1048576")
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA fullfsync=ON")
             self.db.execute("PRAGMA foreign_keys=ON")
@@ -197,7 +200,19 @@ class Journal:
             os.close(self.fd)
             raise
 
+    def reclaim(self):
+        """Trim an empty queue, including older databases without auto-vacuum."""
+        if self.db.in_transaction or self.db.execute("SELECT 1 FROM edits LIMIT 1").fetchone():
+            return
+        # A failed compaction must never turn an acknowledged save into a
+        # failure. Leave the queue intact and retry at the next idle point.
+        with contextlib.suppress(sqlite3.OperationalError, OSError):
+            if self.db.execute("PRAGMA freelist_count").fetchone()[0] > 64:
+                self.db.execute("VACUUM")
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+
     def close(self):
+        self.reclaim()
         self.db.close()
         os.close(self.fd)
 

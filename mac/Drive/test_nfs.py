@@ -360,6 +360,25 @@ class NativeTests(unittest.TestCase):
         with movie.open("rb", buffering=0) as stream:
             self.assertEqual(os.pread(stream.fileno(), 6, offset), b"edited")
 
+    def test_pinned_drive_hides_only_automatic_discovery(self):
+        for writable in (True, False):
+            with self.subTest(writable=writable):
+                self.volume = nfs.Volume(self.fs, writable=writable, browse=False)
+                self.volume.mount(self.point)
+                entry = nfs._mountinfo(self.point)
+                self.assertEqual(entry.flags & 0x10001F, 0x10001E | int(not writable))
+                self.assertEqual(entry.owner, os.getuid())
+                self.assertEqual(entry.source.rsplit(b"/", 1)[1], b"Astra FS")
+                self.assertEqual(os.listdir(self.point), [MOVIE])
+                movie = self.point / MOVIE
+                with movie.open("rb+" if writable else "rb", buffering=0) as stream:
+                    if writable:
+                        self.assertEqual(os.pwrite(stream.fileno(), b"pinned", SIZE - 20), 6)
+                    self.assertEqual(os.pread(stream.fileno(), 6, SIZE - 20), b"pinned")
+                self.volume.close()
+                self.assertIsNone(nfs._mountinfo(self.point))
+                self.assertTrue(self.offline.is_file())
+
     def test_native_creation_atomic_save_and_cleanup(self):
         self.volume.mount(self.point)
         folder = self.point / "Shots"

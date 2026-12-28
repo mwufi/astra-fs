@@ -16,10 +16,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(HERE.parent / "Tests")]
+sys.path[:0] = [str(HERE), str(ROOT / "scripts"), str(HERE.parent / "Tests")]
+import astra
 import drive
 import nfs
-import astra
 from test_finder_desktop import build
 from test_workspace_api import gateway
 
@@ -113,7 +113,7 @@ class Desktop(unittest.TestCase):
             binding = "home = Path(pwd.getpwuid(os.getuid()).pw_dir)"
             self.assertEqual(text.count(binding), 1)
             driver.write_text(text.replace(binding, f"home = Path({str(scratch)!r})"))
-            isolated = env | dict(HOME=str(scratch), CFFIXED_USER_HOME=str(scratch), TMPDIR=str(scratch))
+            isolated = env | {"HOME": str(scratch), "CFFIXED_USER_HOME": str(scratch), "TMPDIR": str(scratch)}
             with gateway(folder, env) as port:
                 address = f"http://127.0.0.1:{port}"
                 with subprocess.Popen(

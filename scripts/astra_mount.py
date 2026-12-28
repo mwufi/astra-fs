@@ -32,7 +32,8 @@ if not (ROOT / "mac/Drive/filesystem.py").is_file():
 
 import astra
 from drive import Sync, journal_folder
-from filesystem import ROOT as ROOT_INO, FileSystem, fail, local_name
+from filesystem import ROOT as ROOT_INO
+from filesystem import FileSystem, fail, local_name
 from journal import PAGE, private_folder
 
 
@@ -40,28 +41,6 @@ from journal import PAGE, private_folder
 class Handle:
     ino: int
     flags: int
-    stale: bool = False
-
-
-class Volume(FileSystem):
-    """Keep a clean open descriptor from following a peer's replacement."""
-
-    def __init__(self, *args, **kwargs):
-        self.handles = {}
-        super().__init__(*args, **kwargs)
-
-    def _load(self, tree, moved=None):
-        prior, entries = self.nodes, self.entries
-        super()._load(tree, moved)
-        for handle in self.handles.values():
-            old, new = prior.get(handle.ino), self.nodes.get(handle.ino)
-            if new is None:
-                handle.stale = True
-            elif old and old.kind == "file" and not old.edit and not new.edit:
-                # Local publication and conflict copies transition from an edit
-                # to acknowledged content. Only a clean-to-clean change is stale.
-                if entries[old.path]["content_id"] != self.entries[new.path]["content_id"]:
-                    handle.stale = True
 
 
 def locked(method):
@@ -86,7 +65,7 @@ class Operations:
         self.fs = fs
         self.ready = ready
         self.ids = itertools.count(1)
-        self.handles = fs.handles
+        self.handles = {}
 
     def init(self, path):
         if self.ready:
@@ -97,7 +76,7 @@ class Operations:
             opened = self.handles.get(fh)
             if opened is None:
                 fail(errno.EBADF)
-            if opened.stale or opened.ino not in self.fs.nodes:
+            if opened.ino not in self.fs.nodes:
                 fail(errno.ESTALE)
             return opened.ino
         if not path or not path.startswith("/"):
@@ -127,17 +106,17 @@ class Operations:
         row = self.fs.getattr(ino)
         directory = row["kind"] == "dir"
         mode = row["mode"] | (stat.S_IFDIR if directory else stat.S_IFREG)
-        if directory and self.fs.writable and self.fs.scope:
-            # Permit a mkdir for the exact grant root. FileSystem still checks
-            # every destination, so siblings outside the grant remain denied.
-            if self.fs.nodes[ino].path == self.fs.scope.rpartition("/")[0]:
-                mode |= stat.S_IWUSR
+        # Permit mkdir for the exact grant root. Every mutation still
+        # checks its full path against the grant.
+        if (directory and self.fs.writable and self.fs.scope
+                and self.fs.nodes[ino].path == self.fs.scope.rpartition("/")[0]):
+            mode |= stat.S_IWUSR
         size, ns = row["size"], row["mtime"]
-        return dict(
-            st_ino=ino, st_mode=mode, st_uid=os.getuid(), st_gid=os.getgid(),
-            st_nlink=2 if directory else 1, st_size=size, st_blksize=PAGE,
-            st_blocks=(size + 511) // 512, st_atime=ns, st_mtime=ns, st_ctime=ns,
-        )
+        return {
+            "st_ino": ino, "st_mode": mode, "st_uid": os.getuid(), "st_gid": os.getgid(),
+            "st_nlink": 2 if directory else 1, "st_size": size, "st_blksize": PAGE,
+            "st_blocks": (size + 511) // 512, "st_atime": ns, "st_mtime": ns, "st_ctime": ns,
+        }
 
     def statfs(self, path):
         # Space for durable dirty pages is a real local constraint.
@@ -401,7 +380,7 @@ def run(args):
         # A read-only session cannot consume or publish a writable session's journal.
         root = private_folder(state / "ReadOnly") if args.read_only else state
         folder = journal_folder(root, api, branch, False)
-        fs = Volume(api, branch, folder, writable=not args.read_only)
+        fs = FileSystem(api, branch, folder, writable=not args.read_only)
         sync = Sync(fs)
 
         def ready():

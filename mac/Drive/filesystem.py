@@ -106,6 +106,12 @@ class FileSystem:
     def __init__(self, api, ref, folder, *, writable=True, delay=0.8):
         self.api = api
         self.remote = astra.Gateway.session(api.origin, api.token)
+        # A filesystem call must not sit behind the CLI's multi-minute retry
+        # budget. The sync worker owns reconnects and long-running uploads.
+        self.api.read_attempts = 1
+        self.api.operation_timeout = 10
+        self.remote.read_timeout = 12
+        self.remote.read_attempts = 1
         self.pinned = bool(astra.COMMIT.fullmatch(ref))
         self.ref = astra.commit(ref) if self.pinned else astra.branch(ref)
         access = api.json("access")
@@ -264,6 +270,12 @@ class FileSystem:
                 old = prior.get(path)
                 if old and old.edit and old.edit.key in dirty:
                     old = None
+                # A clean file replaced by a peer gets a distinct handle.
+                # A writer still holding the prior handle must reopen before
+                # modifying a version it has never seen.
+                if (old and not old.edit and old.kind == kind == "file"
+                        and self.entries[old.path]["content_id"] != obj["content_id"]):
+                    old = None
             parent, _, name = path.rpartition("/")
             if parent not in paths:
                 raise astra.Error("Missing drive parent")
@@ -274,7 +286,7 @@ class FileSystem:
                 changed_dirs.add(parent)
             siblings = children[paths[parent]]
             if name_key(name) in siblings:
-                raise astra.Error("Ambiguous Unicode file names on Mac")
+                raise astra.Error("Ambiguous Unicode file names on the drive")
             paths[path] = ino
             nodes[ino] = Node(ino, path, kind, mode, mtime, size, edit)
             siblings[name_key(name)] = ino
@@ -287,6 +299,8 @@ class FileSystem:
                     node.mtime = max(old.mtime, node.mtime)
         self.nodes, self.paths, self.children = nodes, paths, children
         self.pin, self.entries = tree["commit"], entries
+        if not pending and (by_edit or not prior):
+            self.journal.reclaim()
 
     def _reload(self):
         self._load({"commit": self.pin, "entries": list(self.entries.values())})
@@ -297,7 +311,7 @@ class FileSystem:
         mode = node.mode & 0o777
         if not self._allowed(node.path):
             mode &= ~0o222
-        return dict(kind=node.kind, size=node.size, mtime=node.mtime, mode=mode)
+        return {"kind": node.kind, "size": node.size, "mtime": node.mtime, "mode": mode}
 
     @operation
     def lookup(self, parent, name):
@@ -388,7 +402,7 @@ class FileSystem:
     def _apply(self, ops):
         if not ops:
             return {"commit": self.pin, "entries": list(self.entries.values())}
-        payload = {"branch": self.ref, "base": self.pin, "message": "Edit files in Finder", "ops": ops}
+        payload = {"branch": self.ref, "base": self.pin, "message": "Edit Astra files", "ops": ops}
         reply = self.api.json("apply", payload, repeat=False)
         self.publications += 1
         return self.api.tree(astra.commit(reply["commit"]))
@@ -587,7 +601,7 @@ class FileSystem:
         # Stable across retries of this exact generation. A competing writer
         # cannot predict the marker from earlier public commit messages.
         identity = astra.encode([edit.key, edit.version, edit.path, base])
-        message = f"Save from Finder ({hashlib.sha256(identity).hexdigest()[:32]})"
+        message = f"Save from Astra Drive ({hashlib.sha256(identity).hexdigest()[:32]})"
         if (edit.expected and edit.pin and edit.original == edit.keep == edit.size
                 and not frozen.db.execute("SELECT 1 FROM pieces WHERE file=?", (edit.key,)).fetchone()):
             # Recovery may leave just the requested permission change pending.
@@ -607,8 +621,8 @@ class FileSystem:
         if result == base and current.get("content_id") != edit.expected:
             raise astra.Conflict("Permission target changed")
         if current["mode"] != edit.mode:
-            change = dict(branch=self.ref, base=result, message="Save Finder permissions",
-                          ops=[dict(op="chmod", path=edit.path, mode=edit.mode)])
+            change = {"branch": self.ref, "base": result, "message": "Save file permissions",
+                          "ops": [{"op": "chmod", "path": edit.path, "mode": edit.mode}]}
             # The recorded content receipt lets refresh retry only the
             # permission update after a concurrent commit or a lost reply.
             ack = self.remote.json("apply", change, repeat=False)
@@ -765,9 +779,9 @@ class FileSystem:
 
     def status(self):
         with self.lock:
-            return dict(commit=self.pin, pending=len(self.journal.edits()), conflicts=self.conflicts,
-                        writable=self.writable, publications=self.publications,
-                        received=self.pages.received + self.upload_pages.received)
+            return {"commit": self.pin, "pending": len(self.journal.edits()), "conflicts": self.conflicts,
+                        "writable": self.writable, "publications": self.publications,
+                        "received": self.pages.received + self.upload_pages.received}
 
     def close(self):
         with self.sync_lock, self.lock:

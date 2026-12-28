@@ -128,7 +128,7 @@ class Drive(unittest.TestCase):
         def push():
             try:
                 a.synchronize()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - recheck any background error on the test thread
                 errors.append(exc)
 
         with patch.object(a, "_publish", slow):
@@ -366,6 +366,20 @@ class Drive(unittest.TestCase):
         a.synchronize()
         self.assertEqual(a.read(a.lookup(1, "scene.blend"), 0, 8 * PAGE), data)
 
+    def test_stale_handle_cannot_write_through_a_replacement(self):
+        a, b = self.left, self.right
+        first = self.create(a, "draft", b"first")
+        b.synchronize()
+        b.write(b.lookup(1, "draft"), 0, b"other")
+        self.assertTrue(b.synchronize())
+        a.synchronize()
+        with self.assertRaises(OSError) as stale:
+            a.write(first, 0, b"stale")
+        self.assertEqual(stale.exception.errno, errno.ESTALE)
+        fresh = a.lookup(1, "draft")
+        self.assertNotEqual(first, fresh)
+        self.assertEqual(a.read(fresh, 0, 8), b"other")
+
     def test_small_patch_and_concurrent_remote_chmod(self):
         a, b = self.left, self.right
         source = b"x" * (4 * PAGE)
@@ -380,6 +394,7 @@ class Drive(unittest.TestCase):
         meter = a.api.json("meter")
         self.assertEqual(meter["patch_bytes"], 8)
         b.synchronize()
+        right = b.lookup(1, "notes.raw")
         self.assertEqual(b.getattr(right)["mode"], 0o600)
         self.assertEqual(b.read(right, PAGE + 123, 8), b"revision")
 
@@ -404,6 +419,45 @@ class Drive(unittest.TestCase):
         b.remove(1, "clip")
         a.synchronize()
         self.assertEqual(a.readdir(1), [])
+
+    def test_idle_socket_and_transient_read_failure(self):
+        fs = self.left
+        ino = self.create(fs, "notes", b"v" * (PAGE + 5))
+        fs.api.last_request = -100
+        with patch.object(fs.api, "close", wraps=fs.api.close) as close:
+            self.assertEqual(fs.read(ino, 0, 1), b"v")
+            close.assert_called_once()
+        with patch.object(fs.api.conn, "getresponse", side_effect=TimeoutError()) as stalled:
+            with self.assertRaises(OSError) as fault:
+                fs.read(ino, PAGE, 1)
+            self.assertEqual(errno.ENETDOWN, fault.exception.errno)
+            self.assertEqual(stalled.call_count, 1)
+            self.assertLessEqual(fs.api.conn.timeout, 10)
+            self.assertEqual(fs.read(ino, 0, 1), b"v")
+            fs.write(ino, 5, b"offline")
+            self.assertEqual(fs.read(ino, 5, 7), b"offline")
+        self.assertEqual(fs.read(ino, PAGE, 1), b"v")
+        self.assertTrue(fs.synchronize(force=True))
+
+    def test_release_space_only_after_pending_saves_are_safe(self):
+        fs = self.left
+        folder = fs.journal.folder
+        def storage():
+            return sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
+
+        data = random.Random(61).randbytes(3 << 20)
+        self.create(fs, "large", data, publish=False)
+        self.create(fs, "kept", b"resume me", publish=False)
+        self.assertGreater(storage(), len(data))
+        self.assertTrue(fs.synchronize(force=True))
+        fs.close()
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 1)
+        for name, content in [("large", data), ("kept", b"resume me")]:
+            self.assertEqual(resumed.read(resumed.lookup(1, name), 0, 20), content[:20])
+        self.assertTrue(resumed.synchronize(force=True))
+        self.assertLess(storage(), 256 << 10)
+        self.assertFalse(resumed.status()["pending"])
 
     def test_private_mount_and_read_only_grant(self):
         a = self.left

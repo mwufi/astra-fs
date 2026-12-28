@@ -97,7 +97,7 @@ class Sync:
                     return
                 self.draining.wait(0.25)
                 continue
-            except Exception:
+            except Exception:  # noqa: BLE001 - keep serving the mounted volume on a failed sync
                 # Refuse to acknowledge an error as a successful save. The next
                 # pass starts from the durable journal and an authoritative head.
                 self.retrying = True
@@ -110,10 +110,9 @@ class Sync:
             self.retrying = False
             if closing and not published:
                 return
-            if not published and not self.draining.is_set():
-                if self.fs.changed.wait(0.8):
-                    # Coalesce bursts of kernel writes into one check.
-                    self.draining.wait(0.25)
+            if not published and not self.draining.is_set() and self.fs.changed.wait(0.8):
+                # Coalesce bursts of kernel writes into one check.
+                self.draining.wait(0.25)
 
     def finish(self):
         self.draining.set()
@@ -132,7 +131,7 @@ class Sync:
 def serve(root, api, ref, personal, stop, report, parent):
     with sidebar(root) as point:
         fs = FileSystem(api, ref, journal_folder(root, api, ref, personal))
-        volume = Volume(fs, fs.writable)
+        volume = Volume(fs, fs.writable, browse=False)
         sync = Sync(fs)
         busy = False
         retry_at = 0.0
@@ -203,5 +202,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception:  # noqa: BLE001 - never expose gateway credentials in helper diagnostics
         sys.exit("The Astra drive could not connect.")

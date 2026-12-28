@@ -48,7 +48,7 @@ class Mount(unittest.TestCase):
         token = self.root / "tokens" / ("viewer.token" if viewer else "worker.token")
         api = live.astra.Gateway(self.env["ASTRA_URL"], token)
         self.addCleanup(api.close)
-        fs = live.Volume(api, "shots", self.root / name, delay=0)
+        fs = live.FileSystem(api, "shots", self.root / name, delay=0)
         self.addCleanup(fs.close)
         return live.Operations(fs)
 
@@ -187,9 +187,8 @@ class Mount(unittest.TestCase):
             alias.symlink_to(point)
             with self.assertRaises(OSError), live.mountpoint(alias):
                 self.fail("symlink mount accepted")
-        with patch.object(os, "getuid", return_value=0):
-            with self.assertRaises(live.astra.Error):
-                live.run(None)
+        with patch.object(os, "getuid", return_value=0), self.assertRaises(live.astra.Error):
+            live.run(None)
 
     @contextlib.contextmanager
     def kernel(self, *, readonly=False):
