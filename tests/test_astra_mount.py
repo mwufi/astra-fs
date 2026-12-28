@@ -83,6 +83,31 @@ class Mount(unittest.TestCase):
         self.lab.invoke(self.lab.a)
         self.assertEqual((self.lab.a / "edit").read_bytes(), bytes(5) + b"durable")
 
+    def test_lost_rename_http_reply_keeps_a_pending_write_on_the_new_name(self):
+        self.lab.seed()
+        ops = self.connect()
+        handle = ops.open("/work/note.txt", os.O_RDWR)
+        ops.write(None, b"edit", 0, handle)
+        send = ops.fs.api.json
+
+        def lost_reply(route, *args, **kwargs):
+            result = send(route, *args, **kwargs)
+            if route == "apply":
+                raise live.astra.Interrupted("lost reply after the gateway committed")
+            return result
+
+        with patch.object(ops.fs.api, "json", side_effect=lost_reply):
+            self.denied(errno.ENETDOWN, ops.rename, "/work/note.txt", "/work/accepted.txt")
+        ops.fs.close()
+        resumed = self.connect()
+        self.denied(errno.ENOENT, resumed.getattr, "/work/note.txt")
+        self.assertEqual(resumed.fs.status()["conflicts"], 0)
+        self.assertTrue(resumed.fs.synchronize(force=True))
+        self.lab.invoke(self.lab.b)
+        self.assertEqual([p.name for p in self.lab.b.iterdir()], ["accepted.txt"])
+        self.assertEqual((self.lab.b / "accepted.txt").read_bytes(), b"edit")
+        self.assertEqual(resumed.fs.status()["pending"], 0)
+
     def test_open_handles_append_rename_modes_and_removal(self):
         ops = self.connect()
         ops.mkdir("/work", 0o755)

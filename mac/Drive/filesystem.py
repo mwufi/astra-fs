@@ -140,7 +140,7 @@ class FileSystem:
         tree = self.api.tree(self.ref)
         self.journal = Journal(folder)
         try:
-            self._load(tree, accepted=self._recover(tree))
+            self._restore(tree)
         except BaseException:
             self.journal.close()
             raise
@@ -200,7 +200,7 @@ class FileSystem:
                 return replace(edit, path=path, expected=None)
         fail(errno.EEXIST)
 
-    def _load(self, tree, moved=None, *, accepted=()):
+    def _load(self, tree, moved=None, *, accepted=(), retired=()):
         """Overlay unacknowledged edits, never overwrite a newer remote file."""
         entries = {}
         now = time.time_ns()
@@ -224,12 +224,17 @@ class FileSystem:
         pending = {}
         used = {name_key(p) for p in entries} | {name_key(e.path) for e in edits}
         with self.journal.db:
+            # The decision and any path changes must survive a crash together.
+            self.journal.clear_renames(tree["commit"])
             for edit in edits:
+                if moved and edit.path == moved[0]:
+                    edit = replace(edit, path=moved[1])
+                    self.journal.save(edit)
                 self._check(edit.path)
                 target = entries.get(edit.path)
                 current = target.get("content_id") if target else None
                 parent = edit.path.rpartition("/")[0]
-                if (current != edit.expected or target and target["kind"] != "file"
+                if (edit.path in retired or current != edit.expected or target and target["kind"] != "file"
                         or parent and entries.get(parent, {}).get("kind") != "dir"):
                     edit = self._conflict(edit, entries, used)
                     self.journal.save(edit)
@@ -241,7 +246,7 @@ class FileSystem:
                     self.journal.save(edit)
                 pending[edit.path] = edit
 
-        prior = {n.path: n for n in self.nodes.values()}
+        prior = {n.path: n for n in self.nodes.values() if n.path not in retired}
         by_edit = {n.edit.key: n for n in self.nodes.values() if n.edit is not None}
         if moved:
             old, new = moved
@@ -401,13 +406,14 @@ class FileSystem:
         self._node(ino)
         self.changed.set()
 
-    def _apply(self, ops):
+    def _apply(self, ops, message="Edit Astra files"):
         if not ops:
             return {"commit": self.pin, "entries": list(self.entries.values())}
-        payload = {"branch": self.ref, "base": self.pin, "message": "Edit Astra files", "ops": ops}
+        payload = {"branch": self.ref, "base": self.pin, "message": message, "ops": ops}
         reply = self.api.json("apply", payload, repeat=False)
+        tree = self.api.tree(astra.commit(reply["commit"]))
         self.publications += 1
-        return self.api.tree(astra.commit(reply["commit"]))
+        return tree
 
     @operation
     def create(self, parent, name, mode, *, directory=False, exclusive=False):
@@ -548,8 +554,17 @@ class FileSystem:
             expected = item.expected if ops else self.entries.get(path, {}).get("content_id")
             edits.append(replace(item, path=path, expected=expected,
                                  mode_changed=item.mode_changed or not ops))
-        tree = self._apply(ops)
+        if ops and node.kind == "file":
+            with self.journal.db:
+                message = self.journal.record_rename(
+                    self.pin, source, dest, node.edit.key if node.edit else None
+                )
+            self.changed.set()
+            tree = self._apply(ops, message)
+        else:
+            tree = self._apply(ops)
         with self.journal.db:
+            self.journal.clear_renames(tree["commit"])
             if target and target.edit:
                 self.journal.forget(target.edit)
                 self.last_change.pop(target.edit.key, None)
@@ -737,6 +752,81 @@ class FileSystem:
                 accepted.add(edit.key)
         return accepted
 
+    def _restore(self, tree):
+        accepted = self._recover(tree)
+        attempts = self.journal.renames(tree["commit"])
+        moved, retired = self._confirmed_rename(tree, attempts) if attempts else (None, ())
+        self._load(tree, moved, accepted=accepted, retired=retired)
+        if moved:
+            self.publications += 1
+
+    def _confirmed_rename(self, tree, attempts):
+        """Only follow a proven rename while its endpoint stayed intact. Never replay it."""
+        def index(pin):
+            snapshot = tree if pin == tree["commit"] else self.remote.tree(pin)
+            return {r["path"]: r for r in snapshot["entries"]}
+
+        pin = tree["commit"]
+        later = []
+        history = self.remote.json(f"log?ref={pin}&limit=8")["commits"]
+        astra.require(isinstance(history, list) and 0 < len(history) <= 8, "Invalid drive history")
+        for child in history:
+            astra.require(child["id"] == pin, "Inconsistent drive history")
+            if len(child["parents"]) != 1:
+                break
+            parent = astra.commit(child["parents"][0])
+            attempt = attempts.get(child["message"])
+            if attempt and parent == attempt[0]:
+                _, source, dest, key = attempt
+                unsafe = None, (source, dest)
+                if not self._allowed(source) or not self._allowed(dest):
+                    return unsafe
+                # Match the complete namespace transition, allowing only the
+                # parent directory timestamps assigned by the storage engine.
+                expected = index(parent)
+                original = expected.pop(source, None)
+                if not original or original["kind"] != "file" or (
+                    dest in expected and expected[dest]["kind"] != "file"
+                ):
+                    return unsafe
+                expected[dest] = row = dict(original, path=dest)
+                actual = index(pin)
+                for folder in {p.rpartition("/")[0] for p in (source, dest)} - {""}:
+                    if folder not in actual or folder not in expected:
+                        return unsafe
+                    expected[folder] = dict(expected[folder], mtime=actual[folder]["mtime"])
+                if actual != expected:
+                    return unsafe
+                del actual, expected
+                # The same bytes can disappear and return through another
+                # writer. Inspect every intervening pin before moving edits.
+                for revision in later:
+                    active = index(revision)
+                    if source in active or active.get(dest) != row:
+                        return unsafe
+                edits = {e.path: e for e in self.journal.edits()}
+                edit = edits.get(source)
+                if dest in edits or (key and (not edit or edit.key != key)):
+                    return unsafe
+                if edit and (edit.expected != row["content_id"] or
+                             not key and (edit.pin != parent or edit.source != source)):
+                    return unsafe
+                return (source, dest), ()
+            if not later and any(base == parent for base, *_ in attempts.values()):
+                # A peer can move identical bytes over an edited destination.
+                # Keep handles only when *both* endpoints remained unchanged.
+                before, after = index(parent), index(pin)
+                retired = set()
+                for _, source, dest, _ in attempts.values():
+                    if before.get(source) != after.get(source) or before.get(dest) != after.get(dest):
+                        retired.update((source, dest))
+                return None, retired
+            later.append(pin)
+            pin = parent
+        # A merge or history gap can conceal a deletion followed by a peer
+        # restoring the same name and bytes. Never write through that handle.
+        return None, {p for _, source, dest, _ in attempts.values() for p in (source, dest)}
+
     def _settle(self, current, edit, pin, row, mode_pending=False):
         content = astra.commit(row["content_id"])
         with self.journal.db:
@@ -774,7 +864,7 @@ class FileSystem:
             tree = self.remote.tree(pin)
             with self.lock:
                 if self.pin == before:
-                    self._load(tree, accepted=self._recover(tree))
+                    self._restore(tree)
 
     def synchronize(self, *, force=False):
         """Refresh the branch and publish one stable local generation, if any."""

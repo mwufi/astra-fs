@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 import stat
+import uuid
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -198,6 +199,10 @@ class Journal:
                     file TEXT PRIMARY KEY REFERENCES edits(file) ON DELETE CASCADE,
                     evidence TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS renames (
+                    message TEXT PRIMARY KEY, base TEXT NOT NULL, source TEXT NOT NULL,
+                    destination TEXT NOT NULL, file TEXT
+                );
             """)
         except BaseException:
             os.close(self.fd)
@@ -246,6 +251,26 @@ class Journal:
 
     def clear_attempt(self, key):
         self.db.execute("DELETE FROM attempts WHERE file=?", (key,))
+
+    def record_rename(self, base, source, dest, key):
+        args = base, source, dest, key
+        existing = self.db.execute(
+            "SELECT message FROM renames WHERE base=? AND source=? AND destination=? AND file IS ?",
+            args,
+        ).fetchone()
+        if existing:
+            return existing[0]
+        message = f"Rename from Astra Drive ({uuid.uuid4().hex})"
+        self.db.execute("INSERT INTO renames VALUES (?,?,?,?,?)", (message, *args))
+        return message
+
+    def renames(self, pin):
+        return {row[0]: row[1:] for row in self.db.execute(
+            "SELECT message,base,source,destination,file FROM renames WHERE base<>?", (pin,)
+        )}
+
+    def clear_renames(self, pin):
+        self.db.execute("DELETE FROM renames WHERE base<>?", (pin,))
 
     def read(self, pages, edit, offset, length):
         return read_edit(self.db, pages, edit, offset, length)
