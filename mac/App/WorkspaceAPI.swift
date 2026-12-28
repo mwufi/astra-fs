@@ -3,7 +3,11 @@ import Foundation
 
 struct AstraError: LocalizedError {
     let errorDescription: String?
-    init(_ description: String) { errorDescription = description }
+    let status: Int?
+    init(_ description: String, status: Int? = nil) {
+        errorDescription = description
+        self.status = status
+    }
 }
 
 func validID(_ value: String, count: Int = 64) -> Bool {
@@ -138,7 +142,7 @@ struct FileTree: Decodable, Sendable {
     }
 }
 
-struct Access: Decodable, Sendable {
+struct Access: Codable, Sendable {
     let branch: String?
     let subtree: String?
     let fork: Bool
@@ -260,6 +264,9 @@ private final class Response: NSObject, URLSessionDataDelegate, @unchecked Senda
             case 507: failure = AstraError("The gateway has insufficient space to stage this file.")
             default: failure = AstraError("The server returned an unexpected response (HTTP \(code)).")
             }
+            if let message = failure?.localizedDescription {
+                failure = AstraError(message, status: code)
+            }
             return completionHandler(.cancel)
         }
         guard http.expectedContentLength <= Int64(limit),
@@ -309,6 +316,14 @@ struct WorkspaceAPI: Sendable {
         let offset: Int64
         let chunk_size: Int
         let commit: String?
+        let move_from: String?
+        let path: String?
+
+        func matches(_ target: String, from source: String?) -> Bool {
+            guard let source else { return move_from == nil && path?.utf8.elementsEqual(target.utf8) != false }
+            return move_from?.utf8.elementsEqual(source.utf8) == true &&
+                path?.utf8.elementsEqual(target.utf8) == true
+        }
     }
 
     private func request(_ url: URL, method: String = "GET", timeout: TimeInterval = 35) -> URLRequest {
@@ -343,6 +358,38 @@ struct WorkspaceAPI: Sendable {
     }
 
     func access() async throws -> Access { try await json("access") }
+
+    func head(_ ref: String) async throws -> String {
+        guard validBranch(ref) || validID(ref) else { throw AstraError("Invalid reference.") }
+        let reply: Head = try await json("head", ["ref": ref])
+        guard validID(reply.commit), !validID(ref) || reply.commit == ref else {
+            throw AstraError("Unexpected head revision.")
+        }
+        return reply.commit
+    }
+
+    // Every metadata operation carries the exact base reviewed by the caller.
+    enum Change: Sendable {
+        case makeDirectory(String)
+        case rename(String, String)
+        case remove(String)
+    }
+
+    func apply(_ change: Change, branch: String, base: String) async throws -> String {
+        let operation: [String: String]
+        switch change {
+        case .makeDirectory(let path): operation = ["op": "mkdir", "path": path]
+        case .rename(let path, let to): operation = ["op": "rename", "path": path, "to": to]
+        case .remove(let path): operation = ["op": "delete", "path": path]
+        }
+        guard validBranch(branch), validID(base), operation["path"].map(validPath) == true,
+              operation["to"].map(validPath) ?? true else { throw AstraError("Invalid change.") }
+        let reply: Head = try await json("apply", post: [
+            "branch": branch, "base": base, "ops": [operation], "message": "Update Finder files"
+        ])
+        guard validID(reply.commit) else { throw AstraError("Unexpected change receipt.") }
+        return reply.commit
+    }
 
     func history(_ commit: String) async throws -> [Revision] {
         let result: Log = try await json("log", ["ref": commit, "limit": "40"])
@@ -398,8 +445,12 @@ struct WorkspaceAPI: Sendable {
     }
 
     func upload(_ local: URL, remote: String, branch: String, base: String, limit: Int64,
+                movingFrom source: String? = nil, message: String? = nil,
                 progress: @escaping @Sendable (Int64, Int64, Bool) -> Void) async throws -> String {
         guard validPath(remote), validBranch(branch), validID(base) else { throw AstraError("Invalid upload target.") }
+        if let source, !validPath(source) || source.utf8.elementsEqual(remote.utf8) {
+            throw AstraError("Invalid move source.")
+        }
         let fd = Darwin.open(local.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw AstraError("Could not open the selected file.") }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -420,11 +471,14 @@ struct WorkspaceAPI: Sendable {
             guard read <= size else { throw AstraError("The source file changed.") }
         } while read < size
         guard read == size else { throw AstraError("The source file changed.") }
-        let spec: [String: Any] = ["branch": branch, "base": base, "path": remote, "size": size,
-                                   "sha256": digestString(hash.finalize()), "message": "Upload " + local.lastPathComponent]
+        var spec: [String: Any] = ["branch": branch, "base": base, "path": remote, "size": size,
+                                   "sha256": digestString(hash.finalize()), "message": message ?? ("Upload " + local.lastPathComponent)]
+        if let source { spec["move_from"] = source }
         let start: Stage = try await json("uploads", post: spec)
-        guard validID(start.id, count: 32), (1...Self.block).contains(start.chunk_size),
-              (0...size).contains(start.offset) else { throw AstraError("Invalid upload session.") }
+        guard start.matches(remote, from: source), validID(start.id, count: 32), (1...Self.block).contains(start.chunk_size),
+              (0...size).contains(start.offset),
+              start.commit.map({ validID($0) && $0 != base && start.offset == size }) ?? true
+        else { throw AstraError("Invalid upload session.") }
         let route = "uploads/" + start.id
         try file.seek(toOffset: UInt64(start.offset))
         var offset = start.offset
@@ -440,12 +494,16 @@ struct WorkspaceAPI: Sendable {
             let reply = try await Response(limit: 4096, expected: 200, span: nil).receive(req)
             let next = try JSONDecoder().decode(Stage.self, from: reply)
             offset += Int64(n)
-            guard next.id == start.id && next.offset == offset else { throw AstraError("Upload offset changed.") }
+            guard next.matches(remote, from: source), next.id == start.id, next.offset == offset,
+                  next.commit == nil, next.chunk_size == start.chunk_size
+            else { throw AstraError("Unexpected upload acknowledgement.") }
             progress(offset, size, false)
         }
         try Task.checkCancellation()
         let result: Stage = try await json(route + "/commit", post: [:], timeout: 1230)
-        guard result.id == start.id, result.offset == size, let id = result.commit, validID(id) else { throw AstraError("Check the branch for the result of this upload.") }
+        guard result.matches(remote, from: source), result.id == start.id,
+              result.offset == size, let id = result.commit, validID(id), id != base
+        else { throw AstraError("Check the branch for the result of this upload.") }
         return id
     }
 }

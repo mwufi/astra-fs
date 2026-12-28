@@ -109,12 +109,98 @@ struct DriveStatus: Decodable, Sendable, Equatable {
     }
 }
 
-final class Companion: @unchecked Sendable {
+// Exit 2 is the drive helper's durable-journal recovery path, reached only
+// after the volume has detached. Other unexpected exits prove no such thing.
+enum DriveExit {
+    case clean, pending, unknown
+    static let unknownWarning = "The Finder helper stopped unexpectedly. Astra FS cannot confirm ejection and won’t mount another drive in this session. You can still use the app and offline folders. Check that the old volume is gone before reconnecting."
+
+    init(status: Int32, reason: Process.TerminationReason) {
+        switch (reason, status) {
+        case (.exit, 0): self = .clean
+        case (.exit, 2): self = .pending
+        default: self = .unknown
+        }
+    }
+
+    var warning: String? {
+        switch self {
+        case .clean: return nil
+        case .pending:
+            return "The Finder drive ejected before all saves were confirmed. Reopen the drive on the same workspace and branch with the same credential to retry. Keep the local changes folder intact."
+        case .unknown: return Self.unknownWarning
+        }
+    }
+}
+
+protocol DriveConnection: AnyObject {
+    var driveExit: DriveExit? { get }
+    func stop()
+}
+
+final class StopRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requested = false
+
+    func once(_ request: () -> Void) {
+        let first = lock.withLock {
+            if requested { return false }
+            requested = true
+            return true
+        }
+        if first { request() }
+    }
+}
+
+// A blocked filesystem call cannot be cancelled reliably. Bound the caller's
+// wait and allow at most one lookup until the worker actually returns.
+final class DriveShortcutVerifier: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active: UUID?
+    private var reply: CheckedContinuation<Bool, Never>?
+
+    func verify(timeout: TimeInterval = 2, _ lookup: @escaping @Sendable () -> Bool) async -> Bool {
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            let accepted = lock.withLock {
+                guard active == nil else { return false }
+                active = id
+                reply = continuation
+                return true
+            }
+            guard accepted else { return continuation.resume(returning: false) }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
+                self.finish(id, result: false, exited: false)
+            }
+            DispatchQueue.global(qos: .utility).async {
+                self.finish(id, result: lookup(), exited: true)
+            }
+        }
+    }
+
+    private func finish(_ id: UUID, result: Bool, exited: Bool) {
+        let continuation = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+            guard active == id else { return nil }
+            if exited { active = nil }
+            defer { reply = nil }
+            return reply
+        }
+        continuation?.resume(returning: result)
+    }
+}
+
+final class Companion: DriveConnection, @unchecked Sendable {
     let process = Process()
     private let input = Pipe()
     private let output = Pipe()
     private var buffered = Data()
     private let local: Bool
+    private let stopping = StopRequest()
+
+    var driveExit: DriveExit? {
+        guard !process.isRunning else { return nil }
+        return DriveExit(status: process.terminationStatus, reason: process.terminationReason)
+    }
 
     static var workspace: URL? {
         Bundle.main.url(forResource: "local", withExtension: "py", subdirectory: "Workspace")
@@ -228,20 +314,36 @@ final class Companion: @unchecked Sendable {
     }
 
     static func isDriveShortcut(_ url: URL) -> Bool {
+        isDriveShortcut(url, in: sidebar)
+    }
+
+    static func isDriveShortcut(_ url: URL, in sidebar: URL) -> Bool {
         let name = "Connect to Astra FS.astradrive"
         let action = sidebar.appendingPathComponent("Files", isDirectory: true).appendingPathComponent(name, isDirectory: false)
         let old = sidebar.appendingPathComponent(name, isDirectory: false)
         guard url.isFileURL, url.baseURL == nil,
               [action, old].contains(where: { url.absoluteString.utf8.elementsEqual($0.absoluteString.utf8) })
         else { return false }
-        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
+        // drive.py holds an exclusive lease on Sidebar for the full session,
+        // including the period when a draining mount vanishes from getfsstat.
+        // Take the shared lease before traversing either possible mountpoint.
+        let lease = open(sidebar.deletingLastPathComponent().path,
+                         O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard lease >= 0 else { return false }
+        defer { close(lease) }
+        var parent = stat()
+        var volume = statfs()
+        guard flock(lease, LOCK_SH | LOCK_NB) == 0,
+              fstat(lease, &parent) == 0, parent.st_uid == geteuid(), parent.st_mode & 0o777 == 0o700,
+              fstatfs(lease, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return false }
+        let relative = url == action ? "Astra FS/Files/" + name : "Astra FS/" + name
+        let fd = openat(lease, relative, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         let bytes = Data(#"{"action":"connect","v":1}"#.utf8)
         var info = stat()
-        var volume = statfs()
         guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
-              fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
+              fstat(fd, &info) == 0, info.st_dev == parent.st_dev, info.st_uid == geteuid(), info.st_nlink == 1,
               info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 == 0o600,
               info.st_size == bytes.count else { return false }
         return (try? file.read(upToCount: bytes.count + 1)) == bytes
@@ -343,8 +445,10 @@ final class Companion: @unchecked Sendable {
     #endif
 
     func stop() {
-        try? input.fileHandleForWriting.close()
-        if !local && process.isRunning { process.terminate() }
+        stopping.once {
+            try? input.fileHandleForWriting.close()
+            if !local && process.isRunning { process.terminate() }
+        }
     }
 
     deinit { stop() }

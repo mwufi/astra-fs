@@ -29,7 +29,7 @@ struct Transfer: Identifiable {
 
 @MainActor
 final class Workspace: ObservableObject {
-    @Published var address = SavedGateways().all.first ?? ""
+    @Published var address: String
     @Published var token = ""
     @Published var remember = false
     @Published var branch = "main"
@@ -57,16 +57,47 @@ final class Workspace: ObservableObject {
     @Published var mounted: URL?
     @Published private(set) var drive: DriveStatus?
     @Published private(set) var offline: OfflineCopy?
-    @Published private(set) var autoMountLocal = UserDefaults.standard.bool(forKey: "mountLocalDrive")
+    @Published private(set) var autoMountLocal: Bool
     @Published var notice: String?
     private var job: Task<Void, Never>?
     private var local: Companion?
-    private var volume: Companion?
+    private var volume: (any DriveConnection)?
+    private let shortcutVerifier = DriveShortcutVerifier()
+    @Published private(set) var ejectRequested = false
+    @Published private(set) var driveRecovery: DriveExit?
+    var uncertainDrive: Bool { driveRecovery == .unknown }
+    var driveClosing: Bool { ejectRequested || drive?.disconnecting == true }
+    var canOpenDrive: Bool { !uncertainDrive && !driveClosing }
+    var driveSummary: String {
+        if drive?.disconnecting == true { return drive?.summary ?? "Ejecting…" }
+        if ejectRequested { return "Eject requested…" }
+        if uncertainDrive { return "Check drive" }
+        if driveRecovery == .pending { return "Check saves" }
+        return drive?.summary ?? "Finder drive…"
+    }
+
+    func dismissSaveReminder() {
+        if driveRecovery == .pending { driveRecovery = nil }
+    }
     private var copier: Companion?
     private var copyMonitor: Task<Void, Never>?
     private var driveMonitor: Task<Void, Never>?
     private var treeRefresh: Task<Void, Never>?
     private var noticeJob: Task<Void, Never>?
+
+    init() {
+        address = SavedGateways().all.first ?? ""
+        autoMountLocal = UserDefaults.standard.bool(forKey: "mountLocalDrive")
+    }
+
+    #if ASTRA_DRIVE_LIFECYCLE_TEST
+    init(testDrive: any DriveConnection) {
+        address = ""
+        autoMountLocal = false
+        volume = testDrive
+    }
+    #endif
+
     var savedAddresses: [String] { SavedGateways().all }
     var hasKey: Bool { SavedGateways().contains(address) }
     var localMode: Bool { local != nil }
@@ -113,7 +144,8 @@ final class Workspace: ObservableObject {
     }
 
     func report(_ problem: Error) {
-        guard !Task.isCancelled else { return }
+        // An aborted branch switch must preserve the drive's recovery message.
+        guard !Task.isCancelled, !(problem is CancellationError) else { return }
         if let network = problem as? URLError {
             if network.code == .cancelled { return }
             error = "Cannot reach the workspace. \(network.localizedDescription)"
@@ -158,7 +190,7 @@ final class Workspace: ObservableObject {
             try await load(client, ref: startingBranch, newBranch: startingBranch)
             local = helper
             api = client
-            if localMode && autoMountLocal && !skipMount && Companion.finder != nil {
+            if localMode && autoMountLocal && !skipMount && !uncertainDrive && Companion.finder != nil {
                 await reconnectDrive()
             }
             if !localMode {
@@ -295,9 +327,13 @@ final class Workspace: ObservableObject {
     }
 
     func attachDrive() async throws -> URL {
+        guard !uncertainDrive else { throw AstraError(DriveExit.unknownWarning) }
+        guard !driveClosing else { throw AstraError("Wait for the Finder drive to finish ejecting.") }
         guard let api, let tree else { throw CancellationError() }
-        if let mounted, volume?.process.isRunning == true { return mounted }
-        clearDrive()
+        if let bridge = volume {
+            if let mounted, bridge.driveExit == nil { return mounted }
+            guard finishDrive(bridge) else { throw CancellationError() }
+        }
         let ref = isPast ? tree.commit : branch
         let bridge = Companion(local: false)
         let (mount, first) = try await bridge.mountDrive(api.origin, ref: ref, personal: localMode)
@@ -323,15 +359,12 @@ final class Workspace: ObservableObject {
         bridge.process.terminationHandler = { [weak self, weak bridge] _ in
             Task { @MainActor in
                 if let self, let bridge, self.volume === bridge {
-                    if bridge.process.terminationStatus != 0 {
-                        self.notify("Drive disconnected. Reconnect this workspace to retry pending saves.")
-                    }
-                    self.clearDrive()
+                    self.finishDrive(bridge)
                 }
             }
         }
-        guard bridge.process.isRunning else {
-            clearDrive()
+        guard bridge.driveExit == nil else {
+            guard finishDrive(bridge) else { throw CancellationError() }
             throw AstraError("The Finder drive disconnected. Try opening it again.")
         }
         return mount
@@ -477,7 +510,7 @@ final class Workspace: ObservableObject {
     }
 
     func mountedItem(_ file: RemoteFile) -> URL? {
-        guard let mounted, !locked, drive?.disconnecting == false,
+        guard let mounted, !locked, canOpenDrive, drive != nil,
               (file.isFile || file.isFolder), validPath(file.path), entries.contains(file),
               !file.path.split(separator: "/").contains(where: { $0.hasPrefix("._") || $0 == ".DS_Store" })
         else { return nil }
@@ -491,7 +524,8 @@ final class Workspace: ObservableObject {
 
     func showInFinder(pin: Bool = false, automatic: Bool? = nil) async {
         guard connected, !locked else { return }
-        if drive?.disconnecting == true {
+        guard !uncertainDrive else { error = DriveExit.unknown.warning; return }
+        if driveClosing {
             notify("Wait for the Finder drive to finish ejecting before reopening it.")
             return
         }
@@ -534,23 +568,29 @@ final class Workspace: ObservableObject {
 
     func openDocument(_ url: URL) {
         if url.isFileURL && url.pathExtension.lowercased() == "astradrive" {
-            guard Companion.finder != nil, Companion.isDriveShortcut(url) else {
-                error = "Open the Connect to Astra FS shortcut inside the Astra FS Favorites folder."
-                return
-            }
-            guard !locked, sheet == nil, pendingLink.isEmpty else {
+            guard !uncertainDrive else { error = DriveExit.unknown.warning; return }
+            guard !locked, sheet == nil, pendingLink.isEmpty, volume == nil, !driveClosing else {
                 notify("Finish the current operation before opening the Finder drive.")
                 return
             }
-            if mounted != nil {
-                Task { await showInFinder() }
-            } else if !connected && autoMountLocal && Companion.workspace != nil {
-                Task {
+            busy = "Checking Finder shortcut…"
+            Task {
+                let valid = await shortcutVerifier.verify {
+                    Companion.finder != nil && Companion.isDriveShortcut(url)
+                }
+                busy = nil
+                guard !Task.isCancelled, !locked, sheet == nil, pendingLink.isEmpty,
+                      volume == nil, canOpenDrive else { return }
+                guard valid else {
+                    error = "Open the Connect to Astra FS shortcut inside the Astra FS Favorites folder after the drive has finished ejecting."
+                    return
+                }
+                if !connected && autoMountLocal && Companion.workspace != nil {
                     await connect(localMode: true)
                     if localMode, mounted != nil { await showInFinder() }
+                } else if connected || Companion.workspace != nil {
+                    sheet = .drive
                 }
-            } else if connected || Companion.workspace != nil {
-                sheet = .drive
             }
             return
         }
@@ -592,31 +632,54 @@ final class Workspace: ObservableObject {
         drive = nil
         volume = nil
         mounted = nil
+        ejectRequested = false
+    }
+
+    // Both the termination callback and the eject loop can arrive first.
+    // Only clear the matching helper, and report success only on clean exit.
+    @discardableResult
+    func finishDrive(_ bridge: any DriveConnection) -> Bool {
+        guard let outcome = bridge.driveExit else { return false }
+        if volume === bridge {
+            clearDrive()
+            if let warning = outcome.warning {
+                driveRecovery = outcome
+                error = warning
+            }
+        }
+        return outcome == .clean
     }
 
     private func ejectDrive() async -> Bool {
         guard let bridge = volume else { return true }
+        if ejectRequested && bridge.driveExit == nil {
+            error = "The drive is still disconnecting. Leave Astra FS open and close any documents, previews and Finder windows on the drive."
+            return false
+        }
+        // The helper may be blocked before it can send an ejecting status.
+        // Keep this intent across timeout or cancellation of the UI task.
+        ejectRequested = true
         bridge.stop()
         let deadline = ContinuousClock.now + .seconds(25)
-        while bridge.process.isRunning, ContinuousClock.now < deadline {
+        while bridge.driveExit == nil, ContinuousClock.now < deadline {
             if drive?.ejecting == true { busy = "Waiting for macOS to eject Astra FS…" }
             if drive?.draining == true { busy = drive?.summary }
             if drive?.busy == true {
                 error = "Close files on Astra FS. The drive will eject when they’re closed."
                 return false
             }
-            try? await Task.sleep(for: .milliseconds(100))
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return false }
         }
-        guard !bridge.process.isRunning else {
-            if drive?.ejecting == true {
-                error = "macOS is still ejecting Astra FS. Close documents, previews and Finder windows on the drive. Leave Astra FS open until ejection finishes."
-            } else {
+        guard bridge.driveExit != nil else {
+            if drive?.draining == true {
                 error = "Astra FS is still finishing saves. Try again in a moment."
+            } else {
+                error = "The drive is still disconnecting. Close documents, previews and Finder windows on the drive. Leave Astra FS open until ejection finishes."
             }
             return false
         }
-        if volume === bridge { clearDrive() }
-        return true
+        return finishDrive(bridge)
     }
 
     @discardableResult

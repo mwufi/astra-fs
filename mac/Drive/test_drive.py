@@ -54,6 +54,28 @@ def receive(proc):
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")
 class Desktop(unittest.TestCase):
+    def test_headless_lifecycle(self):
+        # Guard the UI's exit handling and shortcut lookup without opening
+        # Finder, a real workspace, a helper process or a network volume.
+        with tempfile.TemporaryDirectory(prefix="astra-lifecycle-") as temp:
+            folder = Path(temp).resolve()
+            binary = folder / "checks"
+            app = HERE.parent / "App"
+            subprocess.run(
+                [
+                    "xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-warnings-as-errors",
+                    "-D", "ASTRA_DRIVE_LIFECYCLE_TEST",
+                    app / "WorkspaceAPI.swift", app / "Helpers.swift", app / "Offline.swift",
+                    app / "Workspace.swift", HERE / "LifecycleChecks.swift", "-o", binary,
+                ],
+                check=True, timeout=180,
+            )
+            isolated = os.environ | {"HOME": temp, "CFFIXED_USER_HOME": temp, "TMPDIR": temp}
+            result = subprocess.run(
+                [binary, folder], env=isolated, cwd=folder, text=True, stdout=subprocess.PIPE, check=True, timeout=15,
+            )
+            self.assertEqual(result.stdout.strip(), "PASS drive lifecycle")
+
     @contextlib.contextmanager
     def scratch(self):
         # Never walk a failed mount while cleaning up the fixture.

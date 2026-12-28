@@ -37,7 +37,8 @@ struct AstraDesktopApp: App {
                     Button("Finder Drive…") { model.sheet = .drive }
                         .disabled(!model.connected || model.locked || model.sheet != nil)
                     if model.mounted != nil {
-                        Button("Eject Astra FS") { Task { await model.unmount() } }.disabled(model.locked)
+                        Button("Eject Astra FS") { Task { await model.unmount() } }
+                            .disabled(model.locked || model.driveClosing)
                     }
                 }
             }
@@ -284,9 +285,11 @@ struct Browser: View {
                 Button {
                     if model.mounted == nil { model.sheet = .drive } else { Task { await model.showInFinder() } }
                 } label: { Image(systemName: "externaldrive") }
+                    .disabled(!model.canOpenDrive)
                     .help("Open the Astra FS drive in Finder").accessibilityLabel("Open in Finder")
                 if model.mounted != nil {
                     Button { Task { await model.unmount() } } label: { Image(systemName: "eject") }
+                        .disabled(model.driveClosing)
                         .help("Eject Astra FS").accessibilityLabel("Eject Astra FS")
                 }
             }
@@ -382,11 +385,12 @@ struct Sidebar: View {
             }
             if Companion.finder != nil {
                 Button { model.sheet = .drive } label: {
-                    Label(model.drive?.summary ?? "Finder drive…", systemImage: "externaldrive")
+                    Label(model.driveSummary, systemImage: model.driveRecovery == nil ? "externaldrive" : "exclamationmark.triangle")
                         .lineLimit(1)
                         .foregroundStyle(model.mounted == nil ? Color.primary : Color.accentColor)
                 }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16)
-                    .help(model.drive.map { "Finder drive · " + $0.summary } ?? "Open the drive or add Astra FS to Finder Favorites")
+                    .help(model.driveRecovery?.warning ?? (model.mounted == nil
+                        ? "Open the drive or add Astra FS to Finder Favorites" : "Finder drive · " + model.driveSummary))
             }
             Button { model.sheet = .endpoint } label: { Label("Workspace details", systemImage: "info.circle") }
                 .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
@@ -446,8 +450,16 @@ struct FinderDriveForm: View {
             .fixedSize(horizontal: false, vertical: true)
             Text("Astra FS reads data as apps request it. A preview or an editor can request the whole file.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let warning = model.driveRecovery?.warning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                if model.driveRecovery == .pending {
+                    Button("Dismiss save reminder") { model.dismissSaveReminder() }.buttonStyle(.link)
+                }
+            }
             if let status = model.drive {
-                Label(status.summary, systemImage: status.retrying ? "arrow.triangle.2.circlepath" : "externaldrive")
+                Label(model.driveClosing ? model.driveSummary : status.summary,
+                      systemImage: status.retrying ? "arrow.triangle.2.circlepath" : "externaldrive")
                     .font(.callout.weight(.medium))
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -458,6 +470,7 @@ struct FinderDriveForm: View {
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             if !model.connected || model.localMode {
                 Toggle("Mount automatically when I open this local workspace", isOn: $automatic)
+                    .disabled(!model.canOpenDrive)
                 if automatic {
                     Text("Eject to pause. Reopen the workspace to reconnect.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -466,8 +479,9 @@ struct FinderDriveForm: View {
             HStack {
                 Button("Cancel") { model.sheet = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Pin in Finder…") { open(pin: true) }
+                Button("Pin in Finder…") { open(pin: true) }.disabled(!model.canOpenDrive)
                 Button(model.connected ? "Open in Finder" : "Open local drive") { open(pin: false) }
+                    .disabled(!model.canOpenDrive)
                     .keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 472)
