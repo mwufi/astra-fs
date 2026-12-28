@@ -29,6 +29,7 @@ import threading
 import time
 from array import array
 from bisect import bisect_right
+from collections import OrderedDict
 from functools import lru_cache
 from itertools import accumulate
 from pathlib import Path
@@ -39,6 +40,7 @@ from reference.driftfs.layout import FRAME, check_tree
 
 ID = re.compile(r"[0-9a-f]{64}")
 MAX_READ = 1 << 20
+MAX_FRAMES = 512
 MAX_INDEX = 512 << 20
 HELLO = struct.Struct("<8s64sQ")
 REQUEST = struct.Struct("<QQQ")
@@ -203,13 +205,13 @@ class Snapshot:
         else:
             self.reader = _Stream(engine, revision, *self._options)
             self.id, self.entries = self.reader.id, self.reader.entries
-        self._cached = lru_cache(maxsize=512)(self._fetch)
+        self._frames = OrderedDict()
         self._bounds = lru_cache(maxsize=64)(self._chunk_bounds)
 
     def close(self):
         with self._lock:
             self._closed = True
-            self._cached.cache_clear()
+            self._frames.clear()
             self._bounds.cache_clear()
             if self.reader is not None:
                 self.reader.close()
@@ -243,6 +245,27 @@ class Snapshot:
             raise OSError(errno.EIO, "short or oversized Blood range read")
         return block
 
+    def _fill(self, path, start, end, chunk_start, chunk_end):
+        """Read adjacent missing frames in one bounded, verified native reply."""
+        count = min(MAX_READ // FRAME, (end - start + FRAME - 1) // FRAME)
+        stop = min(chunk_end, start + count * FRAME)
+        for pos in range(start + FRAME, stop, FRAME):
+            if (path, pos) in self._frames:
+                stop = pos
+                break
+        # Blood switches to whole-chunk I/O at half a chunk. Avoid fetching
+        # the entire chunk for each batch when splitting a partial read.
+        size = chunk_end - chunk_start
+        if size // 2 <= stop - start < size:
+            sparse_frames = max(1, (size // 2 - 1) // FRAME)
+            stop = min(stop, start + sparse_frames * FRAME)
+        block = self._fetch(path, start, stop - start)
+        for pos in range(start, stop, FRAME):
+            if len(self._frames) == MAX_FRAMES:
+                self._frames.popitem(last=False)
+            # Copy slices so retaining one frame never pins the larger reply.
+            self._frames[path, pos] = block[pos - start : pos - start + FRAME]
+
     def read(self, path, offset, length):
         size = self.entries[path]["size"]
         if offset < 0 or length < 0:
@@ -253,22 +276,20 @@ class Snapshot:
                 raise OSError(errno.EBADF, "snapshot is closed")
             if offset >= end:
                 return b""
-            if end - offset > FRAME:
-                return b"".join(
-                    self._fetch(path, pos, min(end - pos, MAX_READ))
-                    for pos in range(offset, end, MAX_READ)
-                )
             # Verification frames restart at each chunk, including a short final frame.
             bounds = self._bounds(path)
             index = bisect_right(bounds, offset) - 1
             result = bytearray()
             while offset < end:
                 pos = offset - (offset - bounds[index]) % FRAME
-                stop = min(pos + FRAME, bounds[index + 1])
-                frame = self._cached(path, pos, stop - pos)
+                key = (path, pos)
+                if key not in self._frames:
+                    self._fill(path, pos, end, bounds[index], bounds[index + 1])
+                self._frames.move_to_end(key)
+                frame = self._frames[key]
                 result.extend(frame[offset - pos : end - pos])
-                offset = stop
-                if stop == bounds[index + 1]:
+                offset = pos + len(frame)
+                if offset == bounds[index + 1]:
                     index += 1
             return bytes(result)
 

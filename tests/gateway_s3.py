@@ -205,11 +205,9 @@ def generate(source):
     return keys
 
 
-def check_seek(events, key):
-    packs = [e for e in events if e.key.startswith("packs/")]
-    meta = [e for e in events if not e.key.startswith("packs/")]
-    first = (START % PACK) // FRAME * FRAME
-    expected = list(range(first, START % PACK + LENGTH, FRAME))
+def check_frames(packs, key, start, length):
+    first = (start % PACK) // FRAME * FRAME
+    expected = range(first, start % PACK + length, FRAME)
     require(len(packs) == len(expected), "unexpected number of S3 range requests")
     for event, offset in zip(packs, expected, strict=True):
         span = f"{offset}-{offset + FRAME - 1}"
@@ -217,6 +215,12 @@ def check_seek(events, key):
             event == Call("GET", key, 206, FRAME, "bytes=" + span, f"bytes {span}/{PACK}", None),
             f"wrong S3 pack, range or response: {event}",
         )
+
+
+def check_seek(events, key):
+    packs = [e for e in events if e.key.startswith("packs/")]
+    meta = [e for e in events if not e.key.startswith("packs/")]
+    check_frames(packs, key, START, LENGTH)
     require(
         {e.key.partition("/")[0] for e in meta} == {"commits", "pages"}
         and all(e.method == "GET" and e.status == 200 and e.size > 0 for e in meta),
@@ -348,7 +352,19 @@ def exercise(root, binary, meter, s3):
         meter.take()
         repeated = cli(*request, actor="viewer").stdout
         require(repeated == segment, "repeated read changed the pinned bytes")
-        require(all(e.key.startswith("packs/") for e in meter.take()), "warm seek fetched metadata")
+        warm_reads = meter.take()
+        require(not warm_reads, "warm seek contacted storage")
+        require(json.loads(cli("meter").stdout)["file_bytes"] == 2 * LENGTH, "missed warm bytes")
+        # An unaligned maximum-size range spans nine native replies. A split
+        # inside a frame would cause a duplicate S3 GET at every boundary.
+        wide = cli(
+            "get", ASSET, "--ref", pin, "--offset", "37", "--length", str(8 << 20), actor="viewer"
+        ).stdout
+        with source.open("rb") as inp:
+            inp.seek(37)
+            require(wide == inp.read(8 << 20), "multi-reply read changed the pinned bytes")
+        wide_reads = meter.take()
+        check_frames(wide_reads, keys[0], 37, len(wide))
         require(cli(*publish).stdout.decode().strip() == pin, "receipt changed after restart")
         require(
             not meter.take() and not json.loads(cli("meter").stdout)["upload_bytes"],
@@ -380,6 +396,8 @@ def exercise(root, binary, meter, s3):
     return {
         "source_bytes": SIZE,
         "cold": seek,
+        "warm_s3_gets": len(warm_reads),
+        "unaligned_8mib_s3_pack_gets": len(wide_reads),
         "conditional_puts": statuses,
         "lost_ack_recovered": True,
         "replay_upload_bytes": 0,

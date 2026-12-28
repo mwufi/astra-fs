@@ -74,9 +74,11 @@ class StreamTests(unittest.TestCase):
         self.assertLess(boundary, len(data))
         view = self.view()
         child = view.reader.process
+        self.assertEqual(view.read(name, 0, MAX), data[:MAX])
         (self.src / name).write_bytes(b"new branch data")
         self.engine.run("push", self.src, "--base", self.base)
         self.assertEqual(self.engine.run("cat", "--", "main", name), b"new branch data")
+        self.assertEqual(self.view().read(name, 0, MAX), b"new branch data")
         self.assertEqual(view.read("empty", 0, 1), b"")
         ranges = [
             (0, 0),
@@ -103,6 +105,55 @@ class StreamTests(unittest.TestCase):
         with self.assertRaises(OSError) as error:
             view.read(name, 0, 1)
         self.assertEqual(error.exception.errno, errno.EBADF)
+
+    def test_overlapping_small_and_large_reads_share_verified_frames(self):
+        data = b"".join(bytes([i]) * FRAME for i in range(32))
+        self.push(asset=data)
+        self.assertEqual(len(self.index["asset"]["chunks"]), 1)
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                view = self.view(legacy_reader=legacy)
+                with patch.object(view, "_fetch", wraps=view._fetch) as fetch:
+                    self.assertEqual(view.read("asset", 5 * FRAME + 7, 1), b"\x05")
+                    self.assertEqual(view.read("asset", 37, 2 * MAX), data[37 : 37 + 2 * MAX])
+                    # One cached hole, a full batch, and a short final batch.
+                    spans = [call.args[1:] for call in fetch.call_args_list]
+                    self.assertEqual(
+                        spans,
+                        [
+                            (5 * FRAME, FRAME),
+                            (0, 5 * FRAME),
+                            (6 * FRAME, MAX),
+                            (14 * FRAME, 3 * FRAME),
+                        ],
+                    )
+                    fetch.reset_mock()
+                    self.assertEqual(view.read("asset", 0, 17 * FRAME), data[: 17 * FRAME])
+                    self.assertEqual(view.read("asset", FRAME - 1, 2), b"\x00\x01")
+                    fetch.assert_not_called()
+                view.close()
+                self.assertFalse(view._frames)
+
+    def test_frame_budget_eviction_and_short_final_frame(self):
+        data = bytes(MAX) + b"x" * 257
+        self.push(asset=data)
+        view = self.view()
+        with (
+            patch.object(mount, "MAX_FRAMES", 8),
+            patch.object(view, "_fetch", wraps=view._fetch) as fetch,
+        ):
+            self.assertEqual(view.read("asset", 0, MAX), data[:MAX])
+            # Avoid the native whole-chunk threshold on an incomplete chunk.
+            for call in fetch.call_args_list:
+                self.assertLess(call.args[2], len(data) // 2)
+            self.assertEqual(view.read("asset", 0, 1), b"\x00")
+            self.assertEqual(view.read("asset", MAX, FRAME), b"x" * 257)
+            self.assertEqual(len(view._frames), 8)
+            self.assertLessEqual(sum(map(len, view._frames.values())), MAX)
+            fetch.reset_mock()
+            self.assertEqual(view.read("asset", 0, 1), b"\x00")
+            self.assertEqual(view.read("asset", FRAME, 1), b"\x00")
+            fetch.assert_called_once_with("asset", FRAME, FRAME)
 
     def test_dense_pack_reuse_and_sparse_large_asset(self):
         files = {f"h{i:03}.h": bytes([i]) * 128 for i in range(32)}
@@ -133,12 +184,17 @@ class StreamTests(unittest.TestCase):
         good = REQUEST.pack(row, 0, 7)
         body, _ = self.raw(failed + good)
         self.assertEqual(body, struct.pack("<QQ", 0, 7) + data[:7])
+        sparse = self.view()
+        with self.assertRaises(OSError):
+            sparse.read("asset", 0, FRAME + 1)
+        self.assertFalse(sparse._frames)
         view = self.view(prefetch_packs=True)
         child = view.reader.process
         with self.assertRaises(OSError) as error:
             view.read("asset", 0, 3)
         self.assertEqual(error.exception.errno, errno.EIO)
         pack.write_bytes(original)
+        self.assertEqual(sparse.read("asset", 0, FRAME + 1), data[: FRAME + 1])
         self.assertEqual(view.read("asset", 0, 3), data[:3])
         self.assertIs(view.reader.process, child)
 

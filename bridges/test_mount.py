@@ -56,8 +56,7 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(
             view.reader.read.call_args_list,
             [
-                call("asset", 2 * frame, frame),
-                call("asset", 3 * frame, 11),
+                call("asset", 2 * frame, frame + 11),
                 call("asset", boundary, 5),
             ],
         )
@@ -69,17 +68,18 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(view.read("asset", 7, size + 29), self.data(7, size + 29))
         self.assertEqual(
             view.reader.read.call_args_list,
-            [call("asset", 7, size), call("asset", 7 + size, 29)],
+            [
+                call("asset", 0, step),
+                call("asset", step, step),
+                call("asset", 2 * step, bridge.FRAME),
+            ],
         )
-        self.assertEqual(view._bounds.cache_info().currsize, 0)
+        self.assertEqual(view._bounds.cache_info().currsize, 1)
         view.reader.read.reset_mock()
         far = 8192 * step
         for pos in (far + 7, step, far):
             self.assertEqual(view.read("asset", pos, 31), self.data(pos, 31))
-        self.assertEqual(
-            view.reader.read.call_args_list,
-            [call("asset", far, bridge.FRAME), call("asset", step, bridge.FRAME)],
-        )
+        view.reader.read.assert_called_once_with("asset", far, bridge.FRAME)
         self.assertEqual(view._bounds.cache_info().misses, 1)
         view.close()
         self.assertEqual(view._bounds.cache_info().currsize, 0)
