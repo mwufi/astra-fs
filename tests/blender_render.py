@@ -105,7 +105,7 @@ def exercise(binary, work):
     python = [sys.executable, "-I", "-B"]
 
     def run(*cmd):
-        p = subprocess.run(cmd, env=env, capture_output=True, timeout=120)
+        p = subprocess.run(cmd, env=env, capture_output=True, timeout=120, check=False)
         require(p.returncode == 0, f"{cmd} failed: {(p.stdout + p.stderr)[-2500:]!r}")
         return p.stdout.strip()
 
@@ -134,8 +134,36 @@ def exercise(binary, work):
         stats = json.loads(next(line for line in lines if line.startswith(b"{")))
     report = json.loads(data)
     require(report["paths"] == sorted(expected) and not report["issues"], report)
-    flags = [arg for name in report["paths"] for arg in ("--only", name)]
-    run(*cli, "checkout", pin, dest, *flags)
+    reviewed = work / "reviewed.json"
+    reviewed.write_bytes(data)
+    plan = [
+        *python,
+        SCRIPTS / "checkout_plan.py",
+        "--bin",
+        binary,
+        "--store",
+        store,
+        pin,
+        "--blender-inputs",
+        reviewed,
+    ]
+    preview = json.loads(run(*plan))
+    require(preview["paths"] == sorted(expected), "planner selected unexpected inputs")
+    require(preview["logical_bytes"] == sum(map(len, expected.values())), "wrong logical size")
+    checkout = json.loads(
+        run(
+            *plan,
+            "--checkout",
+            dest,
+            "--max-logical-bytes",
+            "524288",
+            "--max-get-bytes",
+            "524288",
+            "--max-gets",
+            "10",
+        )
+    )
+    require(checkout["actual"] == preview["cold_total"], "unexpected cold checkout cost")
     actual = {str(p.relative_to(dest)): p.read_bytes() for p in dest.rglob("*") if p.is_file()}
     require(actual == expected, "sparse checkout differs from source selection")
     store.rename(work / "detached")
@@ -146,16 +174,18 @@ def exercise(binary, work):
     changed = pixels(dest, "negative")
     different = int(np.any(original != changed, axis=1).sum())
     require(different > 1200 and (changed[:, 2] > 220).sum() > 1200, "texture control failed")
-    return dict(
-        blender=report["blender"],
-        engine="Cycles CPU",
-        commit=pin,
-        paths=report["paths"],
-        mount_get_bytes=stats["get_bytes"],
-        identical_pixels=len(restored),
-        rgb_sha256=hashlib.sha256(restored.tobytes()).hexdigest(),
-        changed_pixels=different,
-    )
+    return {
+        "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "blender": report["blender"],
+        "engine": "Cycles CPU",
+        "commit": pin,
+        "paths": report["paths"],
+        "mount_get_bytes": stats["get_bytes"],
+        "checkout": checkout,
+        "identical_pixels": len(restored),
+        "rgb_sha256": hashlib.sha256(restored.tobytes()).hexdigest(),
+        "changed_pixels": different,
+    }
 
 
 if __name__ == "__main__":

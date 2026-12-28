@@ -6,7 +6,7 @@
   "backend": "directory",
   "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
   "arch": "x86_64",
-  "binary_sha256": "90a9dabff15298f89392b8e90a3ee170de6b6f0aac6174348f8b09f456508ca8",
+  "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
   "vertices_per_mesh": 262144,
   "quads_per_mesh": 261121,
   "tile_count": 8,
@@ -21,7 +21,7 @@
     "tiles/Terrain_05.blend": 17396857,
     "tiles/Terrain_06.blend": 17396857,
     "tiles/Terrain_07.blend": 17396857,
-    "world-zstd.blend": 53470193,
+    "world-zstd.blend": 53470197,
     "world.blend": 138572265
   },
   "stats": "Native logical reads including metadata. Fresh Blender process and mount. Operation time includes asset checks, excludes import, mount and unmount.",
@@ -31,36 +31,36 @@
       "operation": "catalog",
       "mode": "ranges",
       "gets": 118,
-      "get_bytes": 14436840,
+      "get_bytes": 14436723,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "objects_listed": 8,
-      "operation_ms": 70.106
+      "operation_ms": 66.242
     },
     {
       "file": "world.blend",
       "operation": "catalog",
       "mode": "packs",
       "gets": 47,
-      "get_bytes": 52072698,
+      "get_bytes": 52072581,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "objects_listed": 8,
-      "operation_ms": 590.887
+      "operation_ms": 559.837
     },
     {
       "file": "world.blend",
       "operation": "catalog",
       "mode": "cold-cache",
       "gets": 79,
-      "get_bytes": 9675939,
+      "get_bytes": 9675822,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 39,
       "objects_listed": 8,
-      "operation_ms": 75.669
+      "operation_ms": 64.302
     },
     {
       "file": "world.blend",
@@ -72,43 +72,43 @@
       "put_bytes": 0,
       "cache_hits": 117,
       "objects_listed": 8,
-      "operation_ms": 66.07
+      "operation_ms": 62.219
     },
     {
       "file": "world.blend",
       "operation": "link",
       "mode": "ranges",
       "gets": 240,
-      "get_bytes": 29873686,
+      "get_bytes": 29873569,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 163.748
+      "operation_ms": 144.636
     },
     {
       "file": "world.blend",
       "operation": "link",
       "mode": "packs",
       "gets": 89,
-      "get_bytes": 76018741,
+      "get_bytes": 76018624,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 1533.409
+      "operation_ms": 1301.782
     },
     {
       "file": "world.blend",
       "operation": "link",
       "mode": "cold-cache",
       "gets": 200,
-      "get_bytes": 25098682,
+      "get_bytes": 25098565,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 40,
       "meshes_verified": 1,
-      "operation_ms": 166.579
+      "operation_ms": 158.829
     },
     {
       "file": "world.blend",
@@ -120,43 +120,43 @@
       "put_bytes": 0,
       "cache_hits": 239,
       "meshes_verified": 1,
-      "operation_ms": 163.158
+      "operation_ms": 159.422
     },
     {
       "file": "world.blend",
       "operation": "open",
       "mode": "ranges",
       "gets": 1165,
-      "get_bytes": 146577632,
+      "get_bytes": 146577515,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 8,
-      "operation_ms": 849.98
+      "operation_ms": 861.917
     },
     {
       "file": "world.blend",
       "operation": "open",
       "mode": "packs",
-      "gets": 242,
-      "get_bytes": 254153094,
+      "gets": 244,
+      "get_bytes": 261816463,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 8,
-      "operation_ms": 8458.718
+      "operation_ms": 8213.408
     },
     {
       "file": "world.blend",
       "operation": "open",
       "mode": "cold-cache",
       "gets": 387,
-      "get_bytes": 48605053,
+      "get_bytes": 48604936,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 778,
       "meshes_verified": 8,
-      "operation_ms": 877.31
+      "operation_ms": 872.473
     },
     {
       "file": "world.blend",
@@ -168,91 +168,91 @@
       "put_bytes": 0,
       "cache_hits": 1164,
       "meshes_verified": 8,
-      "operation_ms": 775.329
+      "operation_ms": 923.366
     },
     {
       "file": "world-zstd.blend",
       "operation": "catalog",
       "mode": "ranges",
       "gets": 116,
-      "get_bytes": 14593062,
+      "get_bytes": 14592947,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "objects_listed": 8,
-      "operation_ms": 73.43
+      "operation_ms": 158.565
     },
     {
       "file": "world-zstd.blend",
       "operation": "catalog",
       "mode": "packs",
       "gets": 82,
-      "get_bytes": 36771513,
+      "get_bytes": 36771403,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "objects_listed": 8,
-      "operation_ms": 564.03
+      "operation_ms": 521.155
     },
     {
       "file": "world-zstd.blend",
       "operation": "catalog",
       "mode": "cold-cache",
-      "gets": 106,
-      "get_bytes": 13282342,
+      "gets": 105,
+      "get_bytes": 13151155,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 10,
       "objects_listed": 8,
-      "operation_ms": 86.316
+      "operation_ms": 79.325
     },
     {
       "file": "world-zstd.blend",
       "operation": "catalog",
       "mode": "warm-cache",
-      "gets": 1,
-      "get_bytes": 64,
+      "gets": 2,
+      "get_bytes": 131136,
       "puts": 0,
       "put_bytes": 0,
-      "cache_hits": 115,
+      "cache_hits": 113,
       "objects_listed": 8,
-      "operation_ms": 75.081
+      "operation_ms": 78.125
     },
     {
       "file": "world-zstd.blend",
       "operation": "link",
       "mode": "ranges",
       "gets": 154,
-      "get_bytes": 19428528,
+      "get_bytes": 19428413,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 129.482
+      "operation_ms": 132.647
     },
     {
       "file": "world-zstd.blend",
       "operation": "link",
       "mode": "packs",
-      "gets": 113,
-      "get_bytes": 54216143,
+      "gets": 111,
+      "get_bytes": 47254677,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 668.228
+      "operation_ms": 629.697
     },
     {
       "file": "world-zstd.blend",
       "operation": "link",
       "mode": "cold-cache",
       "gets": 144,
-      "get_bytes": 18117808,
+      "get_bytes": 18117693,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 10,
       "meshes_verified": 1,
-      "operation_ms": 132.228
+      "operation_ms": 150.041
     },
     {
       "file": "world-zstd.blend",
@@ -264,43 +264,43 @@
       "put_bytes": 0,
       "cache_hits": 153,
       "meshes_verified": 1,
-      "operation_ms": 132.222
+      "operation_ms": 146.956
     },
     {
       "file": "world-zstd.blend",
       "operation": "open",
       "mode": "ranges",
       "gets": 427,
-      "get_bytes": 53517952,
+      "get_bytes": 53517839,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 8,
-      "operation_ms": 478.144
+      "operation_ms": 515.893
     },
     {
       "file": "world-zstd.blend",
       "operation": "open",
       "mode": "packs",
-      "gets": 257,
-      "get_bytes": 136314209,
+      "gets": 261,
+      "get_bytes": 150198096,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 8,
-      "operation_ms": 2074.312
+      "operation_ms": 2218.393
     },
     {
       "file": "world-zstd.blend",
       "operation": "open",
       "mode": "cold-cache",
       "gets": 328,
-      "get_bytes": 41169380,
+      "get_bytes": 41169267,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 99,
       "meshes_verified": 8,
-      "operation_ms": 494.533
+      "operation_ms": 585.051
     },
     {
       "file": "world-zstd.blend",
@@ -312,43 +312,43 @@
       "put_bytes": 0,
       "cache_hits": 426,
       "meshes_verified": 8,
-      "operation_ms": 503.869
+      "operation_ms": 791.308
     },
     {
       "file": "shot.blend",
       "operation": "open",
       "mode": "ranges",
       "gets": 146,
-      "get_bytes": 17937889,
+      "get_bytes": 17937772,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 105.287
+      "operation_ms": 150.755
     },
     {
       "file": "shot.blend",
       "operation": "open",
       "mode": "packs",
       "gets": 13,
-      "get_bytes": 36198357,
+      "get_bytes": 36198240,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 1261.2
+      "operation_ms": 1660.504
     },
     {
       "file": "shot.blend",
       "operation": "open",
       "mode": "cold-cache",
       "gets": 145,
-      "get_bytes": 17806817,
+      "get_bytes": 17806700,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 1,
       "meshes_verified": 1,
-      "operation_ms": 121.017
+      "operation_ms": 133.688
     },
     {
       "file": "shot.blend",
@@ -360,7 +360,7 @@
       "put_bytes": 0,
       "cache_hits": 145,
       "meshes_verified": 1,
-      "operation_ms": 104.893
+      "operation_ms": 206.923
     }
   ],
   "checkouts": [
@@ -369,12 +369,12 @@
         "shot.blend"
       ],
       "gets": 3,
-      "get_bytes": 540968,
+      "get_bytes": 540851,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "missing_libraries": 1,
-      "operation_ms": 6.774
+      "operation_ms": 7.313
     },
     {
       "selection": [
@@ -382,36 +382,36 @@
         "tiles/Terrain_03.blend"
       ],
       "gets": 8,
-      "get_bytes": 19773738,
+      "get_bytes": 19773621,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 1,
-      "operation_ms": 28.717
+      "operation_ms": 28.519
     },
     {
       "selection": [
         "world.blend"
       ],
       "gets": 25,
-      "get_bytes": 71772382,
+      "get_bytes": 71772265,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 8,
-      "operation_ms": 144.884
+      "operation_ms": 143.993
     },
     {
       "selection": [
         "world-zstd.blend"
       ],
       "gets": 18,
-      "get_bytes": 48554272,
+      "get_bytes": 48554159,
       "puts": 0,
       "put_bytes": 0,
       "cache_hits": 0,
       "meshes_verified": 8,
-      "operation_ms": 257.751
+      "operation_ms": 263.808
     }
   ]
 }

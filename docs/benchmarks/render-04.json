@@ -1,13 +1,44 @@
 {
+  "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
   "blender": "5.3.1",
   "engine": "Cycles CPU",
-  "commit": "ec0dc27464df640f1f8259cd061c7e0b83bf1af9a87874244d33af4388f9a923",
+  "commit": "0886f94d52a53f30d6942ff46d34bf4d063f732536c394f159aa47ee0566958b",
   "paths": [
     "models/checker.png",
     "models/mesh.blend",
     "shots/orb.blend"
   ],
-  "mount_get_bytes": 191772,
+  "mount_get_bytes": 191778,
+  "checkout": {
+    "actual": {
+      "get_bytes": 192970,
+      "gets": 3
+    },
+    "cold_total": {
+      "get_bytes": 192970,
+      "gets": 3
+    },
+    "destination_exists": true,
+    "logical_bytes": 191710,
+    "metadata": {
+      "get_bytes": 638,
+      "gets": 2
+    },
+    "paths": [
+      "models/checker.png",
+      "models/mesh.blend",
+      "shots/orb.blend"
+    ],
+    "payload": {
+      "full_packs": 1,
+      "get_bytes": 192332,
+      "gets": 1,
+      "range_gets": 0
+    },
+    "pin": "0886f94d52a53f30d6942ff46d34bf4d063f732536c394f159aa47ee0566958b",
+    "pin_match": true,
+    "status": "checked_out"
+  },
   "identical_pixels": 4096,
   "rgb_sha256": "ba028be05c905bd03e5d2f9a3c04188704849c658a90d7d200d02d6845458f1e",
   "changed_pixels": 1695

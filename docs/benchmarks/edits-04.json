@@ -1,93 +1,470 @@
 {
-  "blender": "5.3.1",
-  "numpy": "2.5.5",
-  "target": "Terrain_03",
-  "seekable_zstd_footer": true,
-  "binary_sha256": "90a9dabff15298f89392b8e90a3ee170de6b6f0aac6174348f8b09f456508ca8",
-  "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
-  "arch": "x86_64",
-  "vertices_per_mesh": 262144,
-  "tile_count": 8,
-  "stats": "Fresh child branch per layout. One vertex moved 0.5 in Z. Reuse counts logical bytes in the new file whose chunk IDs exist in the prior file. Native replace counters include metadata and origin verification. No application disk cache.",
-  "cases": [
+  "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+  "runs": [
     {
-      "path": "world.blend",
-      "original_bytes": 138572265,
-      "saved_bytes": 138572265,
-      "original_chunks": 77,
-      "saved_chunks": 77,
-      "reused_chunks": 76,
-      "reused_bytes": 135043544,
-      "replace": {
-        "gets": 25,
-        "get_bytes": 73299110,
-        "puts": 4,
-        "put_bytes": 3576730,
-        "cache_hits": 0
-      },
-      "saved_sha256": "cae937a82df88b40137d5d1e0fdd0713f046d1850c2d7712a9865aea29eb9342",
-      "candidate": "6a8f8d67936d8fa62f7e37c3f55c32cdd7a3271cbd5ae23094c8b49ca766cc27",
-      "checkout": {
-        "gets": 25,
-        "get_bytes": 71772632,
-        "puts": 0,
-        "put_bytes": 0,
-        "cache_hits": 0
-      },
-      "meshes_verified": 8
+      "blender": "5.3.1",
+      "numpy": "2.5.5",
+      "target": "Terrain_03",
+      "seekable_zstd_footer": true,
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+      "arch": "x86_64",
+      "vertices_per_mesh": 262144,
+      "tile_count": 8,
+      "stats": "Fresh child branch per layout. One vertex moved 0.5 in Z. Reuse counts logical bytes in the new file whose chunk IDs exist in the prior file. Native replace counters include metadata and origin verification. No application disk cache.",
+      "cases": [
+        {
+          "path": "world.blend",
+          "original_bytes": 138572265,
+          "saved_bytes": 138572265,
+          "original_chunks": 77,
+          "saved_chunks": 77,
+          "reused_chunks": 76,
+          "reused_bytes": 135043544,
+          "replace": {
+            "gets": 25,
+            "get_bytes": 73298800,
+            "puts": 4,
+            "put_bytes": 3576421,
+            "cache_hits": 0
+          },
+          "saved_sha256": "ec45cb83891b645b8acd543bec9255b98fd8ce6e19b4f71537d1861c1bc20cb6",
+          "candidate": "7739a0187022e46bdba5b80c6b79b568360d9520bc604974a100371ff4515254",
+          "checkout": {
+            "gets": 25,
+            "get_bytes": 71772323,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "world-zstd.blend",
+          "original_bytes": 53470198,
+          "saved_bytes": 53470193,
+          "original_chunks": 31,
+          "saved_chunks": 31,
+          "reused_chunks": 26,
+          "reused_bytes": 39058738,
+          "replace": {
+            "gets": 15,
+            "get_bytes": 35657292,
+            "puts": 8,
+            "put_bytes": 14458895,
+            "cache_hits": 0
+          },
+          "saved_sha256": "fafaea6fe2dd385909de885c0484abd022b7ed315a32f79339f72a8cac2417ec",
+          "candidate": "ee0ecdadb99e2fccd7da3d703cdb878ac358e0648fe801f6240e5ed58f4893a1",
+          "checkout": {
+            "gets": 19,
+            "get_bytes": 47329381,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "tiles/Terrain_03.blend",
+          "original_bytes": 17396857,
+          "saved_bytes": 17396857,
+          "original_chunks": 10,
+          "saved_chunks": 10,
+          "reused_chunks": 9,
+          "reused_bytes": 14070406,
+          "replace": {
+            "gets": 8,
+            "get_bytes": 19280392,
+            "puts": 4,
+            "put_bytes": 3374161,
+            "cache_hits": 0
+          },
+          "saved_sha256": "e43c0da521298782f0e0bcf4a47616d6508ebe6911a3cc587096e6e04349ca2c",
+          "candidate": "34715c100c4e5fb1cc973f2369c71e75a3dd5e2bb28cf6700da7c220726563ae",
+          "checkout": {
+            "gets": 9,
+            "get_bytes": 19773689,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 1
+        }
+      ],
+      "edited_vertices_sha256": "524fa246808eb786540145bd07b50836aeab7c5c581539d7c355dbc75db5931e"
     },
     {
-      "path": "world-zstd.blend",
-      "original_bytes": 53470198,
-      "saved_bytes": 53470198,
-      "original_chunks": 31,
-      "saved_chunks": 31,
-      "reused_chunks": 30,
-      "reused_bytes": 50603648,
-      "replace": {
-        "gets": 18,
-        "get_bytes": 45687964,
-        "puts": 4,
-        "put_bytes": 2914563,
-        "cache_hits": 0
-      },
-      "saved_sha256": "03e3df315772d120dd8f7c42c45e67e399e2475eac1194db3510428f030e8049",
-      "candidate": "10d064cd4d8eac3b8edb2a1aa7049fa05973d862022361728f39101b142091a8",
-      "checkout": {
-        "gets": 18,
-        "get_bytes": 48554531,
-        "puts": 0,
-        "put_bytes": 0,
-        "cache_hits": 0
-      },
-      "meshes_verified": 8
+      "blender": "5.3.1",
+      "numpy": "2.5.5",
+      "target": "Terrain_03",
+      "seekable_zstd_footer": true,
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+      "arch": "x86_64",
+      "vertices_per_mesh": 262144,
+      "tile_count": 8,
+      "stats": "Fresh child branch per layout. One vertex moved 0.5 in Z. Reuse counts logical bytes in the new file whose chunk IDs exist in the prior file. Native replace counters include metadata and origin verification. No application disk cache.",
+      "cases": [
+        {
+          "path": "world.blend",
+          "original_bytes": 138572265,
+          "saved_bytes": 138572265,
+          "original_chunks": 77,
+          "saved_chunks": 77,
+          "reused_chunks": 76,
+          "reused_bytes": 135043544,
+          "replace": {
+            "gets": 25,
+            "get_bytes": 73298546,
+            "puts": 4,
+            "put_bytes": 3576166,
+            "cache_hits": 0
+          },
+          "saved_sha256": "26849f6ee28ead9053a8cffb45f6e74936d12d4fe8105c3e8fd2a0ddd3a77e96",
+          "candidate": "a41bd5000ab59c03e693a138090e5dc6607608f379fc37fb461b75b47bf0cb90",
+          "checkout": {
+            "gets": 25,
+            "get_bytes": 71772068,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "world-zstd.blend",
+          "original_bytes": 53470190,
+          "saved_bytes": 53470202,
+          "original_chunks": 31,
+          "saved_chunks": 31,
+          "reused_chunks": 26,
+          "reused_bytes": 39058743,
+          "replace": {
+            "gets": 15,
+            "get_bytes": 35657039,
+            "puts": 8,
+            "put_bytes": 14459383,
+            "cache_hits": 0
+          },
+          "saved_sha256": "754af982f63292a45394db593630ea02399e5628de96c96a576f18ccbe0c5310",
+          "candidate": "9a1f4c70cd30174c71ea093211ef736b6c7f263f831f7a96c780885c7a90c01d",
+          "checkout": {
+            "gets": 19,
+            "get_bytes": 47329874,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "tiles/Terrain_03.blend",
+          "original_bytes": 17396857,
+          "saved_bytes": 17396857,
+          "original_chunks": 10,
+          "saved_chunks": 10,
+          "reused_chunks": 9,
+          "reused_bytes": 14070406,
+          "replace": {
+            "gets": 8,
+            "get_bytes": 19280138,
+            "puts": 4,
+            "put_bytes": 3373908,
+            "cache_hits": 0
+          },
+          "saved_sha256": "5eec897e9b5b543f55a3268cc4a251800b82c43be7517869ec6775f50eedee40",
+          "candidate": "7ce27423a17b1ca17f9b261665babc474ea00cf494d1cf9d789992dc1b31e2cd",
+          "checkout": {
+            "gets": 9,
+            "get_bytes": 19773436,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 1
+        }
+      ],
+      "edited_vertices_sha256": "524fa246808eb786540145bd07b50836aeab7c5c581539d7c355dbc75db5931e"
     },
     {
-      "path": "tiles/Terrain_03.blend",
-      "original_bytes": 17396857,
-      "saved_bytes": 17396857,
-      "original_chunks": 10,
-      "saved_chunks": 10,
-      "reused_chunks": 9,
-      "reused_bytes": 14070406,
-      "replace": {
-        "gets": 8,
-        "get_bytes": 19280702,
-        "puts": 4,
-        "put_bytes": 3374469,
-        "cache_hits": 0
-      },
-      "saved_sha256": "2d13ca74e002aaf9daa032a368cde7a7cd4e9b06e50407e5cf75ef3fb0240e0d",
-      "candidate": "bb789435fda5512048ca78873ca9528c50bf648508cc05ac61f43d2249facb9c",
-      "checkout": {
-        "gets": 9,
-        "get_bytes": 19773997,
-        "puts": 0,
-        "put_bytes": 0,
-        "cache_hits": 0
-      },
-      "meshes_verified": 1
+      "blender": "5.3.1",
+      "numpy": "2.5.5",
+      "target": "Terrain_03",
+      "seekable_zstd_footer": true,
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+      "arch": "x86_64",
+      "vertices_per_mesh": 262144,
+      "tile_count": 8,
+      "stats": "Fresh child branch per layout. One vertex moved 0.5 in Z. Reuse counts logical bytes in the new file whose chunk IDs exist in the prior file. Native replace counters include metadata and origin verification. No application disk cache.",
+      "cases": [
+        {
+          "path": "world.blend",
+          "original_bytes": 138572265,
+          "saved_bytes": 138572265,
+          "original_chunks": 77,
+          "saved_chunks": 77,
+          "reused_chunks": 76,
+          "reused_bytes": 135043544,
+          "replace": {
+            "gets": 25,
+            "get_bytes": 73298628,
+            "puts": 4,
+            "put_bytes": 3576245,
+            "cache_hits": 0
+          },
+          "saved_sha256": "e4d45d45240f632fc08ce00fed6f47421679083a3f06975ea3a0332dda4c4416",
+          "candidate": "54d23322bbe78c6d4fe5db1d81404ac90a54357b60ad0cc9282fa812380be7aa",
+          "checkout": {
+            "gets": 25,
+            "get_bytes": 71772147,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "world-zstd.blend",
+          "original_bytes": 53470175,
+          "saved_bytes": 53470186,
+          "original_chunks": 31,
+          "saved_chunks": 31,
+          "reused_chunks": 26,
+          "reused_bytes": 39058727,
+          "replace": {
+            "gets": 15,
+            "get_bytes": 35657106,
+            "puts": 8,
+            "put_bytes": 14459544,
+            "cache_hits": 0
+          },
+          "saved_sha256": "65b09d4c4324a2f4510099767aaba39e65f7ae48f58f630e7bf06c7fdf4f56ef",
+          "candidate": "3b71a31f9d6d62b7f43aadfd4ffc563ef647d162e3e9803ff9eeb3c35d870379",
+          "checkout": {
+            "gets": 19,
+            "get_bytes": 47330019,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "tiles/Terrain_03.blend",
+          "original_bytes": 17396857,
+          "saved_bytes": 17396857,
+          "original_chunks": 10,
+          "saved_chunks": 10,
+          "reused_chunks": 9,
+          "reused_bytes": 14070406,
+          "replace": {
+            "gets": 8,
+            "get_bytes": 19280220,
+            "puts": 4,
+            "put_bytes": 3373990,
+            "cache_hits": 0
+          },
+          "saved_sha256": "c04a606949d949c7d3ba4bc9c7add228087681ac63e5f2335f93423214733cf7",
+          "candidate": "e91389c38dc7a15a6445b1aec77c54eb8b38c5aae90ab466427df48ae6663a5b",
+          "checkout": {
+            "gets": 9,
+            "get_bytes": 19773518,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 1
+        }
+      ],
+      "edited_vertices_sha256": "524fa246808eb786540145bd07b50836aeab7c5c581539d7c355dbc75db5931e"
+    },
+    {
+      "blender": "5.3.1",
+      "numpy": "2.5.5",
+      "target": "Terrain_03",
+      "seekable_zstd_footer": true,
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+      "arch": "x86_64",
+      "vertices_per_mesh": 262144,
+      "tile_count": 8,
+      "stats": "Fresh child branch per layout. One vertex moved 0.5 in Z. Reuse counts logical bytes in the new file whose chunk IDs exist in the prior file. Native replace counters include metadata and origin verification. No application disk cache.",
+      "cases": [
+        {
+          "path": "world.blend",
+          "original_bytes": 138572265,
+          "saved_bytes": 138572265,
+          "original_chunks": 77,
+          "saved_chunks": 77,
+          "reused_chunks": 76,
+          "reused_bytes": 135043544,
+          "replace": {
+            "gets": 25,
+            "get_bytes": 73298993,
+            "puts": 4,
+            "put_bytes": 3576612,
+            "cache_hits": 0
+          },
+          "saved_sha256": "470c7212f0416930bf5e8b27f890c1fb3fe9d54027d36ac700b33f7ff29dfdb1",
+          "candidate": "391234dbd94d27ec44a2a0deed0824d07a8a7ddf7e1372d9b0a97c21214d87fc",
+          "checkout": {
+            "gets": 25,
+            "get_bytes": 71772514,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "world-zstd.blend",
+          "original_bytes": 53470193,
+          "saved_bytes": 53470182,
+          "original_chunks": 31,
+          "saved_chunks": 31,
+          "reused_chunks": 26,
+          "reused_bytes": 39058733,
+          "replace": {
+            "gets": 15,
+            "get_bytes": 35657481,
+            "puts": 8,
+            "put_bytes": 14458311,
+            "cache_hits": 0
+          },
+          "saved_sha256": "00122f4dcbb692d3eebf4ea8d279bb82cb626dc945c4683577eb530a641be521",
+          "candidate": "61f116d8e0910345e90da80ceedca27578610557d9df42e32b257db8ca7e2f4b",
+          "checkout": {
+            "gets": 19,
+            "get_bytes": 47328792,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "tiles/Terrain_03.blend",
+          "original_bytes": 17396857,
+          "saved_bytes": 17396857,
+          "original_chunks": 10,
+          "saved_chunks": 10,
+          "reused_chunks": 9,
+          "reused_bytes": 14070406,
+          "replace": {
+            "gets": 8,
+            "get_bytes": 19280585,
+            "puts": 4,
+            "put_bytes": 3374356,
+            "cache_hits": 0
+          },
+          "saved_sha256": "eb6af06a6328beac78b3d2cc8fdf2aa6dfe7edc33ad7370a06be675e6ef2800a",
+          "candidate": "c17463d4b6092f4f82cbd8eaac75851123c8e58081a03bafcafe3ca6886dcd6e",
+          "checkout": {
+            "gets": 9,
+            "get_bytes": 19773884,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 1
+        }
+      ],
+      "edited_vertices_sha256": "524fa246808eb786540145bd07b50836aeab7c5c581539d7c355dbc75db5931e"
+    },
+    {
+      "blender": "5.3.1",
+      "numpy": "2.5.5",
+      "target": "Terrain_03",
+      "seekable_zstd_footer": true,
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "kernel": "7.2.12-orbstack-00394-gbecdd6130068",
+      "arch": "x86_64",
+      "vertices_per_mesh": 262144,
+      "tile_count": 8,
+      "stats": "Fresh child branch per layout. One vertex moved 0.5 in Z. Reuse counts logical bytes in the new file whose chunk IDs exist in the prior file. Native replace counters include metadata and origin verification. No application disk cache.",
+      "cases": [
+        {
+          "path": "world.blend",
+          "original_bytes": 138572265,
+          "saved_bytes": 138572265,
+          "original_chunks": 77,
+          "saved_chunks": 77,
+          "reused_chunks": 76,
+          "reused_bytes": 135043544,
+          "replace": {
+            "gets": 25,
+            "get_bytes": 73297937,
+            "puts": 4,
+            "put_bytes": 3575557,
+            "cache_hits": 0
+          },
+          "saved_sha256": "68d93c8c6f8e7cb927cdae2b41d2eb30ff90241faa39cc247f239401f62146e3",
+          "candidate": "c53c8b47588b8fb11e6c16b4fcdf32bc226e958169bf39c6ad1c301685c8d983",
+          "checkout": {
+            "gets": 25,
+            "get_bytes": 71771459,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "world-zstd.blend",
+          "original_bytes": 53470178,
+          "saved_bytes": 53470226,
+          "original_chunks": 31,
+          "saved_chunks": 31,
+          "reused_chunks": 23,
+          "reused_bytes": 30109483,
+          "replace": {
+            "gets": 12,
+            "get_bytes": 26707170,
+            "puts": 11,
+            "put_bytes": 23408394,
+            "cache_hits": 0
+          },
+          "saved_sha256": "aed51394cd9ed880e5e777b1dba8eae2f9c1b1b6f2fb7dc29baf02d51499dd71",
+          "candidate": "6aa96e2593f958fa86cc8ea29ab009b17c0fdb805aecffa2ef8ff4027810e643",
+          "checkout": {
+            "gets": 19,
+            "get_bytes": 47329625,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 8
+        },
+        {
+          "path": "tiles/Terrain_03.blend",
+          "original_bytes": 17396857,
+          "saved_bytes": 17396857,
+          "original_chunks": 10,
+          "saved_chunks": 10,
+          "reused_chunks": 9,
+          "reused_bytes": 14070406,
+          "replace": {
+            "gets": 8,
+            "get_bytes": 19279529,
+            "puts": 4,
+            "put_bytes": 3373298,
+            "cache_hits": 0
+          },
+          "saved_sha256": "77096f8e79947b2cb56a152000b4fca22844f26cf06992b4ab001152d1735003",
+          "candidate": "58321464ff9e4b061fc18f2d291f10f9521586545a4a6fe1e488f4eb7f259572",
+          "checkout": {
+            "gets": 9,
+            "get_bytes": 19772826,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "meshes_verified": 1
+        }
+      ],
+      "edited_vertices_sha256": "524fa246808eb786540145bd07b50836aeab7c5c581539d7c355dbc75db5931e"
     }
-  ],
-  "edited_vertices_sha256": "524fa246808eb786540145bd07b50836aeab7c5c581539d7c355dbc75db5931e"
+  ]
 }
