@@ -1,0 +1,222 @@
+namespace drift
+
+priv const USAGE: str = """
+DriftFS 0.2  |  Blood 0.0.25  |  v1 storage
+drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
+
+  push DIR [-b BRANCH] [--base ID] [-m MESSAGE]   Capture a complete tree
+  head BRANCH                                    Print pinned commit ID
+  fork REV NEW                                   Create a branch
+  diff REV REV                                   Compare logical paths
+  merge REV --base ID [-b BRANCH]                Three-way merge
+  checkout REV NEWDIR [--only PATH]              Extract to a new directory
+  cat REV PATH [--offset N] [--length N]          Read a verified byte range
+  ls REV                                         List without reading packs
+  stat REV PATH                                  Inspect a locator
+  index REV                                      Export directory metadata
+  log REV [-n COUNT]                             First-parent history
+  replace PATH FILE --base ID [-b BRANCH]        Publish one replacement
+  revert REV --base ID [-b BRANCH]               Restore a snapshot
+  prefetch REV --cache DIR [--metadata]          Warm a private cache
+  verify REV                                     Check every referenced byte
+  seal BRANCH SPOOL                              Publish a pending overlay
+
+Reads accept a branch name or full ID. Writes default to main.
+Set DRIFT_STORE or pass --store. Disk caching is opt-in via DRIFT_CACHE or --cache.
+"""
+
+priv struct Args {
+    root:str
+    cache:str
+    cmd:str = ""
+    items:Vec<str> = []
+    branch:str = "main"
+    base:str = ""
+    message:str = "snapshot"
+    only:Vec<str> = []
+    offset:u64 = 0
+    length:u64 = std.u64.MAX
+    count:u64 = 20
+    metadata:bool = false
+    stats:bool = false
+}
+
+priv fn number(value:str) -> u64 fails {format.Invalid} {
+    std.num.parse_u64(value) catch { std.Malformed {..} | std.Overflow {..} => fail bad("expected nonnegative integer: $value") }
+}
+
+priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid} {
+    let a = Args { root:std.sys.Env.var("DRIFT_STORE") ?? "", cache:std.sys.Env.var("DRIFT_CACHE") ?? "" }
+    let i:u64 = 0
+    let literal = false
+    let used: Vec<str> = []
+    while i < argv.len() {
+        let arg = argv[i]
+        i += 1
+        if !literal && arg == "--" { literal = true; continue }
+        if !literal && arg == "--stats" { a.stats = true; continue }
+        if !literal && arg == "--metadata" { a.metadata = true; continue }
+        if !literal && (arg == "--help" || arg == "-h") { a.cmd = "help"; return a }
+        if !literal && arg.starts_with("-") {
+            if i == argv.len() { fail bad("missing option value: $arg") }
+            used.push(arg.clone())
+            let value = argv[i]
+            i += 1
+            match arg {
+                "--store" => a.root = value.clone(),
+                "--cache" => a.cache = value.clone(),
+                "-b" | "--branch" => a.branch = value.clone(),
+                "--base" => { format.check_id(value)?; a.base = value.clone() },
+                "-m" | "--message" => a.message = value.clone(),
+                "--offset" => a.offset = number(value)?,
+                "--length" => a.length = number(value)?,
+                "--only" => { format.check_path(value)?; a.only.push(value.clone()) },
+                "-n" => a.count = number(value)?,
+                _ => fail bad("unknown option: $arg")
+            }
+        } else if a.cmd.is_empty() { a.cmd = arg.clone() }
+        else { a.items.push(arg.clone()) }
+    }
+    if a.cmd.is_empty() || a.cmd == "help" { a.cmd = "help"; return a }
+    if a.root.is_empty() { fail bad("set DRIFT_STORE or use --store") }
+    let n:u64 = match a.cmd {
+        "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
+        "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
+        _ => fail bad("unknown command: ${a.cmd}")
+    }
+    if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
+    let update = a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace"
+    if update && a.base.is_empty() { fail bad("${a.cmd} requires --base ID") }
+    if a.metadata && a.cmd != "prefetch" { fail bad("--metadata requires prefetch") }
+    for flag in used {
+        let allowed = match flag {
+            "--branch" | "-b" | "--base" => update || a.cmd == "push",
+            "-m" | "--message" => a.cmd == "push",
+            "--only" => a.cmd == "checkout",
+            "--length" | "--offset" => a.cmd == "cat",
+            "-n" => a.cmd == "log",
+            _ => true
+        }
+        if !allowed { fail bad("$flag is not valid with ${a.cmd}") }
+    }
+    a
+}
+
+priv fn output(line:str) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+priv fn report_stats(s:Session) needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("{\"gets\":${s.gets},\"get_bytes\":${s.read_bytes},\"puts\":${s.puts},\"put_bytes\":${s.sent_bytes},\"cache_hits\":${s.hits}}")
+}
+
+priv fn dispatch(mut s:Session, a:Args)
+    needs {std.sys.Host, std.os.Libc}
+    fails {format.Invalid,store.Problem,std.sys.IoError} {
+    let first = a.items[0]
+    if a.cmd == "push" { output(s.push_tree(a.branch,a.base,first,a.message)?)?; return }
+    if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
+    if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
+    if a.cmd == "merge" { output(s.merge(a.branch,a.base,first)?)?; return }
+    let id = s.resolve(first)?
+    if a.cmd == "diff" { s.diff(id, a.items[1])?; return }
+    if a.cmd == "head" { if first == id { fail bad("head expects a branch") }; output(id)?; return }
+    if a.cmd == "fork" {
+        if first == id { let _ = s.commit(id)? }
+        s.advance(a.items[1],"",id)?
+        output(id)?
+        return
+    }
+    let c = s.commit(id)?
+    if a.cmd == "cat" || a.cmd == "stat" {
+        let path = a.items[1]
+        let page = s.load_page(c, page_for(c,path)?)?
+        let i = file_index(page,path)?
+        if a.cmd == "cat" { let _ = s.cat(page[i],a.offset,a.length)? }
+        else { output(format.encode_index(page[i..i+1])?)? }
+        return
+    }
+    if a.cmd == "log" {
+        let cursor = id.clone()
+        for _ in 0..a.count {
+            let item = s.commit(cursor)?
+            output("$cursor ${std.json.encode(item.message)}")?
+            if item.parents.is_empty() { break }
+            cursor = item.parents[0].clone()
+        }
+        return
+    }
+    let rows = s.tree(c)?
+    match a.cmd {
+        "index" => output(format.encode_index(rows)?)?,
+        "ls" => {
+            for row in rows { output("${row.kind} ${row.size} ${std.json.encode(row.path)}")? }
+        },
+        "checkout" => {
+            let destination = std.sys.Fs.resolve(a.items[1])?
+            if !s.root.starts_with("s3://") && overlaps(s.root,destination) { fail bad("checkout outside the store") }
+            if !s.cache.is_empty() && overlaps(s.cache,destination) { fail bad("checkout outside the cache") }
+            s.checkout(rows,a.items[1],a.only)?
+            if !a.only.is_empty() { std.sys.Stdio.eprintln("Partial checkout. Use replace for edits. A full push deletes omitted paths.") }
+            output(id)?
+        },
+        "verify" => {
+            let size = s.transfer(rows,"",[])?
+            output("{\"verified\":\"$id\",\"pack_bytes\":$size}")?
+        },
+        "prefetch" => {
+            if s.cache.is_empty() { fail bad("prefetch requires --cache") }
+            if !a.metadata { let _ = s.transfer(rows,"",[])? }
+            output(id)?
+        },
+        "revert" => {
+            format.check_id(a.base)?
+            if s.head(a.branch)? != a.base { fail store.Problem {reason:"conflict"} }
+            output(s.publish(a.branch,a.base,"","restore $id",c.pages.clone())?)?
+        },
+        _ => fail bad("unknown operation")
+    }
+}
+
+priv fn close_session(move s: Session) needs {std.sys.Process} {
+    let Session {client, ..} = move s
+    store.close(move client)
+}
+
+priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
+    let a = parse_args(std.os.args())?
+    if a.cmd == "help" { output(USAGE)?; return }
+    let root = a.root.clone()
+    if !root.starts_with("s3://") {
+        if root.contains("://") { fail bad("expected a directory or s3:// URI") }
+        root = std.sys.Fs.resolve(root)?
+    }
+    let cache = ""
+    if !a.cache.is_empty() && a.cmd != "verify" && a.cmd != "fork" && a.cmd != "revert" && a.cmd != "merge" {
+        let endpoint = std.sys.Env.var("AWS_ENDPOINT_URL_S3") ?? ""
+        cache = std.path.join(a.cache, digest("$endpoint\n$root"))
+        cache = std.sys.Fs.resolve(cache)?
+        if !root.starts_with("s3://") && overlaps(root,cache) { fail bad("keep store and cache separate") }
+        if a.cmd == "push" && overlaps(std.sys.Fs.resolve(a.items[0])?,cache) { fail bad("keep source and cache separate") }
+        store.private_dir(cache)?
+    }
+    let client = store.connect(root)?
+    let s = Session { root, cache, client }
+    defer close_session(move s)
+    dispatch(mut s,a)?
+    if a.stats { report_stats(s) }
+}
+
+pub fn main() -> u8 needs {std.sys.Host, std.os.Libc} {
+    try {
+        run()?
+        0
+    } catch {
+        format.Invalid {reason} => { std.sys.Stdio.eprintln("drift: $reason"); 1 },
+        store.Problem {reason} => {
+            std.sys.Stdio.eprintln("drift store: $reason")
+            if reason.starts_with("conflict") { 3 } else { 1 }
+        },
+        std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("drift I/O: $kind $path"); 1 }
+    }
+}

@@ -1,0 +1,140 @@
+namespace drift
+
+// Equality deliberately ignores timestamps, physical packing and compression.
+priv fn same_entry(a:format.Entry, b:format.Entry) -> bool {
+    if a.kind != b.kind || a.mode != b.mode || a.target != b.target ||
+       a.size != b.size || a.chunks.len() != b.chunks.len() { return false }
+    for i in 0..a.chunks.len() {
+        if a.chunks[i].id != b.chunks[i].id { return false }
+    }
+    true
+}
+
+priv struct Tree {
+    rows: Vec<format.Entry>
+    positions: Map<str,u64>
+}
+
+priv fn Tree.new(move rows:Vec<format.Entry>) -> Tree {
+    let positions:Map<str,u64> = Map.new()
+    for i in 0..rows.len() { positions.insert(rows[i].path.clone(),i) }
+    Tree {rows,positions}
+}
+
+priv fn Tree.same(a:Tree, b:Tree, path:str) -> bool {
+    let i = a.positions.lookup(path)
+    let j = b.positions.lookup(path)
+    let .Some(x) = i else { return j.is_none() }
+    let .Some(y) = j else { return false }
+    same_entry(a.rows[x],b.rows[y])
+}
+
+priv fn paths(a:Tree,b:Tree) -> Vec<str> {
+    let names = a.positions.keys()
+    for path in b.positions.keys_view() {
+        if !a.positions.contains(path) { names.push(path.clone()) }
+    }
+    names.sort()
+    names
+}
+
+priv fn combine(base:Tree, left:Tree, right:Tree) -> Vec<format.Entry> fails {store.Problem} {
+    let rows:Vec<format.Entry> = []
+    for path in paths(left,right) {
+        let unchanged = right.same(base,path)
+        if unchanged || left.same(right,path) {
+            if left.positions.lookup(path) is .Some(i) { rows.push(left.rows[i].clone()) }
+        } else if left.same(base,path) {
+            if right.positions.lookup(path) is .Some(i) { rows.push(right.rows[i].clone()) }
+        } else {
+            fail store.Problem {reason:"conflict: ${std.json.encode(path)}"}
+        }
+    }
+    validate_tree(rows) catch {
+        format.Invalid {..} => fail store.Problem {reason:"conflict: incompatible directory changes"}
+    }
+    rows
+}
+
+pub fn Session.read_tree(mut s:Session, id:str) -> Tree needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let c = s.commit(id)?
+    Tree.new(s.tree(c)?)
+}
+
+pub fn Session.diff(mut s:Session, first:str, other:str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let second = s.resolve(other)?
+    let a = s.read_tree(first)?
+    let b = s.read_tree(second)?
+    for path in paths(a,b) {
+        if a.same(b,path) { continue }
+        let op = if !a.positions.contains(path) { "A" } else if !b.positions.contains(path) { "D" } else { "M" }
+        output("$op ${std.json.encode(path)}")?
+    }
+}
+
+// Find the unique maximal common ancestor, also for prior merges. Refuse
+// criss-cross histories with more than one possible merge base.
+pub fn Session.ancestors(mut s:Session, tip:str, mut graph:Map<str,Vec<str>>) -> Set<str> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let seen:Set<str> = Set.new()
+    let todo:Vec<str> = [tip.clone()]
+    let next:u64 = 0
+    while next < todo.len() {
+        let id = todo[next].clone()
+        next += 1
+        if !seen.insert(id.clone()) { continue }
+        if !graph.contains(id) {
+            let c = s.commit(id)?
+            graph.insert(id.clone(),c.parents.clone())
+        }
+        if graph.get_view(id) is .Some(parents) {
+            for p in parents { todo.push(p.clone()) }
+        }
+    }
+    seen
+}
+
+pub fn Session.merge(mut s:Session, branch:str, base:str, other:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    format.check_id(base)?
+    if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
+    let right = s.resolve(other)?
+    let graph:Map<str,Vec<str>> = Map.new()
+    let a = s.ancestors(base,mut graph)?
+    if a.contains(right) { return base.clone() }
+    let b = s.ancestors(right,mut graph)?
+    let common:Set<str> = Set.new()
+    let older:Set<str> = Set.new()
+    for id in a.items_view() {
+        if b.contains(id) {
+            common.insert(id.clone())
+            if graph.get_view(id) is .Some(parents) {
+                for parent in parents { older.insert(parent.clone()) }
+            }
+        }
+    }
+    let ancestor = ""
+    for id in common.items_view() {
+        if !older.contains(id) {
+            if !ancestor.is_empty() { fail store.Problem {reason:"conflict: ambiguous merge base"} }
+            ancestor = id.clone()
+        }
+    }
+    if ancestor.is_empty() { fail store.Problem {reason:"conflict: unrelated histories"} }
+    let old = s.read_tree(ancestor)?
+    let left_tree = s.read_tree(base)?
+    let right_tree = s.read_tree(right)?
+    let rows = combine(old,left_tree,right_tree)?
+    s.save(branch,base,right,"merge $other",rows)?
+}
+
+test "a deletion and a modification of the same path conflict" {
+    let row = format.Entry {path:"file",kind:"file",mode:420,mtime:0}
+    let base = Tree.new([row.clone()])
+    let removed = Tree.new([])
+    row.mode = 493
+    let edited = Tree.new([move row])
+    assert (try combine(base,removed,edited)).is_err()
+}

@@ -1,0 +1,144 @@
+namespace drift.format
+
+// Emit v1 keys in canonical (lexicographic) order, with Python-style ASCII escapes.
+priv fn quote(mut out: std.bytes.Bytes, value: str) {
+    std.json.push_str_with(mut out, value, .{ escape_del: true, escape_non_ascii: true })
+}
+
+priv fn put_strings(mut out: std.bytes.Bytes, items: [str]) {
+    out.push_str("[")
+    for i in 0..items.len() {
+        if i > 0 { out.push_str(",") }
+        quote(mut out, items[i])
+    }
+    out.push_str("]")
+}
+
+priv fn put_chunk(mut out: std.bytes.Bytes, c: Locator) {
+    out.push_str("[")
+    quote(mut out, c.id)
+    out.push_str(",")
+    out.push_u64(c.size)
+    out.push_str(",")
+    quote(mut out, c.pack)
+    out.push_str(",")
+    out.push_u64(c.offset)
+    out.push_str(",")
+    out.push_u64(c.total)
+    out.push_str(",")
+    put_strings(mut out, c.frames)
+    out.push_str("]")
+}
+
+priv fn put_attrs(mut out: std.bytes.Bytes, e: Entry) {
+    out.push_str("{")
+    if e.kind == "file" {
+        out.push_str("\"chunks\":[")
+        for i in 0..e.chunks.len() {
+            if i > 0 { out.push_str(",") }
+            put_chunk(mut out, e.chunks[i])
+        }
+        out.push_str("],")
+    }
+    out.push_str("\"kind\":")
+    quote(mut out, e.kind)
+    out.push_str(",\"mode\":")
+    out.push_u64(e.mode)
+    out.push_str(",\"mtime\":")
+    out.push_i64(e.mtime)
+    if e.kind == "file" {
+        out.push_str(",\"size\":")
+        out.push_u64(e.size)
+    } else if e.kind == "link" {
+        out.push_str(",\"target\":")
+        quote(mut out, e.target)
+    }
+    out.push_str("}")
+}
+
+pub fn encode_page(rows: [Entry]) -> Vec<u8> fails { Invalid } {
+    if rows.len() == 0 || rows.len() > 1024 { fail Invalid { reason: "invalid page entry count" } }
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0..rows.len() {
+        let e = rows[i]
+        check_entry(e)?
+        if i > 0 {
+            check_order(rows[i - 1].path, e.path)?
+            out.push_str(",")
+        }
+        out.push_str("[")
+        quote(mut out, e.path)
+        out.push_str(",")
+        put_attrs(mut out, e)
+        out.push_str("]")
+        if out.len() >= MAX_PAGE { fail Invalid { reason: "metadata page too large" } }
+    }
+    out.push_str("]")
+    std.compress.deflate.deflate_zlib_level(out, 1)
+}
+
+pub fn encode_commit(commit: Commit) -> Vec<u8> fails { Invalid } {
+    check_commit(commit)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"message\":")
+    quote(mut out, commit.message)
+    out.push_str(",\"nonce\":")
+    quote(mut out, commit.nonce)
+    out.push_str(",\"pages\":[")
+    for i in 0..commit.pages.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str("[")
+        quote(mut out, commit.pages[i].first)
+        out.push_str(",")
+        quote(mut out, commit.pages[i].id)
+        out.push_str("]")
+    }
+    out.push_str("],\"parents\":")
+    put_strings(mut out, commit.parents)
+    out.push_str(",\"time_ns\":")
+    out.push_u64(commit.time_ns)
+    out.push_str(",\"v\":1}")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "commit preserves nanosecond precision and non-ASCII names" {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let c = Commit {
+        parents: []
+        pages: [Page { first: "", id }]
+        message: "say \"é\" 🌍"
+        nonce: "1234567890abcdef1234567890abcdef"
+        time_ns: 1729913529300123456
+    }
+    let data = encode_commit(c)?
+    let d = decode_commit(data)?
+    assert d.time_ns == c.time_ns
+    assert d.message == c.message
+    assert d.pages[0].id == c.pages[0].id
+    assert d.parents.is_empty()
+    let raw = std.text.from_utf8(data)?
+    assert raw.contains(r"\u00e9")
+}
+
+test "round trip file metadata and verified subranges" {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let pack = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde0"
+    let c = Locator {
+        id: id.clone()
+        size: 131073
+        pack
+        offset: 17
+        total: 131090
+        frames: [id.clone(), id.clone()]
+    }
+    let rows: Vec<Entry> = [
+        Entry { path: "", kind: "dir", mode: 493, mtime: -5 },
+        Entry { path: "image", kind: "file", mode: 420, mtime: 99, size: 131073, chunks: [c] },
+        Entry { path: "link", kind: "link", mode: 511, mtime: 0, target: "image" },
+    ]
+    let result = decode_page(encode_page(rows)?)?
+    assert result[0].mtime == -5
+    assert result[1].chunks[0].frames[1] == id
+    assert result[2].target == "image"
+}

@@ -1,0 +1,45 @@
+namespace drift.format
+
+test "metadata rejects malformed paths, links, bad integers and field counts" {
+    for bad in [
+        r#"[["a",{"kind":"dir","mtime":1,"mode":0}],["a",{"kind":"dir","mtime":0,"mode":0}]]"#,
+        r#"[["x",{"kind":"dir","mtime":1,"mode":0}],["a",{"kind":"dir","mtime":0,"mode":0}]]"#,
+        r#"[["../a",{"kind":"dir","mtime":1,"mode":493}]]"#,
+        r#"[["a",{"kind":"link","mtime":1,"mode":511,"target":"../secret"}]]"#,
+        r#"[["a",{"kind":"link","mtime":1,"mode":511,"target":"\u0000x"}]]"#,
+        r#"[["a",{"kind":"file","mtime":1,"mode":420,"size":5,"chunks":[]}]]"#,
+        r#"[["a",{"kind":"dir","mtime":1,"mode":512}]]"#,
+        r#"[["a",{"kind":"dir","mtime":1.5,"mode":0}]]"#,
+        r#"[["a",{"kind":"dir","mtime":1,"mode":-1}]]"#,
+        r#"[["a",{"kind":"dir","mtime":1,"mode":3,"mode":5}]]"#,
+        r#"[["\udcfe",{"kind":"dir","mtime":1,"mode":0}]]"#,
+        r#"[["",{"kind":"file","mtime":1,"mode":0,"size":0,"chunks":[]}]]"#,
+        r#"[["a",{"kind":"dir","mtime":1,"mode":0}]][]"#,
+        "[]",
+    ] {
+        let packed = std.compress.deflate.deflate_zlib_level(bad, 1)
+        assert (try decode_page(packed)).is_err()
+    }
+}
+
+test "reject overflow and invalid frame counts before using a locator" {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let c = Locator { id: id.clone(), size: 1, pack: id, offset: std.u64.MAX, total: 1 }
+    assert (try check_chunk(c)).is_err()
+    c.offset = 0
+    c.size = std.u64.MAX
+    assert (try check_chunk(c)).is_err()
+    c.size = 131073
+    c.total = c.size
+    assert (try check_chunk(c)).is_err()
+    c.frames = [c.id.clone(), c.id.clone()]
+    check_chunk(c)?
+    c.frames[0] = "no digest"
+    assert (try check_chunk(c)).is_err()
+}
+
+test "reject trailing data after the compressed metadata stream" {
+    let packed = std.compress.deflate.deflate_zlib_level(r#"[["a",{"kind":"dir","mtime":1,"mode":493}]]"#, 1)
+    packed.push(0)
+    assert (try decode_page(packed)).is_err()
+}

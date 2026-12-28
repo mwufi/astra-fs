@@ -1,0 +1,8 @@
+namespace drift
+priv fn permissions(file:str, mode:u64) needs {std.sys.Fs, std.os.Libc} fails {std.sys.IoError,format.Invalid} {
+    let fd = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(),mode.to_u32()) catch {
+        std.os.Errno {..} => fail bad("cannot set permissions: $file")
+    }
+}

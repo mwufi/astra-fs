@@ -1,0 +1,322 @@
+namespace drift
+
+// Until the last pack is sealed, an empty pack string and total = batch
+// identify a pending locator. These values never enter the object store.
+priv struct Batch {
+    id: str
+    size: u64
+}
+
+pub struct Packer {
+    known: Map<str, format.Locator>
+    data: Vec<u8> = []
+    batches: Vec<Batch> = []
+}
+
+pub fn Packer.start(old: [format.Entry]) -> Packer {
+    let known: Map<str, format.Locator> = Map.new()
+    for entry in old {
+        for loc in entry.chunks { known.insert(loc.id.clone(), loc.clone()) }
+    }
+    Packer { known }
+}
+
+pub fn Packer.flush(mut p: Packer, mut s: Session) needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    if p.data.is_empty() { return }
+    let id = digest(p.data)
+    s.put("packs", id, p.data)?
+    p.batches.push(Batch { id, size:p.data.len() })
+    p.data.clear()
+}
+
+pub fn Packer.add(mut p: Packer, mut s: Session, bytes: [u8]) -> format.Locator needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    let id = digest(bytes)
+    if p.known.get_cloned(id) is .Some(found) { return found }
+    if p.data.len() + bytes.len() > PACK_BYTES { p.flush(mut s)? }
+    let frames: Vec<str> = []
+    if bytes.len() > FRAME_BYTES {
+        let pos: u64 = 0
+        while pos < bytes.len() {
+            let end = std.num.min(pos + FRAME_BYTES, bytes.len())
+            frames.push(digest(bytes[pos..end]))
+            pos = end
+        }
+    }
+    let loc = format.Locator {
+        id: id.clone(), size: bytes.len(), pack: "", offset: p.data.len(),
+        total: p.batches.len(), frames
+    }
+    p.known.insert(move id, loc.clone())
+    p.data.push_bytes(bytes)
+    if p.data.len() >= PACK_BYTES { p.flush(mut s)? }
+    loc
+}
+
+pub fn Packer.finish(mut p: Packer, mut s: Session, mut rows: Vec<format.Entry>) needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    p.flush(mut s)?
+    for row in mut rows {
+        for loc in mut row.chunks {
+            if loc.pack.is_empty() {
+                let idx = loc.total
+                if idx >= p.batches.len() { fail bad("unresolved pack reference") }
+                loc.pack = p.batches[idx].id.clone()
+                loc.total = p.batches[idx].size
+            }
+        }
+    }
+}
+
+// The source must be quiescent. Map bytes read-only to avoid allocating a
+// second complete copy of a large asset. Never open a final symlink as a file.
+pub fn Packer.capture(mut p: Packer, mut s: Session, path: str, mut row: format.Entry) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let before = std.sys.Fs.stat_fd(fd)?
+    if !(before.kind is .File) || before.len != row.size {
+        fail bad("file changed before read: $path")
+    }
+    row.chunks.clear()
+    if row.size == 0 { return }
+    let mapped = std.sys.Fs.mmap_ro_fd(fd)?
+    defer { let _ = try mapped.close() }
+    let bytes = mapped.view_of()
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let n = chunk.cut(bytes[pos..bytes.len()])
+        if n == 0 || n > bytes.len()-pos { fail bad("bad chunk boundary") }
+        row.chunks.push(p.add(mut s, bytes[pos..pos+n])?)
+        pos += n
+    }
+    let after = std.sys.Fs.stat_fd(fd)?
+    if before.len != after.len || before.modified.ns != after.modified.ns || before.changed.ns != after.changed.ns {
+        fail bad("file changed during read: $path")
+    }
+}
+
+priv fn at_path(base: str, path: str) -> str {
+    if path.is_empty() { return base.clone() }
+    std.path.join(base, path)
+}
+
+priv fn order(rows: Vec<format.Entry>) -> Vec<format.Entry> {
+    let result = rows.clone()
+    result.sort_by { a,b => if a.path < b.path { .Less } else if a.path > b.path { .Greater } else { .Equal } }
+    result
+}
+
+priv fn inventory(root: str) -> Vec<format.Entry> needs { std.sys.Fs }
+    fails { std.sys.IoError, format.Invalid } {
+    let todo: Vec<str> = [""]
+    let rows: Vec<format.Entry> = []
+    while !todo.is_empty() {
+        let path = todo.pop() ?? ""
+        let full = at_path(root, path)
+        let st = std.sys.Fs.lstat(full)?
+        let mode = st.mode.to_u64() & 511
+        let row = format.Entry { path: path.clone(), kind: "dir", mode, mtime: st.modified.ns }
+        if st.kind is .Dir {
+            let listing = std.sys.Fs.list_lossless(full)?
+            if !listing.invalid.is_empty() { fail bad("non-UTF-8 file name in $full") }
+            for child in listing.entries {
+                let name = if path.is_empty() { child.name.clone() } else { "$path/${child.name}" }
+                format.check_path(name)?
+                todo.push(move name)
+            }
+        } else if st.kind is .File {
+            row.kind = "file"
+            row.size = st.len
+        } else if st.kind is .Symlink {
+            row.kind = "link"
+            row.target = std.sys.Fs.read_link(full)?
+            format.check_target(row.target)?
+        } else {
+            fail bad("unsupported special file: $full")
+        }
+        rows.push(move row)
+    }
+    order(rows)
+}
+
+pub fn Session.start(mut s: Session, branch: str, base: str) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    if s.head(branch)? != base { fail store.Problem {reason: "conflict"} }
+    if base.is_empty() { return [] }
+    let c = s.commit(base)?
+    s.tree(c)?
+}
+
+// The SHA-256 path suffix rule keeps page boundaries stable across edits.
+pub fn Session.write_pages(mut s: Session, rows: [format.Entry], known: Set<str>) -> Vec<format.Page> needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    let pages: Vec<format.Page> = []
+    let start: u64 = 0
+    for i in 0..rows.len() {
+        if i+1 == rows.len() || i+1 - start >= 1024 || std.crypto.sha256(rows[i].path)[31] == 0 {
+            s.write_block(rows[start..i+1],known,mut pages)?
+            start = i+1
+        }
+    }
+    pages
+}
+
+pub fn Session.publish(mut s: Session, branch: str, base: str, second: str,
+    message: str, move pages: Vec<format.Page>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { format.Invalid, store.Problem } {
+    let parents: Vec<str> = []
+    if !base.is_empty() { parents.push(base.clone()) }
+    if !second.is_empty() { parents.push(second.clone()) }
+    let now = std.sys.Clock.wall().ns.to_u64()
+    let nonce = std.enc.hex_str(std.sys.Random.bytes(16) catch {
+        std.os.Errno {..} => fail bad("cannot obtain commit nonce")
+    })
+    let c = format.Commit { parents, pages, message:message.clone(), nonce, time_ns:now }
+    let bytes = format.encode_commit(c)?
+    let id = digest(bytes)
+    s.put("commits", id, bytes)?
+    // Publication is the only mutable step and comes after all object writes.
+    s.advance(branch, base, id) catch {
+        store.Problem {reason} => {
+            std.sys.Stdio.eprintln("Check branch '$branch'. Candidate commit: $id")
+            fail store.Problem {reason}
+        }
+        _ => ?
+    }
+    id
+}
+
+pub fn Session.save(mut s: Session, branch: str, base: str, second: str,
+    message:str, rows:[format.Entry]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    validate_tree(rows)?
+    let known: Set<str> = Set.new()
+    if !base.is_empty() {
+        let old = s.commit(base)?
+        for page in old.pages { known.insert(page.id.clone()) }
+    }
+    let pages = s.write_pages(rows, known)?
+    s.publish(branch, base, second, message, move pages)?
+}
+
+pub fn Session.push_tree(mut s: Session, branch: str, base: str, source: str, message: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let root = std.sys.Fs.resolve(source)?
+    if !s.root.starts_with("s3://") {
+        let storage = std.sys.Fs.resolve(s.root)?
+        if overlaps(root, storage) { fail bad("keep workspace and store separate") }
+    }
+    if !s.cache.is_empty() {
+        let cache = std.sys.Fs.resolve(s.cache)?
+        if overlaps(root, cache) { fail bad("keep workspace and cache separate") }
+    }
+    let old = s.start(branch, base)?
+    let p = Packer.start(old)
+    let rows = inventory(root)?
+    for row in mut rows {
+        if row.kind == "file" {
+            let full = at_path(root, row.path)
+            p.capture(mut s, full, mut row)?
+        }
+    }
+    p.finish(mut s, mut rows)?
+    s.save(branch, base, "", message, rows)?
+}
+
+priv fn overlaps(a: str, b: str) -> bool {
+    a == "/" || b == "/" || a == b || a.starts_with("$b/") || b.starts_with("$a/")
+}
+
+// Single-file replacement only opens the containing metadata page.
+pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, source:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    format.check_id(base)?
+    if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
+    let c = s.commit(base)?
+    let pos = page_for(c,path)?
+    let rows = s.load_page(c,pos)?
+    let i = file_index(rows,path)?
+    let info = std.sys.Fs.lstat(source)?
+    if rows[i].kind != "file" || !(info.kind is .File) { fail bad("replace expects two regular files") }
+    let p = Packer.start(rows)
+    rows[i].mtime = info.modified.ns
+    rows[i].size = info.len
+    p.capture(mut s, source, mut rows[i])?
+    p.finish(mut s, mut rows)?
+    let known:Set<str> = Set.new()
+    known.insert(c.pages[pos].id.clone())
+    let pages:Vec<format.Page> = []
+    for j in 0..c.pages.len() {
+        if j == pos { s.write_block(rows,known,mut pages)? }
+        else { pages.push(c.pages[j].clone()) }
+    }
+    s.publish(branch,base,"","replace $path",move pages)?
+}
+
+pub fn Session.seal(mut s:Session, branch:str, spool:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let dir = std.sys.Fs.lstat(spool)?
+    if !(dir.kind is .Dir) || (dir.mode.to_u64() & 63) != 0 { fail bad("expected a private spool") }
+    let manifest = at_path(spool,"pending.json")
+    let info = std.sys.Fs.lstat(manifest)?
+    if !(info.kind is .File) { fail bad("missing pending manifest") }
+    if info.nlink != 1 { fail bad("pending manifest must be private") }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(manifest, 536_870_912)?
+    let pending = format.decode_pending(data)?
+    let old = s.start(branch,pending.base)?
+    let p = Packer.start(old)
+    let rows = order(pending.entries)
+    check_clean(rows, old, pending.dirty)?
+    for row in mut rows {
+        if pending.dirty.get_cloned(row.path) is .Some(local) {
+            let path = at_path(spool,local)
+            let st = std.sys.Fs.lstat(path)?
+            if !(st.kind is .File) || st.nlink != 1 { fail bad("unsafe dirty inode") }
+            p.capture(mut s,path,mut row)?
+        }
+    }
+    p.finish(mut s, mut rows)?
+    s.save(branch,pending.base,"","mounted workspace",rows)?
+}
+
+// Split exceptional blocks at the midpoint as in the v1 reference writer.
+pub fn Session.write_block(mut s:Session, rows:[format.Entry], known:Set<str>, mut pages:Vec<format.Page>)
+    needs {std.sys.Fs, std.sys.Process}
+    fails {format.Invalid, store.Problem} {
+    let data = format.encode_page(rows) catch {
+        format.Invalid {reason} if reason == "metadata page too large" && rows.len() > 1 => {
+            let mid = rows.len()/2
+            s.write_block(rows[0..mid],known,mut pages)?
+            s.write_block(rows[mid..rows.len()],known,mut pages)?
+            return
+        }
+        _ => ?
+    }
+    let id = digest(data)
+    if !known.contains(id) { s.put("pages", id, data)? }
+    pages.push(format.Page { first:rows[0].path.clone(), id })
+}
+
+// A rename preserves the full locator, including frame hashes. A pending
+// overlay cannot introduce an arbitrary unverified reference to another pack.
+priv fn check_clean(rows:[format.Entry], old:[format.Entry], dirty:Map<str,str>)
+    fails {format.Invalid} {
+    let by_offset:Map<str,format.Locator> = Map.new()
+    for e in old {
+        for loc in e.chunks {
+            by_offset.insert("${loc.pack}/${loc.offset}/${loc.size}",loc.clone())
+        }
+    }
+    for e in rows {
+        if dirty.contains(e.path) { continue }
+        for loc in e.chunks {
+            let key = "${loc.pack}/${loc.offset}/${loc.size}"
+            let .Some(base) = by_offset.get_view(key) else { fail bad("unknown clean chunk") }
+            if base.id != loc.id || base.total != loc.total || base.frames != loc.frames {
+                fail bad("inconsistent clean locator")
+            }
+        }
+    }
+}

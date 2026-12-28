@@ -1,0 +1,171 @@
+namespace drift
+
+@derive(Copy)
+priv struct Slice {
+    row: u64
+    chunk: u64
+    pos: u64
+}
+
+priv struct Group {
+    pack: str
+    parts: Vec<Slice> = []
+}
+
+priv fn selected(path: str, only: [str]) -> bool {
+    if only.is_empty() || path.is_empty() { return true }
+    for item in only {
+        if item == path || item.is_empty() || path.starts_with("$item/") || item.starts_with("$path/") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn group_ranges(rows: [format.Entry], only: [str]) -> Vec<Group> fails {format.Invalid} {
+    for item in only { let _ = file_index(rows, item)? }
+    let index: Map<str,u64> = Map.new()
+    let groups: Vec<Group> = []
+    for i in 0..rows.len() {
+        if !selected(rows[i].path, only) { continue }
+        let pos: u64 = 0
+        for j in 0..rows[i].chunks.len() {
+            let loc = rows[i].chunks[j]
+            let k = index.lookup(loc.pack) ?? groups.len()
+            if k == groups.len() {
+                index.insert(loc.pack.clone(), k)
+                groups.push(Group {pack:loc.pack.clone()})
+            }
+            groups[k].parts.push(Slice {row:i,chunk:j,pos})
+            pos += loc.size
+        }
+    }
+    groups
+}
+
+priv fn check_data(loc: format.Locator, bytes: [u8], frames: bool) fails {format.Invalid} {
+    if bytes.len() != loc.size || digest(bytes) != loc.id { fail bad("chunk hash mismatch") }
+    if frames {
+        for i in 0..loc.frames.len() {
+            let at = i * FRAME_BYTES
+            if digest(bytes[at..std.num.min(at + FRAME_BYTES, bytes.len())]) != loc.frames[i] {
+                fail bad("frame hash mismatch")
+            }
+        }
+    }
+}
+
+priv fn write_piece(file:str, pos:u64, bytes:[u8]) needs {std.sys.Fs}
+    fails {std.sys.IoError,format.Invalid} {
+    let fd = std.sys.Fs.open(file, .WriteOnlyNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    let count: u64 = 0
+    while count < bytes.len() {
+        let n = std.sys.Fs.write_at(fd, pos+count, bytes[count..bytes.len()])?
+        if n == 0 { fail bad("short write to $file") }
+        count += n
+    }
+}
+
+// Verify or restore in pack order. Only one whole pack is resident at a time.
+pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [str]) -> u64 needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let verify = root.is_empty()
+    let groups = group_ranges(rows, only)?
+    let total: u64 = 0
+    for g in groups {
+        if !verify && !only.is_empty() && g.parts.len() == 1 {
+            let part = g.parts[0]
+            let loc = rows[part.row].chunks[part.chunk]
+            if loc.size * 2 < loc.total && !s.has_pack(loc.pack)? {
+                let data = s.fetch(obj_key("packs",loc.pack)?,loc.id,loc.offset,loc.size)?
+                write_piece(at_path(root, rows[part.row].path),part.pos,data)?
+                total += data.len()
+                continue
+            }
+        }
+        let data = s.blob("packs", g.pack)?
+        total += data.len()
+        for part in g.parts {
+            let loc = rows[part.row].chunks[part.chunk]
+            if loc.total != data.len() { fail bad("pack length mismatch") }
+            let bytes = data[loc.offset..loc.offset+loc.size]
+            check_data(loc, bytes, verify)?
+            if !verify {
+                write_piece(at_path(root, rows[part.row].path), part.pos, bytes)?
+            }
+        }
+    }
+    total
+}
+
+pub fn Session.checkout(mut s: Session, rows: [format.Entry], root: str, only: [str])
+    needs {std.sys.Fs, std.sys.Process, std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    for item in only { let _ = file_index(rows, item)? }
+    if root.is_empty() { fail bad("empty destination") }
+    // Require an absent destination. Cleanup is restricted to this new private tree.
+    std.sys.Fs.create_dir_mode(root, 448)?
+    errdefer { let _ = try std.sys.Fs.remove_tree(root) }
+    for e in rows {
+        if e.path.is_empty() || !selected(e.path, only) { continue }
+        let path = at_path(root, e.path)
+        if e.kind == "dir" {
+            std.sys.Fs.create_dir_mode(path, 448)?
+        } else if e.kind == "file" {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384)?
+            std.sys.Fs.close(move fd)?
+        }
+    }
+    let _ = s.transfer(rows, root, only)?
+    for e in rows {
+        if e.kind == "link" && selected(e.path, only) { std.sys.Fs.symlink(e.target,at_path(root,e.path))? }
+    }
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        let e = rows[i]
+        if !selected(e.path, only) { continue }
+        let path = at_path(root, e.path)
+        let stamp = std.sys.FileTime.At(std.time.Timestamp { ns:e.mtime })
+        std.sys.Fs.set_times_nofollow(path, stamp, stamp)?
+        if e.kind != "link" { permissions(path,e.mode)? }
+    }
+}
+
+pub fn Session.cat(mut s: Session, entry: format.Entry, offset:u64, length:u64) -> u64
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    if entry.kind != "file" { fail bad("expected a regular file") }
+    if offset >= entry.size || length == 0 { return 0 }
+    let end = offset + std.num.min(length, entry.size - offset)
+    let pos:u64 = 0
+    for loc in entry.chunks {
+        let start = pos
+        pos += loc.size
+        if start >= end { break }
+        if pos <= offset { continue }
+        let lo = std.num.max(offset,start)-start
+        let hi = std.num.min(end,pos)-start
+        let key = obj_key("packs",loc.pack)?
+        if s.has_pack(loc.pack)? {
+            let pack = s.blob("packs",loc.pack)?
+            if loc.total != pack.len() { fail bad("pack length mismatch") }
+            let bytes = pack[loc.offset..loc.offset + loc.size]
+            check_data(loc,bytes,false)?
+            std.sys.Stdio.write_out(bytes[lo..hi])?
+        } else if !loc.frames.is_empty() && hi-lo < loc.size/2 {
+            for j in (lo/FRAME_BYTES)..=((hi-1)/FRAME_BYTES) {
+                let at = j*FRAME_BYTES
+                let n = std.num.min(FRAME_BYTES, loc.size-at)
+                let bytes = s.fetch(key,loc.frames[j],loc.offset+at,n)?
+                let from_byte = std.num.max(lo,at)-at
+                std.sys.Stdio.write_out(bytes[from_byte..std.num.min(n,hi-at)])?
+            }
+        } else {
+            let bytes = s.fetch(key,loc.id,loc.offset,loc.size)?
+            std.sys.Stdio.write_out(bytes[lo..hi])?
+        }
+    }
+    end-offset
+}

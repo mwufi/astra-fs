@@ -1,0 +1,97 @@
+namespace drift.format
+
+/// The host adapter reads this index once before serving the pinned snapshot.
+pub fn encode_index(rows: [Entry]) -> str fails { Invalid } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{")
+    let seen: Set<str> = []
+    for e in rows {
+        check_entry(e)?
+        if !seen.insert(e.path.clone()) { fail Invalid { reason: "duplicate index path" } }
+        if seen.len() > 1 { out.push_str(",") }
+        quote(mut out, e.path)
+        out.push_str(":")
+        put_attrs(mut out, e)
+    }
+    out.push_str("}")
+    out.to_str() catch { std.Malformed { .. } => fail Invalid { reason: "invalid index text" } }
+}
+
+pub struct Pending {
+    pub base: str
+    pub entries: Vec<Entry>
+    pub dirty: Map<str, str>
+}
+
+priv fn check_inode(name: str) fails { Invalid } {
+    if !name.starts_with("inode-") || name.len() < 7 || name.byte(6) == '0' {
+        fail Invalid { reason: "invalid spool inode name" }
+    }
+    for i in 6..name.len() {
+        if name.byte(i) < '0' || name.byte(i) > '9' {
+            fail Invalid { reason: "invalid spool inode name" }
+        }
+    }
+}
+
+priv fn decode_dirty(obj: std.json.DocNode) -> Map<str, str> fails { Invalid } {
+    if !obj.is_object() { fail Invalid { reason: "expected a dirty file map" } }
+    let dirty: Map<str, str> = []
+    let inodes: Set<str> = []
+    let it = obj.fields()
+    while it.next(obj) is .Some(f) {
+        let path = f.key_str()
+        let name = text(f.value)?
+        check_path(path)?
+        check_inode(name)?
+        if dirty.contains(path) || !inodes.insert(name.clone()) {
+            fail Invalid { reason: "duplicate dirty path or inode" }
+        }
+        dirty.insert(move path, move name)
+    }
+    dirty
+}
+
+/// Decode pending.json. Entries retain adapter order until the publisher sorts
+/// and validates tree ancestry after replacing dirty data with real locators.
+pub fn decode_pending(data: [u8]) -> Pending fails { Invalid } {
+    let doc = parse(data)?
+    let root = doc.root()
+    expect_object(root, 3)?
+    let base = text(field(root, "base")?)?
+    check_id(base)?
+    let dirty = decode_dirty(field(root, "dirty")?)?
+    let obj = field(root, "entries")?
+    if !obj.is_object() { fail Invalid { reason: "expected a path index" } }
+    let entries: Vec<Entry> = []
+    let seen: Set<str> = []
+    let matched: u64 = 0
+    let it = obj.fields()
+    while it.next(obj) is .Some(f) {
+        let path = f.key_str()
+        if !seen.insert(path.clone()) { fail Invalid { reason: "duplicate pending path" } }
+        let is_dirty = dirty.contains(path)
+        if is_dirty { matched += 1 }
+        entries.push(decode_attrs(move path, f.value, is_dirty)?)
+    }
+    if matched != dirty.len() { fail Invalid { reason: "dirty file missing from index" } }
+    if !seen.contains("") { fail Invalid { reason: "missing workspace root" } }
+    Pending { base, entries, dirty }
+}
+
+test "mount index emits attributes keyed by path" {
+    let entry = Entry { path: "", kind: "dir", mode: 493, mtime: 0 }
+    let text = encode_index([entry])?
+    assert text == r#"{"":{"kind":"dir","mode":493,"mtime":0}}"#
+}
+
+test "pending file must match a private spool inode" {
+    let raw = r#"{"base":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","entries":{"":{"kind":"dir","mode":493,"mtime":0},"x":{"kind":"file","mode":420,"mtime":1,"chunks":[],"size":723}},"dirty":{"x":"inode-1"}}"#
+    let pending = decode_pending(raw)?
+    assert pending.entries[1].size == 723
+    assert pending.dirty.contains("x")
+    for bad in ["", "inode-0", "inode-01", "inode-1/b", "../other", "inode--1"] {
+        assert (try decode_pending(raw.replace("inode-1", bad))).is_err()
+    }
+    assert (try decode_pending(raw.replace(r#""x":"inode-1""#, ""))).is_err()
+}

@@ -1,0 +1,158 @@
+namespace drift.format
+
+/// Reject invalid Unicode instead of silently opening a replacement filename.
+priv fn parse(data: [u8]) -> std.json.Doc fails { Invalid } {
+    std.json.Doc.parse_bytes_with(data, .{ max_depth: 8, surrogates: .Reject }) catch {
+        std.json.Bad { at, .. } => fail Invalid { reason: "invalid metadata JSON at byte $at" }
+    }
+}
+
+priv fn field(node: std.json.DocNode, name: str) -> std.json.DocNode from { node } fails { Invalid } {
+    let .Some(v) = node.get(name) else { fail Invalid { reason: "missing metadata field $name" } }
+    v
+}
+
+priv fn item(node: std.json.DocNode, i: u64) -> std.json.DocNode from { node } fails { Invalid } {
+    let .Some(v) = node.at(i) else { fail Invalid { reason: "missing metadata array element" } }
+    v
+}
+
+priv fn expect_array(node: std.json.DocNode, length: u64) fails { Invalid } {
+    if !node.is_array() || node.len() != length {
+        fail Invalid { reason: "expected an array with $length elements" }
+    }
+}
+
+priv fn expect_object(node: std.json.DocNode, length: u64) fails { Invalid } {
+    if !node.is_object() || node.len() != length {
+        fail Invalid { reason: "expected an object with $length fields" }
+    }
+}
+
+priv fn text(node: std.json.DocNode) -> str fails { Invalid } {
+    let .Some(v) = node.as_str() else { fail Invalid { reason: "expected a string" } }
+    v
+}
+
+priv fn number(node: std.json.DocNode) -> u64 fails { Invalid } {
+    let .Some(v) = node.as_u64() else { fail Invalid { reason: "expected an unsigned integer" } }
+    v
+}
+
+priv fn strings(node: std.json.DocNode, max_count: u64) -> Vec<str> fails { Invalid } {
+    if !node.is_array() || node.len() > max_count {
+        fail Invalid { reason: "expected a bounded array of strings" }
+    }
+    let results: Vec<str> = []
+    let it = node.elems()
+    while it.next(node) is .Some(v) { results.push(text(v)?) }
+    results
+}
+
+priv fn decode_locator(node: std.json.DocNode) -> Locator fails { Invalid } {
+    expect_array(node, 6)?
+    Locator {
+        id: text(item(node, 0)?)?
+        size: number(item(node, 1)?)?
+        pack: text(item(node, 2)?)?
+        offset: number(item(node, 3)?)?
+        total: number(item(node, 4)?)?
+        frames: strings(item(node, 5)?, 128)?
+    }
+}
+
+priv fn decode_entry(row: std.json.DocNode) -> Entry fails { Invalid } {
+    expect_array(row, 2)?
+    let path = text(item(row, 0)?)?
+    let attrs = item(row, 1)?
+    decode_attrs(move path, attrs, false)?
+}
+
+priv fn decode_attrs(move path: str, attrs: std.json.DocNode, is_dirty: bool) -> Entry fails { Invalid } {
+    let kind = text(field(attrs, "kind")?)?
+    let mode = number(field(attrs, "mode")?)?
+    let .Some(mtime) = field(attrs, "mtime")?.as_i64() else {
+        fail Invalid { reason: "expected integer mtime" }
+    }
+    let entry = Entry { path, kind, mode, mtime }
+    if entry.kind == "file" {
+        expect_object(attrs, 5)?
+        entry.size = number(field(attrs, "size")?)?
+        let chunks = field(attrs, "chunks")?
+        if !chunks.is_array() { fail Invalid { reason: "expected chunks array" } }
+        let it = chunks.elems()
+        while it.next(chunks) is .Some(c) { entry.chunks.push(decode_locator(c)?) }
+    } else if entry.kind == "link" {
+        expect_object(attrs, 4)?
+        entry.target = text(field(attrs, "target")?)?
+    } else {
+        expect_object(attrs, 3)?
+    }
+    if is_dirty {
+        if entry.kind != "file" || !entry.chunks.is_empty() {
+            fail Invalid { reason: "spool data requires a file with no committed chunks" }
+        }
+        // Dirty bytes live in the private spool until publication constructs locators.
+        let size = entry.size
+        entry.size = 0
+        check_entry(entry)?
+        entry.size = size
+    } else {
+        check_entry(entry)?
+    }
+    entry
+}
+
+/// Decode and validate a zlib-wrapped v1 metadata page. Verify the stored SHA-256 first.
+pub fn decode_page(data: [u8]) -> Vec<Entry> fails { Invalid } {
+    let raw = std.compress.deflate.inflate_zlib(data, .{ max_out: MAX_PAGE }) catch {
+        _ => fail Invalid { reason: "invalid or oversized compressed metadata page" }
+    }
+    let doc = parse(raw)?
+    let root = doc.root()
+    if !root.is_array() || root.len() == 0 || root.len() > 1024 {
+        fail Invalid { reason: "invalid page entry count" }
+    }
+    let rows: Vec<Entry> = []
+    let it = root.elems()
+    while it.next(root) is .Some(row) {
+        let entry = decode_entry(row)?
+        if !rows.is_empty() { check_order(rows[rows.len() - 1].path, entry.path)? }
+        rows.push(entry)
+    }
+    rows
+}
+
+pub fn decode_commit(data: [u8]) -> Commit fails { Invalid } {
+    let doc = parse(data)?
+    let root = doc.root()
+    expect_object(root, 6)?
+    if number(field(root, "v")?)? != 1 { fail Invalid { reason: "unsupported commit version" } }
+    let index = field(root, "pages")?
+    if !index.is_array() { fail Invalid { reason: "expected pages array" } }
+    let pages: Vec<Page> = []
+    let it = index.elems()
+    while it.next(index) is .Some(row) {
+        expect_array(row, 2)?
+        pages.push(Page { first: text(item(row, 0)?)?, id: text(item(row, 1)?)? })
+    }
+    let commit = Commit {
+        parents: strings(field(root, "parents")?, 2)?
+        pages
+        message: text(field(root, "message")?)?
+        nonce: text(field(root, "nonce")?)?
+        time_ns: number(field(root, "time_ns")?)?
+    }
+    check_commit(commit)?
+    commit
+}
+
+test "malformed metadata fails before use" {
+    let raw = r#"[["a",{"kind":"dir","mtime":1,"mode":420}]]"#
+    let page = std.compress.deflate.deflate_zlib_level(raw, 1)
+    let rows = decode_page(page)?
+    assert rows.len() == 1
+    assert rows[0].path == "a"
+    assert (try decode_page("not zlib")).is_err()
+    assert (try decode_commit("[]")).is_err()
+}

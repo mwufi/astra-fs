@@ -1,0 +1,137 @@
+namespace drift.format
+
+/// DriftFS v1 stores immutable byte ranges in packs of up to 16 MiB.
+pub struct Locator {
+    pub id: str
+    pub size: u64
+    pub pack: str
+    pub offset: u64
+    pub total: u64
+    pub frames: Vec<str> = []
+}
+
+pub struct Entry {
+    pub path: str
+    pub kind: str
+    pub mode: u64
+    pub mtime: i64
+    pub size: u64 = 0
+    pub target: str = ""
+    pub chunks: Vec<Locator> = []
+}
+
+pub struct Page {
+    pub first: str
+    pub id: str
+}
+
+pub struct Commit {
+    pub parents: Vec<str>
+    pub pages: Vec<Page>
+    pub message: str
+    pub nonce: str
+    pub time_ns: u64
+}
+
+pub struct Invalid { pub reason: str }
+
+priv const MAX_PAGE: u64 = 67_108_864
+priv const MAX_PACK: u64 = 16_777_216
+priv const FRAME: u64 = 131_072
+
+priv fn is_hex(s: str, length: u64) -> bool {
+    if s.len() != length { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+pub fn check_id(id: str) fails { Invalid } {
+    if !is_hex(id, 64) { fail Invalid { reason: "expected a lowercase SHA-256 digest" } }
+}
+
+pub fn check_path(path: str) fails { Invalid } {
+    if path.is_empty() { return }
+    if path.contains("\0") { fail Invalid { reason: "NUL in path" } }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." {
+            fail Invalid { reason: "unsafe relative path" }
+        }
+    }
+}
+
+pub fn check_target(target: str) fails { Invalid } {
+    if target.is_empty() || target.starts_with("/") || target.contains("\0") {
+        fail Invalid { reason: "unsafe link target" }
+    }
+    for part in target.split("/") {
+        if part == ".." { fail Invalid { reason: "link target contains a parent component" } }
+    }
+}
+
+priv fn check_chunk(c: Locator) fails { Invalid } {
+    check_id(c.id)?
+    check_id(c.pack)?
+    // Check in this order so even u64.MAX in an untrusted object cannot overflow.
+    if c.total > MAX_PACK || c.size == 0 || c.offset > c.total || c.size > c.total - c.offset {
+        fail Invalid { reason: "invalid pack span" }
+    }
+    let count = if c.size > FRAME { (c.size + FRAME - 1) / FRAME } else { 0 }
+    if c.frames.len() != count { fail Invalid { reason: "incorrect frame count" } }
+    for frame in c.frames { check_id(frame)? }
+}
+
+pub fn check_entry(entry: Entry) fails { Invalid } {
+    check_path(entry.path)?
+    if entry.mode > 511 { fail Invalid { reason: "invalid file mode" } }
+    if entry.path.is_empty() && entry.kind != "dir" {
+        fail Invalid { reason: "the root must be a directory" }
+    }
+    if entry.kind == "file" {
+        let remaining = entry.size
+        for c in entry.chunks {
+            check_chunk(c)?
+            if c.size > remaining { fail Invalid { reason: "chunks exceed file size" } }
+            remaining -= c.size
+        }
+        if remaining != 0 { fail Invalid { reason: "incorrect file size" } }
+    } else if entry.kind == "link" {
+        check_target(entry.target)?
+    } else if entry.kind != "dir" {
+        fail Invalid { reason: "unknown entry type" }
+    }
+}
+
+priv fn check_order(prev: str, next: str) fails { Invalid } {
+    if !(std.text.cmp(prev, next) is .Less) {
+        fail Invalid { reason: "duplicate or unsorted paths" }
+    }
+}
+
+priv fn check_commit(commit: Commit) fails { Invalid } {
+    if commit.parents.len() > 2 { fail Invalid { reason: "too many parents" } }
+    for parent in commit.parents { check_id(parent)? }
+    if !is_hex(commit.nonce, 32) { fail Invalid { reason: "invalid commit nonce" } }
+    if commit.pages.is_empty() || !commit.pages[0].first.is_empty() {
+        fail Invalid { reason: "page index must start at the root" }
+    }
+    for i in 0..commit.pages.len() {
+        let p = commit.pages[i]
+        check_path(p.first)?
+        check_id(p.id)?
+        if i > 0 { check_order(commit.pages[i - 1].first, p.first)? }
+    }
+}
+
+test "restrict paths and link targets" {
+    check_path("")?
+    check_target("./src/main.c")?
+    for path in ["/a", "../a", "./a", "a//b", "a/", "a\0b", "bad/../suffix"] {
+        assert (try check_path(path)).is_err()
+    }
+    for target in ["", "/a", "bad/../suffix", "bad\0target"] {
+        assert (try check_target(target)).is_err()
+    }
+}

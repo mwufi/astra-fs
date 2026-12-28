@@ -1,0 +1,97 @@
+namespace drift.chunk
+
+pub const MIN_SIZE: u64 = 262_144
+pub const TARGET_SIZE: u64 = 2_097_152
+pub const MAX_SIZE: u64 = 16_777_216
+
+// DriftFS v1 format constants, frozen independently of the target CPU.
+// Entry b is le64(SHA256(ASCII("driftfs/gear/v1") || byte(b))[0..8]).
+priv const GEAR: [u64; 256] = [
+    0x979c4c94fea474c4, 0x41e0a89f25d429eb, 0x5c907b58653cae4b, 0xb22c65e23fc5b5f0,
+    0xcee89e9c5e0a6ad8, 0x765c84dbc7c0b20c, 0xd4810bfea06d594c, 0x57242fc30c24befa,
+    0xe604e508c9e28e2e, 0x607ac87bbd4125be, 0xc201633964351f20, 0x8a8f454c9e30124f,
+    0x64e065964bd28cc7, 0x34bc8e813d997f4f, 0x7a43c28d0d69b284, 0x3f8bece655376dd9,
+    0xcc95c48359dc3d8f, 0x07a51ece01c56f16, 0xe8428f810dc1385e, 0x4dfb5267ea7a63b8,
+    0x96d9c412bdc06a4b, 0x22055ab7f5897926, 0x6c6c9242f92b94dd, 0x51b7f5d289ca3bc3,
+    0x264a4246ff46b1b3, 0x60c6607c12ef3744, 0x12bf30da72192190, 0xd45b7ab299a2a7b1,
+    0xfe357fae9a8f9fb6, 0x2f3f967ca5e2da17, 0x20a42656aad4dc17, 0x3c8fd2801ce9bf5c,
+    0x0619b79ae4c1650b, 0x0ebd0822b9e97db6, 0x6dff7adfec98e546, 0xa573434d37e03c8a,
+    0x902093d01ebbf6e0, 0xf8632ed4ba33359f, 0x491d65dbc99c46cc, 0x390033b863d2409a,
+    0x9acebae8f9e29070, 0x09d9f2b75cc1ef7f, 0x6aefedb5b7e14015, 0x9513903d5e2d6c40,
+    0xb5e8374febec141a, 0x4c6f260cca8da8e2, 0x3aa59153abf8c672, 0xd71ac7c8cdb1cf98,
+    0xfa35f63a3ead8369, 0xa8244a54ea3e4363, 0xb0840d473f1b19a8, 0xdcb5110ae87daf67,
+    0x17604407edc1d34c, 0x63b7a85ea496a681, 0xe19a9d5d93d05e9e, 0x46ff0d89d180d2d4,
+    0xda1bc81f503cb91e, 0x41bbc294a33d1305, 0x5ce4fa8ae4d09d69, 0x6b644b6191100641,
+    0x5e49de76e39d6938, 0x3ddc65ec02c67c5c, 0x92b8e496381191f0, 0x2e6e797d55d604f4,
+    0x5a4c3f002175380a, 0x8ef12d8965afdab3, 0x562bd319fc8c752e, 0xe1fa9aef299fdee4,
+    0x00556d27e78fa873, 0xcfed53b1463ba39c, 0xeed45214cde4b01d, 0x8f9c77080eb5ca21,
+    0x89b586744f7ef418, 0x0e2f3a6d96cfea3c, 0xdfe732dd6942a7aa, 0xca6dd16b2f67a066,
+    0x7c5ff8451faa7a18, 0x7646238afa53d6c1, 0xb7a5382b2c3184c9, 0x67b8a0709ca2f3b9,
+    0xd320a220341b7442, 0x0de1d43cbdae869f, 0xc4feeeb7ee83a395, 0x14b10b5f5f9da288,
+    0xf53e93312121e905, 0x06a19d255a783808, 0xae213b6b02301e41, 0xffd8052d24590188,
+    0x430c66d4aa3df865, 0xd21d71397c50a616, 0x8f6a847301eda9d2, 0x7583fb67253fa69d,
+    0xe2c2bd577776a238, 0xc287d2e5c2ac80bf, 0x64fda458d404b3b3, 0xf3e25e454bcbb56b,
+    0xf6e574a255510d79, 0xa8eed63b60f2598d, 0x50c40b8e0aeef6fd, 0xa82eb39c680c680c,
+    0x641a8e3fdc6d0ba1, 0xf0ab130e07bca28f, 0x9dce295380589095, 0x0a7d96f448671cff,
+    0x3606397b5789f9cc, 0xadd60512f10f1f3b, 0x2c4a26ba032f0422, 0x3a4de602835c25a8,
+    0xd53bae0f744dc4de, 0x4a2e88ec2b1b4f0c, 0x7f33c254bd861c0e, 0x3a1b0828887b9f94,
+    0x38175e372b3e8082, 0x85ae626c67c514c2, 0xd9576b3db758838d, 0x5277fdb01c5b35c3,
+    0x1bcb0e35a19c275e, 0xdd6f7558f77b8dc7, 0xa85a8c991848de96, 0xb02408decd55c4da,
+    0x3f91d3b8b0b0b020, 0x4ad86d7a29a7b250, 0x1d511936103157d6, 0x1d5b4af2f2864583,
+    0x448e3c23c1e4c082, 0x67cbb998af9f7de0, 0xab4d86debf55e67e, 0x543f0bb26958d52c,
+    0x68e7ab29a85c88df, 0x0d6483851f6ebd51, 0xe4ffd482fdf85dc6, 0x4c8f71dc93e37571,
+    0x8a9b2a74ebec531d, 0x92c236557d4e2361, 0xf7161c46265293dd, 0x7ed6a6ff286fc1f7,
+    0x8dd4fd6209165df5, 0x6cef7453fade4363, 0xc2747a219737ee8e, 0xdbf691b69c6f04c6,
+    0x19b4cff02d51ed29, 0x4a22a0e40803c870, 0xa3075455759c3007, 0x062984126afd1fcf,
+    0x2aab87afd6c82099, 0x3ed1deb1efd8bc55, 0x67f688ae8a4958d5, 0xd0092d1c97e1434d,
+    0xf550a7a133b082ad, 0xe54e73a9bd1bbb7d, 0xfa021d2601e8d135, 0x10663a60b33eb22c,
+    0x45c75c2d8b688277, 0xaf7bc40b56b357f6, 0x88d9431967ed6b50, 0x0e100258ad2fc5f5,
+    0xf0c5c54516431c3e, 0xaa4425e4e3b5c153, 0x35261a3cd6e740c4, 0xd8a7e237296a0360,
+    0xb8ce71861a1ad0ad, 0xacbf066751f282f8, 0x14b952d3911389d3, 0x25211cb5f0f24959,
+    0xe221bd8939d37f0a, 0x6ea4a5789fa78031, 0x65b98148b168e003, 0x8b74248e32f8af98,
+    0x40613af90cb657e4, 0x894af07133718916, 0x97db61d6c3f86e86, 0xd590777540a2edb9,
+    0x47d6727f1c98dd20, 0xf02be67218cd0572, 0x26c55f4e0fcae976, 0x5b62ab1730a09741,
+    0xda476191bf9e9e69, 0x2c27f3fc93877568, 0xc2db340209e42b9f, 0xb0f1cf6723ea251f,
+    0x324d4d925a304f29, 0x43a4bfcec07e5f87, 0x64de568577940711, 0x8118c75c72ffccc9,
+    0xde43341e75617789, 0x80f8481674971ad1, 0xffe16e242400b950, 0x56e7d8b65fc5974b,
+    0x542dca4138b1eec3, 0x4bcf88417cda3c7e, 0x8c2b3daa5e88e3ca, 0xf09f49384a22c8b5,
+    0x6060458d8887c6c8, 0xce2139daaeae0563, 0x8be7bce273391dd0, 0xe4e4d190a489fd41,
+    0x0e056578d2fc3fe5, 0xc8af46a39099fa69, 0x22068d0b7254f99f, 0x7732ce82fa5efd7f,
+    0x834b56ef9c06cf5e, 0xc0fcb40b07a96617, 0xe18835f400d4342c, 0x064fa2602ac80b11,
+    0x9ddd6a573208bec9, 0x77f7b9416d59f7bc, 0xfb68bdba85e3128a, 0x46e7be5f91a35b71,
+    0x306d2a74fa9e0344, 0x502822a1634fbc33, 0xb38de0089047c837, 0x88cdbe95036a4046,
+    0x204fde1a8a84d813, 0x75b507a9d07a81ec, 0x3ae1e1ecc9dd11c8, 0x48bb12834edbe398,
+    0xd7e49ee8576dae02, 0xd2609f03b36c48b2, 0xd9e9b4cbe88a2f98, 0x10a0799997998553,
+    0x1ea20681d34726bc, 0x34aa77bde6c1b90d, 0x5f4ceef690837a36, 0x956a791118a17d09,
+    0xa458d32a1794e27d, 0xf760009e6af7d1af, 0xffe6cdfe80fa000f, 0xc17490182a1d531b,
+    0x72ba6c4ae2abbe1b, 0x85cedf5c224efdbc, 0xd80ceb9ada1153c0, 0x191c15b41774a63a,
+    0x5f1c6a1b6ba33655, 0x0b8339b18e649f0c, 0x586840672e74967f, 0x4d07d5473bc32111,
+    0x1ff64b45fa5a98aa, 0xc53550554ae6e0f8, 0xafa1591c081d9b28, 0xf3338b29428b70d9,
+    0x3ea663a670d2e0f6, 0x33867ed53963d0c4, 0x23cb436fd5db328f, 0x98958d43c2af17bb,
+    0x5e315e24c8089b4f, 0x562aec82ff77d289, 0xdd10ed6d1a530802, 0xa170f2b0d5d4b17a,
+    0x0cc52a530fa507cc, 0xfe9fd599eed3b695, 0xdc3a67b4376f56dc, 0xb12c028392a6b280,
+    0x752645b396d3bf53, 0x955b3c074752f78c, 0xcffb6254d27ee6c5, 0xc0a98d76e4a09ae7,
+]
+
+/// Return the first DriftFS v1 chunk's length. Pass MAX_SIZE bytes or the
+/// remainder of the file if shorter. An empty view returns zero. The Gear
+/// state locates boundaries only. Chunk identities use SHA-256 separately.
+@overflow(wrap)
+pub fn cut(data: [u8]) -> u64 {
+    let end = if data.len() < MAX_SIZE { data.len() } else { MAX_SIZE }
+    if end <= MIN_SIZE { return end }
+    let pivot = if end < TARGET_SIZE { end } else { TARGET_SIZE }
+    let h = 0u64
+
+    // Start with byte MIN_SIZE (one-based). The stricter early threshold
+    // reduces short chunks. Carry the rolling state across the pivot.
+    for i in (MIN_SIZE - 1)..pivot {
+        h = (h << 1) + GEAR[data[i].to_u64()]
+        if h >> 42 == 0 { return i + 1 }
+    }
+    for i in pivot..end {
+        h = (h << 1) + GEAR[data[i].to_u64()]
+        if h >> 45 == 0 { return i + 1 }
+    }
+    end
+}

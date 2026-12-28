@@ -1,0 +1,166 @@
+namespace drift
+
+priv const FRAME_BYTES: u64 = 131_072
+priv const PACK_BYTES: u64 = 4_194_304
+
+priv fn digest(bytes: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+priv fn bad(reason: str) -> format.Invalid {
+    format.Invalid { reason: reason.clone() }
+}
+
+priv fn obj_key(kind: str, id: str) -> str fails { format.Invalid } {
+    format.check_id(id)?
+    "$kind/${id[0..2]}/$id"
+}
+
+pub struct Session {
+    client: store.Client
+    root: str
+    cache: str
+    gets: u64 = 0
+    read_bytes: u64 = 0
+    puts: u64 = 0
+    sent_bytes: u64 = 0
+    hits: u64 = 0
+}
+
+pub fn Session.head(mut s: Session, branch: str) -> str needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    let id = store.head(mut s.client, branch)?
+    if !id.is_empty() {
+        format.check_id(id)?
+        s.gets += 1
+        s.read_bytes += 64
+    }
+    id
+}
+
+pub fn Session.resolve(mut s: Session, revision: str) -> str needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    if revision.len() == 64 && std.enc.is_lower_hex(revision) { return revision.clone() }
+    let id = s.head(revision)?
+    if id.is_empty() { fail bad("no such branch: $revision") }
+    id
+}
+
+pub fn Session.advance(mut s: Session, branch: str, expected: str, id: str) needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    format.check_id(id)?
+    store.cas(mut s.client, branch, expected, id)?
+    s.puts += 1
+    s.sent_bytes += 64
+}
+
+pub fn Session.put(mut s: Session, kind: str, id: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Process }
+    fails { format.Invalid, store.Problem } {
+    store.put(mut s.client, obj_key(kind, id)?, bytes)?
+    s.puts += 1
+    s.sent_bytes += bytes.len()
+}
+
+// The private cache holds only immutable, verified bytes. It never holds a branch.
+pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    format.check_id(id)?
+    let path = "${s.cache}/$id"
+    if !s.cache.is_empty() && std.sys.Fs.exists(path)? {
+        let saved = std.sys.Fs.read(path)?
+        if digest(saved) == id && (length == 0 || saved.len() == length) {
+            s.hits += 1
+            return saved
+        }
+    }
+    let bytes = if length == 0 {
+        store.get(mut s.client, key)?
+    } else {
+        store.range(mut s.client, key, offset, length)?
+    }
+    s.gets += 1
+    s.read_bytes += bytes.len()
+    if digest(bytes) != id || (length != 0 && bytes.len() != length) {
+        fail bad("corrupt object or unexpected length: $key")
+    }
+    if !s.cache.is_empty() {
+        std.sys.Fs.write_atomic(path, bytes)?
+    }
+    bytes
+}
+
+pub fn Session.blob(mut s: Session, kind: str, id: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    s.fetch(obj_key(kind, id)?, id, 0, 0)?
+}
+
+pub fn Session.commit(mut s: Session, id: str) -> format.Commit needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    format.decode_commit(s.blob("commits", id)?)?
+}
+
+pub fn Session.load_page(mut s: Session, c: format.Commit, i: u64) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let bytes = s.blob("pages", c.pages[i].id)?
+    let rows = format.decode_page(bytes)?
+    if rows.is_empty() || rows[0].path != c.pages[i].first {
+        fail bad("page boundary mismatch")
+    }
+    if i+1 < c.pages.len() && rows[rows.len()-1].path >= c.pages[i+1].first {
+        fail bad("overlapping metadata pages")
+    }
+    rows
+}
+
+priv fn validate_tree(rows: [format.Entry]) fails { format.Invalid } {
+    if rows.is_empty() || rows[0].path != "" || rows[0].kind != "dir" {
+        fail bad("missing root directory")
+    }
+    let dirs: Set<str> = Set.new()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        format.check_entry(row)?
+        if i > 0 {
+            if row.path <= rows[i-1].path { fail bad("duplicate or unsorted path") }
+            let end = std.text.rfind(row.path, "/") ?? 0
+            if !dirs.contains(row.path[0..end]) { fail bad("missing parent: ${row.path}") }
+        }
+        if row.kind == "dir" { dirs.insert(row.path.clone()) }
+    }
+}
+
+pub fn Session.tree(mut s: Session, c: format.Commit) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, format.Invalid, store.Problem } {
+    let rows: Vec<format.Entry> = []
+    for i in 0..c.pages.len() { rows.append_move(s.load_page(c, i)?) }
+    validate_tree(rows)?
+    rows
+}
+
+priv fn page_for(c: format.Commit, path: str) -> u64 fails {format.Invalid} {
+    format.check_path(path)?
+    let lo: u64 = 0
+    let hi = c.pages.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if c.pages[mid].first <= path { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { fail bad("missing root page") }
+    lo - 1
+}
+
+priv fn file_index(rows: [format.Entry], path: str) -> u64 fails {format.Invalid} {
+    for i in 0..rows.len() {
+        if rows[i].path == path { return i }
+    }
+    fail bad("no such path: $path")
+}
+
+test "SHA-256 v1 identity" {
+    assert digest("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+
+pub fn Session.has_pack(s:Session,id:str) -> bool needs {std.sys.Fs} fails {std.sys.IoError} {
+    !s.cache.is_empty() && std.sys.Fs.exists(std.path.join(s.cache,id))?
+}

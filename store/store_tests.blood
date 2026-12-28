@@ -1,0 +1,73 @@
+namespace drift.store
+
+test "immutable object, exact ranges, root creation and reference CAS" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("drift")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = std.path.join(tmp.path(), "inner/root")
+        let c = connect(root)?
+        defer close(move c)
+        let a = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let b = "123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
+        assert head(mut c, "main")? == ""
+        put(mut c, "packs/fe/box", "hello")?
+        put(mut c, "packs/fe/box", "hello")?
+        assert (try put(mut c, "packs/fe/box", "other")).is_err()
+        assert std.bytes.eq(get(mut c, "packs/fe/box")?, "hello")
+        assert std.bytes.eq(range(mut c, "packs/fe/box", 1, 2)?, "el")
+        assert range(mut c, "packs/fe/box", 5, 0)?.is_empty()
+        assert (try range(mut c, "packs/fe/box", 5, 1)).is_err()
+        cas(mut c, "main", "", a)?
+        assert head(mut c, "main")? == a
+        assert (try cas(mut c, "main", "", b)).is_err()
+        cas(mut c, "main", a, b)?
+        assert (try cas(mut c, "main", a, a)).is_err()
+        assert head(mut c, "main")? == b
+        assert std.sys.Fs.read_text(std.path.join(root,"refs/main"))? == b
+    }
+}
+
+test "reject illegal keys, branch names, symlinks and invalid references" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("drift")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let c = connect(root)?
+        defer close(move c)
+        for bad in ["", "../x", "a//x", "/a", ".", "..", "a/../b", "x/", "refs/main"] {
+            assert (try put(mut c, bad, "bad")).is_err()
+        }
+        assert (try cas(mut c, "main", "", "not a commit")).is_err()
+        assert (try head(mut c, "../main")).is_err()
+        std.sys.Fs.symlink(".", std.path.join(root, "dir"))?
+        assert (try put(mut c, "dir/a", "bad")).is_err()
+        put(mut c, "safe", "ok")?
+        std.sys.Fs.symlink("safe", std.path.join(root, "link"))?
+        assert (try get(mut c, "link")).is_err()
+        assert (try get(mut c, "dir/safe")).is_err()
+        assert (try put(mut c, "link", "bad")).is_err()
+        assert std.bytes.eq(get(mut c, "safe")?, "ok")
+    }
+}
+
+test "missing objects and malformed heads have different outcomes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("drift")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let c = connect(root)?
+        defer close(move c)
+        let absent = try get(mut c, "packs/fe/box")
+        assert absent is .Err(Problem { reason: "missing" })
+        std.sys.Fs.create_dir_mode(std.path.join(root, "refs"), 448)?
+        let path = std.path.join(root, "refs/main")
+        std.sys.write_text(path, "invalid")?
+        assert (try head(mut c, "main")).is_err()
+        let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        assert (try cas(mut c, "main", "", id)).is_err()
+        assert std.sys.Fs.read_text(path)? == "invalid"
+        std.sys.write_text(path, id)?
+        let stale = try cas(mut c, "main", "", id)
+        assert stale is .Err(Problem { reason: "conflict" })
+    }
+}
