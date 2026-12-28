@@ -221,31 +221,36 @@ final class Companion: @unchecked Sendable {
     }
 
     static func isDriveShortcut(_ url: URL) -> Bool {
-        let expected = sidebar.appendingPathComponent("Connect to Astra FS.astradrive", isDirectory: false)
-        guard url.isFileURL, url.baseURL == nil, url.absoluteString.utf8.elementsEqual(expected.absoluteString.utf8)
+        let name = "Connect to Astra FS.astradrive"
+        let action = sidebar.appendingPathComponent("Files", isDirectory: true).appendingPathComponent(name, isDirectory: false)
+        let old = sidebar.appendingPathComponent(name, isDirectory: false)
+        guard url.isFileURL, url.baseURL == nil,
+              [action, old].contains(where: { url.absoluteString.utf8.elementsEqual($0.absoluteString.utf8) })
         else { return false }
-        let fd = open(expected.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         let bytes = Data(#"{"action":"connect","v":1}"#.utf8)
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
+        var volume = statfs()
+        guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
+              fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
               info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 == 0o600,
               info.st_size == bytes.count else { return false }
         return (try? file.read(upToCount: bytes.count + 1)) == bytes
     }
 
-    func prepareSidebar() async throws -> URL {
+    func prepareSidebar(native: Bool = false) async throws -> URL {
         guard let finder = Self.finder else { throw AstraError("No Finder helper is installed.") }
         struct Folder: Decodable { let path: String }
         do {
-            let data = try await start(finder, ["--prepare-sidebar"])
+            let data = try await start(finder, [native ? "--prepare-drive" : "--prepare-sidebar"])
             let folder = try JSONDecoder().decode(Folder.self, from: data)
             let expected = Self.sidebar
             guard folder.path == expected.path else { throw AstraError("Unexpected Finder folder.") }
             return expected
         } catch {
-            throw AstraError("Astra FS could not prepare its private Finder shortcut. Check ~/.astra-fs/Sidebar/Astra FS for unexpected items.")
+            throw AstraError("Astra FS could not prepare the Finder drive. Wait for any earlier drive to eject. Keep only the Files folder in the Astra FS Favorite and move any unsynced files to a safe location.")
         }
     }
 
@@ -255,7 +260,8 @@ final class Companion: @unchecked Sendable {
               let python = await Self.supportedPython() else {
             throw AstraError("The Finder drive needs the full app and Python 3.10+ with SQLite from python.org or Homebrew.")
         }
-        let folder = try await Companion(local: false).prepareSidebar()
+        let favorite = try await Companion(local: false).prepareSidebar(native: true)
+        let folder = favorite.appendingPathComponent("Files", isDirectory: true)
         var arguments = ["-IB", script.path, "--origin", origin.url.absoluteString, "--ref", ref]
         if personal { arguments.append("--personal") }
         let data = try await start(python, arguments, token: origin.token)
@@ -268,7 +274,8 @@ final class Companion: @unchecked Sendable {
 
     private func decodeDrive(_ line: Data, ref: String) throws -> DriveStatus {
         let state = try JSONDecoder().decode(DriveStatus.self, from: line)
-        guard state.path == Self.sidebar.path, state.ref == ref, validID(state.commit),
+        guard state.path == Self.sidebar.appendingPathComponent("Files", isDirectory: true).path,
+              state.ref == ref, validID(state.commit),
               !validID(ref) || (ref == state.commit && !state.writable),
               state.pending >= 0, state.conflicts >= 0, state.received >= 0 else {
             throw AstraError("Unexpected Finder drive status.")

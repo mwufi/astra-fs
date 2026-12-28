@@ -1,15 +1,17 @@
 # Astra FS in Finder
 
-Astra FS 0.6 mounts a branch as a volume named **Astra FS**. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
+Astra FS 0.6 mounts a branch inside **Astra FS → Files** in Finder. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
 
 ## Connect and pin
 
 1. [Install the full Mac build](MAC-BUILD.md) and Python 3.10 or later with SQLite. Open a local workspace or connect to the same gateway and branch as an agent.
 2. Choose **Finder drive…**. Confirm the workspace and write access. Choose **Pin in Finder…** to select the persistent location, then **Control–Command–T** to add it under Favorites. For local workspaces you can enable **Mount automatically when I open this local workspace**.
-3. Choose **Open in Finder**. The live files appear directly inside the volume. When disconnected, the underlying folder contains a reconnect action. Keep your own files out of this folder until connected. The app refuses to cover unexpected items.
+3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS → Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
 4. Save a file and wait for **Synced**. A [folder sync agent](SYNC.md) receives changes on its next pass. The Mac polls for other clients’ updates. Close files before changing branches, viewing a different revision or ejecting. Choose **Eject Astra FS** to disconnect the drive. Your Favorite stays in place.
 
-The stable directory is `~/.astra-fs/Sidebar/Astra FS`. The desktop suppresses the duplicate server entry under Locations. The [Favorite](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) still opens the native volume. No administrator permission, kernel extension or system-wide NFS service is required.
+The [Favorite](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) points at the local directory `~/.astra-fs/Sidebar/Astra FS`. The drive mounts on the `Files` child. Keeping the parent on the Mac’s disk preserves its bookmark across reconnects. The mount uses `nobrowse` to suppress a duplicate server entry under Locations. No administrator permission, kernel extension or system-wide NFS service is required.
+
+If you pinned an earlier build while its volume was online and the Favorite stops resolving, remove the old Favorite from the sidebar and repeat step 2. Do this after the old volume finishes ejecting. Removing a sidebar item leaves the files in place.
 
 ## What persists
 
@@ -46,6 +48,7 @@ python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_nfs.py --mount
 python3 -IB mac/Drive/test_mounted.py --mount
 python3 -IB mac/Drive/test_drive.py --mount
+python3 -IB mac/Drive/test_drive.py --mount --home-mount
 python3 -IB mac/Drive/test_seek.py --mount
 ```
 

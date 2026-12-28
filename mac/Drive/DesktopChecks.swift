@@ -1,5 +1,6 @@
 // A headless app entry point for the isolated drive and gateway fixture.
 import Foundation
+import UniformTypeIdentifiers
 
 @main
 struct DriveChecks {
@@ -26,6 +27,45 @@ struct DriveChecks {
         guard workspace.connected, let before = workspace.tree?.commit else {
             throw AstraError("Test connection failed.")
         }
+        // A Favorite created offline should keep resolving to ordinary files
+        // while its child is mounted and after a full reconnect.
+        let favorite = try await Companion(local: false).prepareSidebar()
+        let creation: [URL.BookmarkCreationOptions] = [
+            [], [.minimalBookmark], [.suitableForBookmarkFile], [.withoutImplicitSecurityScope]
+        ]
+        let resolution: [URL.BookmarkResolutionOptions] = [[.withoutUI, .withoutMounting], [.withoutUI]]
+        let bookmarks = try creation.map { try favorite.bookmarkData(options: $0) }
+        let reconnect = "Connect to Astra FS.astradrive"
+        let legacy = favorite.appendingPathComponent(reconnect)
+        guard Companion.isDriveShortcut(legacy),
+              try await Companion(local: false).prepareSidebar(native: true) == favorite,
+              !FileManager.default.fileExists(atPath: legacy.path) else {
+            throw AstraError("Could not migrate an existing Finder Favorite.")
+        }
+
+        func resolveFavorite() throws -> URL {
+            for bookmark in bookmarks {
+                for options in resolution {
+                    var stale = false
+                    let url = try URL(resolvingBookmarkData: bookmark, options: options,
+                                      relativeTo: nil, bookmarkDataIsStale: &stale)
+                    guard !stale, url.isFileURL, url.path == favorite.path else {
+                        throw AstraError("The Finder bookmark went stale or moved.")
+                    }
+                }
+            }
+            let visible = try FileManager.default.contentsOfDirectory(
+                at: favorite, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+            )
+            guard visible.map({ $0.lastPathComponent }) == ["Files"],
+                  try visible[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                throw AstraError("The Favorite should have exactly one visible Files folder.")
+            }
+            return visible[0]
+        }
+        guard try Companion.isDriveShortcut(resolveFavorite().appendingPathComponent(reconnect)) else {
+            throw AstraError("The offline Favorite did not expose the reconnect action.")
+        }
         let point = try await workspace.attachDrive()
         guard workspace.drive?.writable == true, workspace.drive?.ref == "main" else {
             throw AstraError("Missing live branch.")
@@ -47,7 +87,14 @@ struct DriveChecks {
         }
         // Simulate an editor keeping a live file open across a quit request.
         // A busy volume must keep serving its client, then detach after close.
-        let editor = try FileHandle(forReadingFrom: point.appendingPathComponent("Scenes/final.txt"))
+        let item = try resolveFavorite().appendingPathComponent("Scenes/final.txt")
+        let info = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey,
+                                                     .nameKey, .contentTypeKey, .fileSizeKey])
+        guard info.name == "final.txt", info.isRegularFile == true, info.isSymbolicLink == false,
+              info.contentType?.conforms(to: .plainText) == true, info.fileSize == 10 else {
+            throw AstraError("Expected an ordinary ten-byte text document under the Favorite.")
+        }
+        let editor = try FileHandle(forReadingFrom: item)
         guard !(await workspace.unmount()), workspace.drive?.busy == true,
               workspace.drive?.disconnecting == true, workspace.mounted == point,
               workspace.error?.contains("Close files") == true,
@@ -60,7 +107,10 @@ struct DriveChecks {
         try await waitFor(workspace, "Closing the file did not finish the pending eject.") {
             workspace.mounted == nil && workspace.drive == nil
         }
-        guard try await workspace.attachDrive() == point else {
+        guard try Companion.isDriveShortcut(resolveFavorite().appendingPathComponent(reconnect)),
+              try await workspace.attachDrive() == point,
+              try Data(contentsOf: resolveFavorite().appendingPathComponent("Scenes/final.txt")) ==
+                Data("from agent".utf8) else {
             throw AstraError("Eject changed the Finder Favorite location.")
         }
         await workspace.changeBranch(commit: before)

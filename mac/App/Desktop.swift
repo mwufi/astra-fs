@@ -432,7 +432,7 @@ struct FinderDriveForm: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Label("Keep Astra FS in Favorites", systemImage: "sidebar.left").font(.headline)
-                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T) with Astra FS selected. Open the drive from Favorites, even after you reconnect.")
+                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T). Open Astra FS → Files in Favorites. Save inside Files to sync.")
                     .fixedSize(horizontal: false, vertical: true)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))

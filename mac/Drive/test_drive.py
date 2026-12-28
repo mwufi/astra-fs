@@ -26,6 +26,9 @@ from test_workspace_api import gateway
 MOUNT = "--mount" in sys.argv
 if MOUNT:
     sys.argv.remove("--mount")
+HOME_MOUNT = "--home-mount" in sys.argv
+if HOME_MOUNT:
+    sys.argv.remove("--home-mount")
 
 
 def eventually(check, seconds=15):
@@ -54,8 +57,11 @@ class Desktop(unittest.TestCase):
     @contextlib.contextmanager
     def scratch(self):
         # Never walk a failed mount while cleaning up the fixture.
-        scratch = Path(tempfile.mkdtemp(prefix="astra-drive-", dir="/private/tmp")).resolve()
-        point = scratch / ".astra-fs/Sidebar/Astra FS"
+        if HOME_MOUNT:
+            scratch = Path(tempfile.mkdtemp(prefix=".astra-mount-", dir=Path.home())).resolve()
+        else:
+            scratch = Path(tempfile.mkdtemp(prefix="astra-drive-", dir="/private/tmp")).resolve()
+        point = scratch / ".astra-fs/Sidebar/Astra FS/Files"
         try:
             yield scratch, point
         finally:
@@ -64,8 +70,8 @@ class Desktop(unittest.TestCase):
 
     def test_unsafe_drive_and_mixed_workspace(self):
         with self.scratch() as (_, point):
-            root = point.parent.parent
-            for path in (root, point.parent, point):
+            root = point.parents[2]
+            for path in (root, point.parents[1], point.parent, point):
                 path.mkdir(mode=0o700)
             marker = point / drive.SHORTCUT
             marker.write_bytes(drive.MARKER)
@@ -74,6 +80,11 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(location, point)
                 with self.assertRaises(OSError), drive.sidebar(root):
                     self.fail("Duplicate drive acquired a lease")
+            outside = point.parent / "outside the drive"
+            outside.touch()
+            with self.assertRaises(PermissionError), drive.sidebar(root):
+                self.fail("Unexpected item in the Favorite")
+            outside.unlink()
             extra = point / "my existing files"
             extra.touch()
             with self.assertRaises(PermissionError), drive.sidebar(root):
@@ -123,6 +134,8 @@ class Desktop(unittest.TestCase):
                     try:
                         self.assertEqual(json.loads(receive(process)), {"point": str(point)})
                         self.assertEqual(nfs._mountinfo(point).fstype, b"nfs")
+                        self.assertNotEqual(nfs._mountinfo(point).flags & 0x100000, 0)
+                        self.assertIsNone(nfs._mountinfo(point.parent))
                         self.assertEqual(list(point.iterdir()), [])
                         self.cross_machine(folder, point, address)
                         self.assertEqual(receive(process), b"updated")

@@ -368,10 +368,12 @@ final class Workspace: ObservableObject {
         defer { busy = nil }
         do {
             let mount: URL
-            if pin && mounted == nil {
-                // Pin the stable, local directory. It is still present when
-                // the volume is ejected and keeps its bookmark across mounts.
-                mount = try await Companion(local: false).prepareSidebar()
+            if pin {
+                if let mounted {
+                    mount = mounted.deletingLastPathComponent()
+                } else {
+                    mount = try await Companion(local: false).prepareSidebar(native: true)
+                }
             } else {
                 mount = try await attachDrive()
             }
@@ -476,7 +478,7 @@ final class Workspace: ObservableObject {
         }
         guard !bridge.process.isRunning else {
             if drive?.ejecting == true {
-                error = "macOS is still ejecting Astra FS. Close any documents, previews and Finder windows on the drive. Astra FS will stay open until ejection finishes."
+                error = "macOS is still ejecting Astra FS. Close documents, previews and Finder windows on the drive. Leave Astra FS open until ejection finishes."
             } else {
                 error = "Astra FS is still finishing saves. Try again in a moment."
             }

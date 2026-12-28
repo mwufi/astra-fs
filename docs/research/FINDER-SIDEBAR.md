@@ -1,6 +1,10 @@
 # Keep Astra FS in the Finder sidebar
 
-**Historical design for the [WebDAV helper](../FINDER-WEBDAV.md)**. The [live Finder drive](../FINDER.md) now mounts directly on the persistent directory. Keep one private local folder named **Astra FS**. The user adds that folder to Finder Favorites once. Each connected session puts a read-only **Drive** inside it. The Favorite can still open the local folder when the app is closed. Access to remote files requires a connected session.
+The [live Finder drive](../FINDER.md) mounts inside **Astra FS → Files**. Finder bookmarks the local parent. [Qualification](../RESULTS.md#desktop-and-production-limits) includes resolving that bookmark before, during and after an active mount.
+
+## Historical design for the [WebDAV helper](../FINDER-WEBDAV.md)
+
+Keep one private local folder named **Astra FS**. The user adds that folder to Finder Favorites once. Each connected session puts a read-only **Drive** inside it. The Favorite can still open the local folder when the app is closed. Access to remote files requires a connected session.
 
 Apple describes [Finder sidebar items](https://support.apple.com/guide/mac-help/mchl83c9e8b8/mac) as aliases. A temporary mount directory disappears on eject, and the WebDAV port and password change with each session. Keep the local folder itself in place across eject, snapshot changes, app updates and logout. Finder controls whether the alias remains visible. Persistence across OS restarts needs a real login test on each supported release.
 

@@ -15,6 +15,7 @@ final class Sidebar {
 
     let url: URL
     private let directory: Int32
+    private var parentLease: FileHandle?
     private static let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
     private static let marker = "dev.astrafs.finder.slot"
     private static let shortcut = "Connect to Astra FS.astradrive"
@@ -34,7 +35,7 @@ final class Sidebar {
         return info
     }
 
-    init() throws {
+    init(lockParent: Bool = false) throws {
         #if ASTRA_FINDER_TEST
         // The desktop forwards NSHomeDirectory(), which can shorten /private/tmp
         // to /tmp. Never fall back to the real user home in a test build.
@@ -63,6 +64,14 @@ final class Sidebar {
         _ = try Self.privateDirectory(fd)
         #endif
         for component in [".astra-fs", "Sidebar", "Astra FS"] {
+            if lockParent && component == "Astra FS" {
+                // Cooperate with the Python helper before looking up a path
+                // that may still be covered by a previous drive.
+                let lease = dup(fd)
+                guard lease >= 0 else { throw FinderError.sidebar }
+                parentLease = FileHandle(fileDescriptor: lease, closeOnDealloc: true)
+                guard flock(lease, LOCK_EX | LOCK_NB) == 0 else { throw FinderError.sidebar }
+            }
             guard mkdirat(fd, component, 0o700) == 0 || errno == EEXIST else { throw FinderError.sidebar }
             let child = openat(fd, component, Self.flags)
             guard child >= 0 else { throw FinderError.sidebar }
@@ -79,6 +88,11 @@ final class Sidebar {
         url = URL(fileURLWithPath: path, isDirectory: true)
         directory = fd
         fd = -1
+    }
+
+    private init(url: URL, directory: Int32) {
+        self.url = url
+        self.directory = directory
     }
 
     deinit { close(directory) }
@@ -128,8 +142,43 @@ final class Sidebar {
               named.st_dev == info.st_dev, named.st_ino == info.st_ino else { throw FinderError.sidebar }
     }
 
+    // The APFS directory bookmarked by Finder must always resolve. Mount
+    // directly over the child so the offline action disappears when online.
+    static func prepareDrive(active: (String) throws -> Bool) throws -> URL {
+        let favorite = try Sidebar(lockParent: true)
+        defer { favorite.parentLease = nil }
+        let name = "Files"
+        let point = favorite.url.appendingPathComponent(name, isDirectory: true)
+        guard try !active(favorite.url.path), try !active(point.path) else { throw FinderError.sidebar }
+        let old = try favorite.inspect(allowFiles: true)
+        if old { try favorite.verifyShortcut() }
+        let parent = favorite.directory
+        guard mkdirat(parent, name, 0o700) == 0 || errno == EEXIST else { throw FinderError.sidebar }
+        let fd = openat(parent, name, Self.flags)
+        guard fd >= 0 else { throw FinderError.sidebar }
+        let files = Sidebar(url: point, directory: fd)
+        guard try privateDirectory(fd).st_dev == privateDirectory(parent).st_dev else {
+            throw FinderError.sidebar
+        }
+        let found = try files.inspect()
+        if old {
+            // Migrate only the verified action. Never replace a local item.
+            guard !found, renameatx_np(parent, shortcut, fd, shortcut, UInt32(RENAME_EXCL)) == 0,
+                  fsync(fd) == 0, fsync(parent) == 0 else { throw FinderError.sidebar }
+        } else if !found {
+            try files.publishShortcut()
+        }
+        try files.verifyShortcut()
+        return favorite.url
+    }
+
+    func prepare(active: @escaping (String) throws -> Bool) throws {
+        if try !inspect(legacy: active) { try publishShortcut() }
+        try verifyShortcut()
+    }
+
     // Offer Finder only our shortcut, active volumes and optional Finder metadata.
-    func prepare(active: (String) throws -> Bool) throws {
+    private func inspect(allowFiles: Bool = false, legacy: ((String) throws -> Bool)? = nil) throws -> Bool {
         let copy = dup(directory)
         guard copy >= 0 else { throw FinderError.sidebar }
         guard let stream = fdopendir(copy) else {
@@ -148,6 +197,7 @@ final class Sidebar {
                 String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
             }
             if name == "." || name == ".." { continue }
+            if allowFiles && name == "Files" { continue }
             if name.utf8.elementsEqual(Self.shortcut.utf8) {
                 found = true
                 continue
@@ -159,7 +209,7 @@ final class Sidebar {
                       info.st_nlink == 1, info.st_mode & 0o022 == 0 else { throw FinderError.sidebar }
                 continue
             }
-            guard name.hasPrefix("Drive-"),
+            guard let active = legacy, name.hasPrefix("Drive-"),
                   let id = UUID(uuidString: String(name.dropFirst(6))),
                   name == "Drive-" + id.uuidString else {
                 throw FinderError.sidebar
@@ -168,8 +218,7 @@ final class Sidebar {
                 try recover(name)
             }
         }
-        if !found { try publishShortcut() }
-        try verifyShortcut()
+        return found
     }
 
     private func lock(_ name: String) throws -> Slot {

@@ -36,14 +36,18 @@ MARKER = b'{"action":"connect","v":1}'
 def sidebar(root):
     """Only cover an owned, empty shortcut folder. Never hide a user's files."""
     parent = root / "Sidebar"
-    point = parent / NAME
+    favorite = parent / NAME
+    point = favorite / "Files"
     _private_dir(root)
     _private_dir(parent)
     fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW_ANY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if _mountinfo(point) is not None:
+        if _mountinfo(favorite) is not None or _mountinfo(point) is not None:
             raise OSError(errno.EBUSY, "A drive is connected")
+        _private_dir(favorite)
+        if set(os.listdir(favorite)) - {"Files", ".DS_Store"}:
+            raise PermissionError("Unexpected item outside the Files volume")
         _private_dir(point)
         names = set(os.listdir(point))
         if SHORTCUT not in names or names - {SHORTCUT, ".DS_Store"}:

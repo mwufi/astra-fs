@@ -627,7 +627,7 @@ def _private_dir(path):
 class Volume:
     """One unprivileged native mount. The app owns the underlying directory.
 
-    Default to a directly pinned desktop path. Darwin unconditionally
+    Default to a volume inside a pinned desktop folder. Darwin unconditionally
     uses "<socket>:/export" as the AF_LOCAL source, which Finder can mislabel
     as "<" under Locations. MNT_DONTBROWSE suppresses that duplicate entry.
     """

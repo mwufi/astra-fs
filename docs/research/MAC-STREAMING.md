@@ -1,6 +1,6 @@
 # From an agent’s render to a single frame on macOS
 
-**Decision.** Use content-addressed snapshots backed by a directory or object storage. Let workers work by path and commit, let Finder browse links, and let a native player decide which byte ranges decode a frame. Generate an optional second encode where the movie was rendered. A server never needs the Mac’s filesystem, and a worker never needs bucket credentials.
+**Decision.** Use content-addressed snapshots backed by a directory or object storage. Let workers work by path and commit, let Finder open ordinary files, and let a native player decide which byte ranges decode a frame. Generate an optional second encode where the movie was rendered. A server never needs the Mac’s filesystem, and a worker never needs bucket credentials.
 
 ## What each layer can guarantee
 
@@ -14,7 +14,7 @@
 
 ### Finder and direct viewing
 
-The [live Finder drive](../FINDER.md) now exposes original files over a private local NFS socket. The earlier [Finder bridge](../FINDER-WEBDAV.md) mounts one read-only version using macOS WebDAV on loopback. In the desktop app, movies and files over 8 MiB become short documents. The open handler resolves only a valid generated path under the active mount. It does not read an arbitrary document or make connections specified in it. This prevents Finder from fetching the underlying large movie merely to inspect its thumbnail. It does not make the entire volume safe from small-file hydration. Other desktop apps can still download ordinary small files they open.
+The [live Finder drive](../FINDER.md) now exposes original files over a private local NFS socket. A mounted movie has its original extension and size. An editor can request any range. The earlier [Finder bridge](../FINDER-WEBDAV.md) mounted one read-only version using macOS WebDAV on loopback. In that legacy implementation, movies and files over 8 MiB became short documents. The open handler resolves only a valid generated path under the active mount. It does not read an arbitrary document or make connections specified in it. This prevents Finder from fetching the underlying large movie merely to inspect its thumbnail. It does not make the entire volume safe from small-file hydration. Other desktop apps can still download ordinary small files they open.
 
 The [player](../PLAYBACK.md) passes a private URL to AVFoundation. Its loader supplies the known length, byte-range support and [on-demand availability](https://developer.apple.com/documentation/avfoundation/avassetresourceloadingcontentinformationrequest/isentirelengthavailableondemand). In a paused-open control with that last flag disabled, AVPlayer fetched the entire 13.8 MB fixture. A small forward-buffer preference alone was insufficient. The shipping loader rejects a whole-file response, redirect, changed commit, missing or weak validator, missing checksum, mismatched byte count or bad digest before delivering that range to the decoder.
 

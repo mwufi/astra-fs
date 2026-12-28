@@ -9,6 +9,11 @@ struct FinderHelper {
         let parent = getppid()
         do {
             let args = CommandLine.arguments
+            if args.count == 2, args[1] == "--prepare-drive" {
+                let favorite = try Sidebar.prepareDrive { try mountFlags($0) != nil }
+                try report(["path": favorite.path])
+                return
+            }
             if args.count == 2, args[1] == "--prepare-sidebar" {
                 let sidebar = try Sidebar()
                 try sidebar.prepare { try mountFlags($0) != nil }

@@ -3,6 +3,7 @@
 import base64
 import concurrent.futures
 import contextlib
+import fcntl
 import hashlib
 import http.client
 import http.server
@@ -207,6 +208,64 @@ class FinderTests(unittest.TestCase):
         self.assertEqual(list(self.sidebar.iterdir()), [self.shortcut])
         self.assertEqual(list(self.sidebar.parent.iterdir()), [self.sidebar])
         self.assertFalse(self.trees)
+
+    def native(self, *, valid=True):
+        result = subprocess.run([self.out / "astra-finder", "--prepare-drive"], env=self.env,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
+        if valid:
+            self.assertEqual(json.loads(result.stdout), {"path": str(self.sidebar)})
+        else:
+            self.assertFalse(result.stdout)
+            self.assertNotIn(str(self.scratch).encode(), result.stderr)
+
+    def test_native_favorite_fresh_and_repeated(self):
+        self.native()
+        point = self.sidebar / "Files"
+        marker = point / self.shortcut.name
+        self.addCleanup(point.rmdir)
+        self.addCleanup(marker.unlink)
+        self.assertEqual(list(self.sidebar.iterdir()), [point])
+        self.assertEqual(point.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(marker.read_bytes(), CONNECT)
+        before = [p.stat().st_ino for p in (self.sidebar, point, marker)]
+        self.native()
+        self.assertEqual(before, [p.stat().st_ino for p in (self.sidebar, point, marker)])
+        lease = os.open(self.sidebar.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.native(valid=False)
+        finally:
+            os.close(lease)
+        self.native()
+
+    def test_native_favorite_migrates_only_its_own_action(self):
+        inode = self.prepare()
+        point = self.sidebar / "Files"
+        outside = self.scratch / "outside"
+        outside.mkdir()
+        self.addCleanup(outside.rmdir)
+        point.symlink_to(outside)
+        self.native(valid=False)
+        self.assertEqual(list(outside.iterdir()), [])
+        point.unlink()
+        point.mkdir(mode=0o700)
+        self.addCleanup(point.rmdir)
+        foreign = point / "unpublished"
+        foreign.write_bytes(b"keep")
+        self.native(valid=False)
+        self.assertEqual(foreign.read_bytes(), b"keep")
+        foreign.unlink()
+        marker = point / self.shortcut.name
+        marker.write_bytes(b"not a reconnect action")
+        self.addCleanup(marker.unlink)
+        self.native(valid=False)
+        self.assertEqual(marker.read_bytes(), b"not a reconnect action")
+        self.assertEqual(self.shortcut.stat().st_ino, inode)
+        marker.unlink()
+        self.native()
+        self.assertEqual(marker.stat().st_ino, inode)
+        self.assertFalse(self.shortcut.exists())
 
     def test_untrusted_shortcut(self):
         self.prepare()

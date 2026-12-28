@@ -56,7 +56,7 @@ The demo forks a tiny C project, edits one header and checks that the original b
 
 With Python and a C compiler, run `python3 scripts/agents_demo.py ./drift --agents 8` for a complete local coordination exercise. It forks sparse workspaces, publishes independent batches, compares concurrent merges with a single group publication, restores the accepted tree and runs the compiled program. Try 64 workspaces to exercise contention.
 
-The [sparse task example](docs/TASKS.md) combines a checkout budget, declared inputs, a stale proposal, compilation and an offline restore. The [0.5 Linux package](docs/TEST-LAB.md#package-a-verified-linux-build) includes those tools, the multi-frame Blender example and the exact sources that ran on Boat.
+The [sparse task example](docs/TASKS.md) combines a checkout budget, declared inputs, a stale proposal, compilation and an offline restore. The [0.6 Linux package](docs/TEST-LAB.md#package-a-verified-linux-build) includes those tools, the multi-frame Blender example and the exact sources that ran on Boat.
 
 Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptographic code is unaudited. Keep independent backups and use disposable test data.
 
