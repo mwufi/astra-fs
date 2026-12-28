@@ -9,6 +9,7 @@ Use a virtual environment whose python3 resolves to the same interpreter
 on PATH. This test requires no account or access to an external bucket.
 """
 
+import argparse
 import logging
 import os
 import re
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import boto3
 from botocore.config import Config
@@ -30,7 +32,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def exercise(binary, endpoint, directory):
+def exercise(binary, endpoint, directory, kernel=False):
     # No AWS profiles, proxies or credential providers from the user's environment.
     env = {
         k: v
@@ -112,13 +114,59 @@ def exercise(binary, endpoint, directory):
     require((dest / "file.txt").read_bytes() == b"bravo\n", "wrong checkout")
     require((dest / "asset.bin").read_bytes() == asset, "binary asset changed")
     run("verify", "next")
-    print("S3 loopback passed (upload, fork, CAS, conflict, ranges, checkout, verification).")
+    print(
+        "S3 loopback passed (upload, fork, CAS, conflict, ranges, checkout, verification).",
+        flush=True,
+    )
+    # Exercise the same overlay and seal sequence even on hosts without /dev/fuse.
+    project = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(project))
+    from bridges import mount as bridge
+
+    mnt = directory / "mnt"
+    mnt.mkdir()
+    run("fork", "next", "mounted")
+
+    def serve(fs, _):
+        fh = fs.open("/file.txt", os.O_RDWR)
+        require(fs.read(None, 6, 0, fh) == b"bravo\n", "cold mount read failed")
+        fs.write(None, b"delta\n", 0, fh)
+        fs.fsync(None, False, fh)
+        fs.release(None, fh)
+        fs.rename("/file.txt", "/published.txt")
+        require(remote_head("mounted") == new, "published before clean close")
+
+    with patch.dict(os.environ, env, clear=True), patch.object(bridge.fuse, "_serve", serve):
+        engine = bridge.Engine(binary, f"s3://{BUCKET}/{PREFIX}")
+        bridge.mount(engine, "mounted", mnt, directory / "spool")
+    require(run("cat", "mounted", "published.txt") == b"delta\n", "cold overlay check failed")
+    require(run("cat", "next", "file.txt") == b"bravo\n", "mutated parent during seal")
+    run("verify", "mounted")
+    print("S3 loopback overlay passed (kernel event loop substituted).", flush=True)
+    if kernel:
+        subprocess.run(
+            [
+                sys.executable,
+                project / "tests/live_mount.py",
+                binary,
+                "--s3-scratch",
+                f"s3://{BUCKET}/kernel",
+            ],
+            env=env,
+            cwd=directory,
+            check=True,
+            stdin=subprocess.DEVNULL,
+        )
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: python3 store/s3_test.py ./drift")
-    binary = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument(
+        "--mount", action="store_true", help="also use a real kernel mount against Moto"
+    )
+    opts = parser.parse_args()
+    binary = Path(opts.binary).resolve(strict=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
     server.start()
@@ -126,7 +174,7 @@ def main():
         host, port = server.get_host_and_port()
         require(host == "127.0.0.1", "the S3 emulator must listen on loopback only")
         with tempfile.TemporaryDirectory() as tmp:
-            exercise(binary, f"http://{host}:{port}", Path(tmp))
+            exercise(binary, f"http://{host}:{port}", Path(tmp), opts.mount)
     finally:
         server.stop()
 

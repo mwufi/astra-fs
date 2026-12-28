@@ -7,3 +7,4 @@ __pycache__/
 /.env
 /.env.*
 /my-run.json
+/test-results/

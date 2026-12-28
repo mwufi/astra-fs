@@ -12,7 +12,11 @@ sh scripts/demo.sh
 python3 tests/compat.py
 python3 -m unittest -v bridges.test_mount
 if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
-    python3 store/s3_test.py "$DRIFT_BIN"
+    if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
+        python3 store/s3_test.py "$DRIFT_BIN" --mount
+    else
+        python3 store/s3_test.py "$DRIFT_BIN"
+    fi
 fi
 if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
     python3 tests/live_mount.py "$DRIFT_BIN"

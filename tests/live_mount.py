@@ -1,26 +1,39 @@
-"""Opt-in Linux test. Uses a real kernel mount and only a temporary local store."""
+"""Opt-in kernel test. Local by default. Remote writes require --s3-scratch."""
 
+import argparse
 import os
-from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from pathlib import Path
 
 
-def smoke(binary):
+def smoke(binary, scratch=None):
     if not Path("/dev/fuse").is_char_device() or not shutil.which("fusermount3"):
         raise SystemExit("Requires FUSE 3, /dev/fuse and mount permissions")
     binary = Path(binary).resolve(strict=True)
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         store, src, mnt, spool = (root / p for p in ("store", "src", "mnt", "spool"))
+        if scratch:
+            if not re.fullmatch(
+                r"s3://[a-z0-9][a-z0-9.-]+/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", scratch
+            ):
+                raise SystemExit("Use a dedicated s3://bucket/test-prefix without a trailing slash")
+            store = f"{scratch}/run-{uuid.uuid4().hex}"
+            print(f"Test objects will remain under {store}", flush=True)
         src.mkdir()
         mnt.mkdir()
         (src / "header.h").write_bytes(b"#define ANSWER 41\n")
         (src / "link").symlink_to("header.h")
         env = dict(os.environ, DRIFT_STORE=str(store), DRIFT_CACHE=str(root / "cache"))
+
+        if scratch:
+            env["DRIFT_S3_BRIDGE"] = str(Path(__file__).resolve().parents[1] / "store/s3_bridge.py")
 
         def cli(*args):
             return subprocess.check_output([binary, *args], env=env, timeout=30)
@@ -83,8 +96,19 @@ def smoke(binary):
         if cli("cat", base, "header.h") != b"#define ANSWER 41\n":
             raise RuntimeError("mutated old state")
         cli("verify", "main")
-        print("Kernel mount and clean publication passed.")
+        # Re-read the result in a fresh process with no shared client cache.
+        env.pop("DRIFT_CACHE")
+        if cli("cat", "main", "header.h") != b"#define ANSWER 42\n":
+            raise RuntimeError("a cold reader cannot see the published file")
+        print("Kernel mount, clean publication and cold read passed.")
 
 
 if __name__ == "__main__":
-    smoke(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument(
+        "--s3-scratch",
+        help="Write under a unique child of a trusted disposable S3 prefix. Leaves test objects.",
+    )
+    opts = parser.parse_args()
+    smoke(opts.binary, opts.s3_scratch)

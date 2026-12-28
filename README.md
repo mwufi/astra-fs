@@ -4,7 +4,7 @@
 
 Astra FS 0.2.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
-[Storage format](docs/FORMAT.md) · [Benchmark data](docs/benchmark.json) · [Interactive research report](docs/DriftFS-Blood-Research.html) (open the HTML file locally)
+[Boat test lab](docs/TEST-LAB.md) · [Storage format](docs/FORMAT.md) · [Benchmark data](docs/benchmark.json) · [Interactive research report](docs/DriftFS-Blood-Research.html) (open the HTML file locally)
 
 ## Build and run
 
@@ -137,6 +137,8 @@ python3 scripts/build_fixture.py "$DRIFT_BIN" > my-run.json
 ```
 
 The checks cover both writer-reader directions, concurrent publishers, merges, malicious paths and locators, corrupted cache and origin bytes, verified ranges, partial checkouts and the mount overlay. The default bridge tests substitute the kernel event loop. For the opt-in real mount test run `DRIFT_TEST_FUSE=1 sh scripts/check.sh` on a suitable host. To exercise S3 entirely on loopback, install `python3 -m pip install 'moto[server]>=5.2,<6' 'boto3>=1.36,<2'` inside the virtual environment and run `DRIFT_TEST_MOTO=1 sh scripts/check.sh`.
+
+For a full Linux test, combine the two switches with `DRIFT_TEST_MOTO=1 DRIFT_TEST_FUSE=1 sh scripts/check.sh`. This also runs a real FUSE mount against loopback S3. See the [test lab guide](docs/TEST-LAB.md) for a disposable Boat VM, an optional real-bucket test and two-client race checks.
 
 The [recorded run](docs/benchmark.json) used a local backend and GCC. Six trials alternate the order of the clients. Each of the 24 checkouts launches a new process, restores 2,049 files, verifies every file and compiles and runs a program. The empty-cache and warm-cache measurements use different output directories. The OS cache is left alone. The original Python test with a simulated delay appears separately in the report. No live AWS, kernel mount or direct SpaceFS performance measurement is claimed.
 
