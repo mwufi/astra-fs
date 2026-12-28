@@ -151,6 +151,11 @@ class LocalStore:
 
     def read_ref(self, key: str) -> tuple[bytes, str]:
         value = self.get(key)
+        # A case-insensitive volume can resolve a different grant's branch.
+        # cas() repeats this exact spelling check under its publication lock.
+        with self._parent(key) as (directory, name):
+            if name not in os.listdir(directory):
+                raise Conflict("branch spelling differs from the stored name")
         return value, _tag(value)
 
     def cas(self, key: str, expected: str | None, value: bytes) -> str:

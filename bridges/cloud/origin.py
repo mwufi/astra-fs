@@ -126,6 +126,8 @@ class Origin:
     def __init__(self, store, binary=None, *, readers=4, stats=False):
         self.repo = Repo(store, workers=2)
         self.engine = Native(binary, store) if binary else None
+        if self.engine and not stats:
+            self.engine.reader_stderr = subprocess.DEVNULL
         self.stats = stats
         self.limit = readers
         self._views = OrderedDict()

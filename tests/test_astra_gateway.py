@@ -313,6 +313,73 @@ class GatewayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Staging(self.opts.state, self.server.origin, "other")
 
+    def test_failed_checksum_can_resume_from_zero(self):
+        spec = self.spec("video", b"before")
+        key = self.stage(spec, b"after!")
+        self.finish(key, status=422)
+        self.restart()
+        self.assertEqual(self.begin(spec)["offset"], 0)
+        self.put(key, 0, b"before")
+        self.finish(key)
+        self.assertEqual(self.request("GET", "/v1/file?path=video")[1], b"before")
+
+    def test_cancellation_reconciles_lost_receipt(self):
+        spec = self.spec("clip", b"accepted")
+        key = self.stage(spec, b"accepted")
+        with patch.object(self.server.staging, "_complete", side_effect=OSError()):
+            self.finish(key, status=502)
+        actual = self.json("GET", "/v1/head")["commit"]
+        self.assertNotEqual(actual, self.base)
+        self.restart()
+        self.json("DELETE", "/v1/uploads/" + key, status=409)
+        self.assertEqual(self.finish(key)["commit"], actual)
+
+    def test_cleanup_failure_does_not_undo_publication(self):
+        key = self.stage(self.spec("clip", b"accepted"), b"accepted")
+        with patch.object(self.server.staging, "_remove", side_effect=OSError()):
+            actual = self.finish(key)["commit"]
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], actual)
+        self.assertTrue((self.opts.state / "transfers" / key).exists())
+        self.server.staging.collect()
+        self.assertFalse((self.opts.state / "transfers" / key).exists())
+        self.assertEqual(actual, self.finish(key)["commit"])
+
+    def test_missing_or_incomplete_ledger_preserves_uploads(self):
+        key = self.stage(self.spec("clip", b"important"), b"important")
+        state = self.opts.state
+        data = state / "transfers" / key / "data"
+        self.stack.close()
+        (state / "uploads.db").rename(state / "saved.db")
+        with self.assertRaises(ValueError):
+            self.enter_service()
+        self.assertEqual(data.read_bytes(), b"important")
+        self.assertFalse((state / "uploads.db").exists())
+        (state / "uploads.db").touch()
+        with self.assertRaises(ValueError):
+            self.enter_service()
+        self.assertEqual(data.read_bytes(), b"important")
+        (state / "saved.db").replace(state / "uploads.db")
+        self.stack = self.enter_service()
+        self.finish(key)
+
+    def test_local_ref_spelling_must_match_grant(self):
+        store = self.server.origin.repo.io.store
+        from reference.driftfs.store import Conflict
+
+        # Simulate an OS returning the contents of 'main' for an open of 'Main'.
+        with patch.object(store, "get", return_value=self.base.encode()):
+            with self.assertRaises(Conflict):
+                store.read_ref("refs/Main")
+            with self.assertRaises(Conflict):
+                store.cas("refs/Main", sha(self.base.encode()), b"1" * 64)
+        self.assertEqual(self.json("GET", "/v1/head")["commit"], self.base)
+
+    def test_disallow_ambiguous_store_uris(self):
+        self.stack.close()
+        self.opts.store = self.opts.state.as_uri()
+        with self.assertRaises(ValueError):
+            self.enter_service()
+
     def test_damage_fails_closed(self):
         self.publish(self.spec("clip", b"original"), b"original")
         pack = next((self.store / "packs").glob("*/*"))

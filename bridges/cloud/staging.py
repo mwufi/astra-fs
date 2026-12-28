@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 from dataclasses import asdict
@@ -54,11 +55,15 @@ class Staging:
             self.max_file, self.max_total = max_file, max_total
             self.lock = threading.RLock()
             self.busy = set()
-            self.db = sqlite3.connect(root / "uploads.db", check_same_thread=False)
+            ledger = root / "uploads.db"
+            if ledger.is_symlink() or (not ledger.exists() and any(self.root.iterdir())):
+                raise ValueError("missing or invalid staging ledger, restore a consistent backup")
+            self.db = sqlite3.connect(ledger, check_same_thread=False)
             self.db.row_factory = sqlite3.Row
             self.db.executescript("""
                 PRAGMA synchronous = FULL;
                 CREATE TABLE IF NOT EXISTS workspace (name TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS cleanup (id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS uploads (
                     id TEXT PRIMARY KEY, owner TEXT, request BLOB,
                     size INTEGER, offset INTEGER, updated INTEGER,
@@ -83,29 +88,76 @@ class Staging:
 
     def _remove(self, key):
         directory = self.root / key
+        if not UPLOAD_ID.fullmatch(key) or directory.is_symlink():
+            raise OSError("unexpected staging directory")
         if directory.exists():
             for name in ("apply.json", "data"):
                 (directory / name).unlink(missing_ok=True)
             directory.rmdir()
             sync_dir(self.root)
 
-    def collect(self, *, startup=False):
-        """Forget expired receipts and abandon only this service's private stages."""
+    def _reap(self, key):
+        """A transient unlink failure must never turn a receipt into a failed write."""
+        with self.lock:
+            try:
+                self._remove(key)
+                with self.db:
+                    self.db.execute("DELETE FROM cleanup WHERE id = ?", (key,))
+            except (OSError, sqlite3.Error):
+                print("staging cleanup deferred", file=sys.stderr)
+
+    def _forget(self, key):
         with self.lock, self.db:
+            self.db.execute("INSERT OR IGNORE INTO cleanup VALUES (?)", (key,))
+            self.db.execute("DELETE FROM uploads WHERE id = ?", (key,))
+
+    def collect(self, *, startup=False):
+        """Commit retirement in SQLite before reclaiming any staged payload."""
+        with self.lock:
             if startup:
-                active = {
-                    r[0] for r in self.db.execute("SELECT id FROM uploads WHERE receipt IS NULL")
+                known = {
+                    r[0]
+                    for r in self.db.execute("SELECT id FROM uploads UNION SELECT id FROM cleanup")
                 }
                 for folder in self.root.iterdir():
-                    if UPLOAD_ID.fullmatch(folder.name) and folder.name not in active:
+                    if folder.is_symlink() or not UPLOAD_ID.fullmatch(folder.name):
+                        raise ValueError("unknown item in staging directory")
+                    if folder.name not in known:
+                        # An interruption during begin() can leave an empty allocation.
+                        # Keep nonempty untracked stages for manual recovery.
+                        entries = list(folder.iterdir())
+                        if entries and (
+                            entries != [folder / "data"]
+                            or entries[0].is_symlink()
+                            or entries[0].stat().st_size
+                        ):
+                            raise ValueError("untracked staged bytes, restore the matching ledger")
                         self._remove(folder.name)
+                    elif self.db.execute(
+                        "SELECT 1 FROM uploads WHERE id = ? AND receipt IS NOT NULL", (folder.name,)
+                    ).fetchone():
+                        with self.db:
+                            self.db.execute(
+                                "INSERT OR IGNORE INTO cleanup VALUES (?)", (folder.name,)
+                            )
             expired = self.db.execute(
                 "SELECT id FROM uploads WHERE updated < ?", (int(time.time()) - TTL,)
             ).fetchall()
             for (key,) in expired:
                 if key not in self.busy:
-                    self._remove(key)
-                    self.db.execute("DELETE FROM uploads WHERE id = ?", (key,))
+                    self._forget(key)
+            for (key,) in self.db.execute("SELECT id FROM cleanup").fetchall():
+                if key not in self.busy:
+                    self._reap(key)
+
+    def _complete(self, key, receipt):
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE uploads SET receipt = ?, updated = ? WHERE id = ?",
+                (receipt, int(time.time()), key),
+            )
+            self.db.execute("INSERT OR IGNORE INTO cleanup VALUES (?)", (key,))
+        self._reap(key)
 
     def _update(self, key, **values):
         with self.lock, self.db:
@@ -162,7 +214,10 @@ class Staging:
                 if count >= 256 or spec.size > self.max_total - total:
                     raise Error(507, "staging capacity reserved")
                 directory = self.root / key
-                self._remove(key)
+                if self.db.execute("SELECT 1 FROM cleanup WHERE id = ?", (key,)).fetchone():
+                    raise Error(503, "staging cleanup pending", **{"Retry-After": "60"})
+                if directory.exists():
+                    raise Error(507, "untracked upload allocation")
                 directory.mkdir(mode=0o700)
                 with (directory / "data").open("xb") as stream:
                     os.fsync(stream.fileno())
@@ -213,6 +268,8 @@ class Staging:
                 while block := stream.read(1 << 20):
                     checksum.update(block)
             if data.stat().st_size != spec.size or checksum.hexdigest() != spec.sha256:
+                if not record["attempted"]:
+                    self._update(key, offset=0)
                 raise Error(422, "file SHA-256 mismatch")
             receipt = None
             if record["attempted"]:
@@ -220,15 +277,19 @@ class Staging:
             if receipt is None:
                 self._update(key, attempted=1)
                 receipt = self.origin.publish(spec, actor, key, data)
-            self._update(key, receipt=receipt)
-            self._remove(key)
+            self._complete(key, receipt)
             return self._status(key, spec.size, receipt)
 
     def cancel(self, actor, key):
         with self._lease(actor, key) as record:
             if record["receipt"]:
                 raise Error(409, "upload already published")
-            with self.lock, self.db:
-                self.db.execute("DELETE FROM uploads WHERE id = ?", (key,))
-            self._remove(key)
+            if record["attempted"]:
+                spec = Upload.parse(json.loads(record["request"]))
+                receipt = self.origin.recover(spec, key, self.root / key / "data")
+                if receipt:
+                    self._complete(key, receipt)
+                    raise Error(409, "upload already published")
+            self._forget(key)
+            self._reap(key)
         return {"cancelled": True}

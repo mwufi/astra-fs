@@ -53,7 +53,8 @@ def serve(args):
     if auth.is_relative_to(state):
         raise ValueError("keep auth file outside staging")
     store = args.store
-    namespace = store + "\0" + os.getenv("AWS_ENDPOINT_URL_S3", "")
+    if "://" in store and not store.startswith("s3://"):
+        raise ValueError("use an absolute directory path or s3://bucket/prefix")
     if "://" not in store:
         path = Path(store).expanduser().resolve()
         if path.is_relative_to(state) or state.is_relative_to(path) or auth.is_relative_to(path):
@@ -63,6 +64,9 @@ def serve(args):
         os.environ["DRIFT_S3_BRIDGE"] = str(ROOT / "store/s3_bridge.py")
     with contextlib.ExitStack() as stack:
         origin = stack.enter_context(contextlib.closing(Origin(store, args.bin, stats=args.trace)))
+        if store.startswith("s3://"):
+            s3 = origin.repo.io.store
+            namespace = json.dumps([s3.client.meta.endpoint_url, s3.bucket, s3.prefix])
         stages = stack.enter_context(
             contextlib.closing(
                 Staging(

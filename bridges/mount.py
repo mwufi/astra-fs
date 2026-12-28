@@ -53,6 +53,8 @@ def revision_id(raw: bytes) -> str:
 
 
 class Engine:
+    reader_stderr = None
+
     def __init__(self, binary, store):
         self.binary = Path(binary).expanduser().resolve(strict=True)
         self.store = str(store)
@@ -91,6 +93,7 @@ class _Stream:
             [*cmd, "--", revision],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            stderr=engine.reader_stderr,
             bufsize=0,
             start_new_session=True,
         )
