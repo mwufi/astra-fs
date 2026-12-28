@@ -140,8 +140,7 @@ class FileSystem:
         tree = self.api.tree(self.ref)
         self.journal = Journal(folder)
         try:
-            self._recover(tree)
-            self._load(tree)
+            self._load(tree, accepted=self._recover(tree))
         except BaseException:
             self.journal.close()
             raise
@@ -201,7 +200,7 @@ class FileSystem:
                 return replace(edit, path=path, expected=None)
         fail(errno.EEXIST)
 
-    def _load(self, tree, moved=None):
+    def _load(self, tree, moved=None, *, accepted=()):
         """Overlay unacknowledged edits, never overwrite a newer remote file."""
         entries = {}
         now = time.time_ns()
@@ -268,7 +267,9 @@ class FileSystem:
                 kind, mode, mtime = obj["kind"], obj["mode"], obj["mtime"]
                 size = obj.get("size", 4096)
                 old = prior.get(path)
-                if old and old.edit and old.edit.key in dirty:
+                # A recovered save may already have been replaced by a later
+                # peer commit. Reuse the writer's inode only for its own bytes.
+                if old and old.edit and (old.edit.key in dirty or old.edit.key not in accepted):
                     old = None
                 # A clean file replaced by a peer gets a distinct handle.
                 # A writer still holding the prior handle must reopen before
@@ -348,8 +349,9 @@ class FileSystem:
             fail(errno.EISDIR)
         if node.edit:
             return node.edit
+        content = self.entries[node.path]["content_id"]
         return Edit(uuid.uuid4().hex, node.path, node.size, node.mtime, node.mode,
-                    self.entries[node.path]["content_id"], self.pin, node.path, node.size, node.size)
+                    content, self.pin, node.path, node.size, node.size, source_content=content)
 
     def _mark(self, node, edit):
         node.size, node.mtime, node.mode, node.edit = edit.size, edit.mtime, edit.mode, edit
@@ -473,9 +475,17 @@ class FileSystem:
             # until the next branch refresh without reading any content.
             node.mtime = stamp
 
-    def _busy(self, path):
-        return any(n.edit and n.edit.key == self.writing
-                   and (n.path == path or n.path.startswith(path + "/")) for n in self.nodes.values())
+    def _check_move_or_remove(self, path):
+        pending = {n.edit.key for n in self.nodes.values()
+                   if n.edit and (n.path == path or n.path.startswith(path + "/"))}
+        if self.writing in pending:
+            fail(errno.EBUSY)
+        # A lost reply can leave a newly created remote file absent from
+        # self.entries. A local-only move or delete would abandon its receipt
+        # and report success while the server still has the original name.
+        if pending and any(a.edit.key in pending for a in self.journal.attempts()):
+            self.changed.set()
+            fail(errno.EAGAIN)
 
     @operation
     def remove(self, parent, name, *, directory=False):
@@ -484,8 +494,7 @@ class FileSystem:
         node = self._node(self.paths[path])
         if directory != (node.kind == "dir"):
             fail(errno.ENOTDIR if directory else errno.EISDIR)
-        if self._busy(path):
-            fail(errno.EBUSY)
+        self._check_move_or_remove(path)
         if directory and any(not local_name(self.nodes[n].path) for n in self.children[node.ino].values()):
             fail(errno.ENOTEMPTY)
         tree = self._apply([{"op": "delete", "path": path}] if path in self.entries else [])
@@ -508,8 +517,8 @@ class FileSystem:
             return
         if dest.startswith(source + "/"):
             fail(errno.EINVAL)
-        if self._busy(source) or self._busy(dest):
-            fail(errno.EBUSY)
+        self._check_move_or_remove(source)
+        self._check_move_or_remove(dest)
         node = self._node(self.paths[source])
         target = self.nodes.get(self.paths.get(dest))
         if target:
@@ -555,6 +564,18 @@ class FileSystem:
     def _record(self, attempt):
         with self.lock, self.journal.db:
             self.journal.record(attempt)
+
+    def _same_source(self, edit):
+        """Only patch a destination identical to the original unmodified bytes."""
+        if not edit.pin or not edit.source or not edit.expected:
+            return False
+        if edit.source_content is not None:
+            return edit.source_content == edit.expected
+        # Pre-upgrade pending edits lack source_content. Resolve just metadata,
+        # including when a conflict copy was moved back to its original name.
+        original = self.remote.tree(edit.pin)
+        return any(r["path"] == edit.source and r.get("content_id") == edit.expected
+                   for r in original["entries"])
 
     def _patch(self, frozen, base, message):
         edit = frozen.edit
@@ -602,12 +623,13 @@ class FileSystem:
         # cannot predict the marker from earlier public commit messages.
         identity = astra.encode([edit.key, edit.version, edit.path, base])
         message = f"Save from Astra Drive ({hashlib.sha256(identity).hexdigest()[:32]})"
-        if (edit.expected and edit.pin and edit.original == edit.keep == edit.size
+        same_source = self._same_source(edit)
+        if (same_source and edit.original == edit.keep == edit.size
                 and not frozen.db.execute("SELECT 1 FROM pieces WHERE file=?", (edit.key,)).fetchone()):
             # Recovery may leave just the requested permission change pending.
             result = base
         else:
-            attempt = self._patch(frozen, base, message)
+            attempt = self._patch(frozen, base, message) if same_source else None
             if attempt is None:
                 attempt = Attempt(edit, base, message, sha256=frozen.digest())
                 self._record(attempt)
@@ -694,6 +716,7 @@ class FileSystem:
 
     def _recover(self, tree):
         """Resolve uncertain saves before the normal conflict-copy decision."""
+        accepted = set()
         for attempt in self.journal.attempts():
             edit = attempt.edit
             if tree["commit"] == attempt.base or not self._allowed(edit.path):
@@ -710,6 +733,9 @@ class FileSystem:
                             and active.get("content_id") == row["content_id"]
                             and active["mode"] == row["mode"])
             self._settle(current, edit, pin, row, mode_pending)
+            if active is not None and active.get("content_id") == row["content_id"]:
+                accepted.add(edit.key)
+        return accepted
 
     def _settle(self, current, edit, pin, row, mode_pending=False):
         content = astra.commit(row["content_id"])
@@ -727,7 +753,7 @@ class FileSystem:
                     keep = edit.size
                 self.journal.save(replace(current, expected=content, original=edit.size,
                                           mode_changed=current.mode_changed or mode_pending,
-                                          keep=keep, pin=pin, source=edit.path))
+                                          keep=keep, pin=pin, source=edit.path, source_content=content))
         self.publications += 1
 
     def _acknowledge(self, tree, edit):
@@ -736,20 +762,19 @@ class FileSystem:
         if current is None or current.key != edit.key:
             fail(errno.ESTALE)
         self._settle(current, edit, tree["commit"], row)
-        self._load(tree)
+        self._load(tree, accepted=(edit.key,))
 
     def refresh(self):
         if self.pinned:
             return
-        pin = self.remote.head(self.ref)
         with self.lock:
             before = self.pin
+        pin = self.remote.head(self.ref)
         if pin != before:
             tree = self.remote.tree(pin)
             with self.lock:
                 if self.pin == before:
-                    self._recover(tree)
-                    self._load(tree)
+                    self._load(tree, accepted=self._recover(tree))
 
     def synchronize(self, *, force=False):
         """Refresh the branch and publish one stable local generation, if any."""

@@ -50,6 +50,9 @@ class Edit:
     keep: int
     version: int = 0
     mode_changed: bool = False
+    # The bytes behind pin/source can differ from a rename destination's
+    # expected content. Old journals resolve this field from the pinned tree.
+    source_content: str | None = None
 
 
 @dataclass(frozen=True)

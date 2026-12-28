@@ -164,6 +164,30 @@ class Mount(unittest.TestCase):
         self.denied(errno.ESTALE, ops.write, None, b"late", 0, handle)
         self.assertEqual(ops.fs.status()["pending"], 0)
 
+    def test_lost_ack_and_later_peer_save_retire_the_old_handle(self):
+        self.lab.seed()
+        ops = self.connect()
+        handle = ops.open("/work/note.txt", os.O_RDWR)
+        ops.write(None, b"mine", 0, handle)
+        send = ops.fs.remote.json
+
+        def disconnect(route, *args, **kwargs):
+            response = send(route, *args, **kwargs)
+            if route == "patch":
+                raise live.astra.Interrupted("lost patch acknowledgment")
+            return response
+
+        with patch.object(ops.fs.remote, "json", disconnect), self.assertRaises(live.astra.Interrupted):
+            ops.fs.synchronize(force=True)
+        self.lab.invoke(self.lab.a)
+        (self.lab.a / "note.txt").write_bytes(b"peer")
+        self.lab.invoke(self.lab.a)
+        ops.fs.refresh()
+        self.denied(errno.ESTALE, ops.write, None, b"late", 0, handle)
+        self.assertEqual(ops.fs.status()["pending"], 0)
+        fresh = ops.open("/work/note.txt", os.O_RDONLY)
+        self.assertEqual(ops.read(None, 4, 0, fresh), b"peer")
+
     def test_mountpoint_is_private_empty_locked_and_revalidated(self):
         point = self.root / "mount"
         with patch.object(live, "mounted", return_value=False):

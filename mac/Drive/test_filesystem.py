@@ -174,6 +174,68 @@ class Drive(unittest.TestCase):
         self.assertEqual(b.api.json("meter"), before)
         self.assertEqual(resumed.read(resumed.lookup(1, "take"), 0, len(data)), data)
 
+    def _uncertain_create(self, name):
+        fs = self.left
+        ino = self.create(fs, name, b"first", publish=False)
+        transfer = astra.transfer
+
+        def lost(*args):
+            transfer(*args)
+            raise astra.Interrupted("lost create acknowledgment")
+
+        with patch.object(astra, "transfer", lost), self.assertRaises(astra.Interrupted):
+            fs.synchronize()
+        fs.changed.clear()
+        return ino
+
+    def test_uncertain_create_blocks_delete_until_its_receipt_is_recovered(self):
+        a, b = self.left, self.right
+        self._uncertain_create("work")
+        with self.assertRaises(OSError) as pending:
+            a.remove(1, "work")
+        self.assertEqual(pending.exception.errno, errno.EAGAIN)
+        self.assertTrue(a.changed.is_set())
+        self.assertEqual(a.status()["pending"], 1)
+        self.assertFalse(a.synchronize())
+        self.assertEqual(a.status()["pending"], 0)
+        a.remove(1, "work")
+        b.refresh()
+        self.assertEqual(b.readdir(1), [])
+        self.assertEqual(a.readdir(1), [])
+
+    def test_uncertain_create_then_new_write_and_rename_survive_restart(self):
+        a, b = self.left, self.right
+        ino = self._uncertain_create("work")
+        a.write(ino, 0, b"second")
+        with self.assertRaises(OSError) as pending:
+            a.rename(1, "work", 1, "final")
+        self.assertEqual(pending.exception.errno, errno.EAGAIN)
+        self.assertEqual(a.read(ino, 0, 10), b"second")
+        a.close()
+        resumed = self.connect("left")
+        self.assertEqual(resumed.status()["pending"], 1)
+        self.assertEqual(resumed.status()["conflicts"], 0)
+        resumed.rename(1, "work", 1, "final")
+        self.assertTrue(resumed.synchronize())
+        self.assertFalse(resumed.synchronize())
+        b.refresh()
+        self.assertEqual([name for name, _ in b.readdir(1)], ["final"])
+        self.assertEqual(b.read(b.lookup(1, "final"), 0, 10), b"second")
+
+    def test_uncertain_target_blocks_atomic_replacement_until_reconciled(self):
+        a, b = self.left, self.right
+        self._uncertain_create("work")
+        self.create(a, "temporary", b"replacement", publish=False)
+        with self.assertRaises(OSError) as pending:
+            a.rename(1, "temporary", 1, "work")
+        self.assertEqual(pending.exception.errno, errno.EAGAIN)
+        a.refresh()
+        a.rename(1, "temporary", 1, "work")
+        self.assertTrue(a.synchronize())
+        b.refresh()
+        self.assertEqual([name for name, _ in b.readdir(1)], ["work"])
+        self.assertEqual(b.read(b.lookup(1, "work"), 0, 50), b"replacement")
+
     def test_lost_patch_reply_checks_just_the_changed_page(self):
         a = self.left
         size, pos = PAGE * 65, PAGE * 37 + 5
@@ -379,6 +441,42 @@ class Drive(unittest.TestCase):
         fresh = a.lookup(1, "draft")
         self.assertNotEqual(first, fresh)
         self.assertEqual(a.read(fresh, 0, 8), b"other")
+
+    def test_retargeted_conflict_never_mixes_source_and_destination_bytes(self):
+        a, b = self.left, self.right
+        source = b"a" * (PAGE + 7)
+        first = self.create(a, "draft", source)
+        b.refresh()
+        a.write(first, 0, b"X")
+        b.write(b.lookup(1, "draft"), 0, b"b" * len(source))
+        self.assertTrue(b.synchronize())
+        a.refresh()
+        name, ino = next((n, i) for n, i in a.readdir(1) if n != "draft")
+        self.assertEqual(first, ino)
+        a.rename(1, name, 1, "draft")
+        wanted = b"X" + source[1:]
+        self.assertEqual(a.read(ino, 0, len(source)), wanted)
+        # The original pin and dirty page survive a restart. So must the
+        # distinction between source bytes and the new destination's CAS.
+        a.close()
+        resumed = self.connect("left")
+        self.assertTrue(resumed.synchronize())
+        b.refresh()
+        self.assertEqual(b.read(b.lookup(1, "draft"), 0, len(source)), wanted)
+
+    def test_late_head_reply_cannot_undo_confirmed_local_mkdir(self):
+        fs = self.left
+        original = fs.remote.head
+
+        def late_head(ref):
+            result = original(ref)
+            fs.create(1, "folder", 0o755, directory=True)
+            return result
+
+        with patch.object(fs.remote, "head", late_head):
+            fs.refresh()
+        self.assertIn("folder", [name for name, _ in fs.readdir(1)])
+        self.assertEqual(fs.pin, original("main"))
 
     def test_small_patch_and_concurrent_remote_chmod(self):
         a, b = self.left, self.right
