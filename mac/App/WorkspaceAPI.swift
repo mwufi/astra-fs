@@ -372,6 +372,10 @@ struct WorkspaceAPI: Sendable {
     func save(_ item: RemoteFile, commit: String, destination: URL,
               progress: @escaping @Sendable (Int64) -> Void) async throws {
         guard let size = item.size else { throw AstraError("Choose a regular file.") }
+        var info = stat()
+        guard Darwin.lstat(destination.path, &info) < 0, errno == ENOENT else {
+            throw AstraError("Choose a new name in an accessible folder before downloading.")
+        }
         let temp = destination.deletingLastPathComponent().appendingPathComponent(".astra-" + UUID().uuidString)
         let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0o600)
         guard fd >= 0 else { throw AstraError("Cannot write in the selected folder.") }

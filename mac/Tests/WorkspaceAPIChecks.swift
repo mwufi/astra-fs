@@ -36,7 +36,32 @@ struct WorkspaceAPIChecks {
     static let path = "clips/小 + # ? 100%/Café & take+.MOV"
     static let block: Int64 = 8 << 20
 
+    static func setupChecks() async throws {
+        let installed = ProcessInfo.processInfo.environment["ASTRA_TEST_PYTHON"]!
+        let python = await Companion.supportedPython(candidates: ["/missing/python", "/usr/bin/false", installed])
+        try check(python?.path == installed, "use the first Python with SQLite and a supported version")
+        let missing = await Companion.supportedPython(candidates: ["/usr/bin/false"])
+        try check(missing == nil, "do not launch an incompatible local helper")
+        let suite = "dev.astrafs.test.\(UUID().uuidString)"
+        let isolated = UserDefaults(suiteName: suite)!
+        defer { isolated.removePersistentDomain(forName: suite) }
+        let saved = SavedGateways(defaults: isolated)
+        let first = "https://first.example.invalid"
+        let next = "https://second.example.invalid:8443"
+        isolated.set(first, forKey: "origin")
+        try check(saved.contains(first + "/"), "existing saved origin")
+        saved.update(next, keep: true)
+        saved.update("http://127.0.0.1:9443", keep: true)
+        saved.update("https://second.example.invalid:8443/?x=1", keep: true)
+        try check(saved.all == [next, first], "retain only distinct authenticated origins")
+        saved.update(first, keep: true)
+        try check(saved.all == [first, next] && !saved.contains(first + ":8080"), "reorder without merging ports")
+        saved.update(first + "/", keep: false)
+        try check(saved.all == [next] && !saved.contains(first), "forget one workspace at a time")
+    }
+
     static func validation() async throws {
+        try await setupChecks()
         let remote = URL(string: "https://render.example.invalid")!
         let setup = agentCommands(url: remote, commit: pin, branch: nil, local: nil)
         try check(setup == "unset ASTRA_TOKEN_FILE ASTRA_BRANCH &&\nexport ASTRA_URL='https://render.example.invalid' &&\nexport ASTRA_PIN='\(pin)'",
@@ -204,6 +229,13 @@ struct WorkspaceAPIChecks {
             }
         }
         try check(try Data(contentsOf: raced) == Data("keep".utf8), "clobbered concurrent writer")
+        let dangling = local("dangling")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: local("absent"))
+        for occupied in [raced, dangling] {
+            try await rejected("occupied destination", containing: "new name") {
+                try await viewer.save(file, commit: first, destination: occupied) { _ in }
+            }
+        }
         try await viewer.save(file, commit: first, destination: local("exported")) { _ in }
         let second = try await put(renderer, local("replacement"), path, first)
         let third = try await put(renderer, empty, "clips/empty", second)

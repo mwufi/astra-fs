@@ -178,6 +178,7 @@ class WorkspaceClient(unittest.TestCase):
             env = {
                 "HOME": folder,
                 "CFFIXED_USER_HOME": folder,
+                "ASTRA_TEST_PYTHON": sys.executable,
                 "TMPDIR": folder,
                 "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                 "LANG": "en_US.UTF-8",

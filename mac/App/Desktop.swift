@@ -131,7 +131,17 @@ struct Welcome: View {
                             "Connect to your workspace to review the agent link.").foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("Server address").fontWeight(.medium)
+                    HStack {
+                        Text("Server address").fontWeight(.medium)
+                        Spacer()
+                        if !model.savedAddresses.isEmpty {
+                            Menu("Saved workspaces") {
+                                ForEach(model.savedAddresses, id: \.self) { address in
+                                    Button(address) { model.address = address }
+                                }
+                            }.fixedSize()
+                        }
+                    }
                     TextField("https://astra.example.com", text: $model.address)
                         .onChange(of: model.address) { model.token = ""; model.remember = false }
                         .accessibilityLabel("Server address")
@@ -144,14 +154,15 @@ struct Welcome: View {
                     }
                     SecureField("Paste a token or choose a token file", text: $model.token)
                         .accessibilityLabel("Access token")
-                    if model.hasKey {
+                    if model.hasKey && model.token.isEmpty {
                         HStack {
                             Button("Use saved token") { Task { await model.connect(useKeychain: true) } }.buttonStyle(.link)
                             Spacer()
                             Button("Forget") { model.forget() }.buttonStyle(.link)
                         }
                     } else if model.address.lowercased().hasPrefix("https://") {
-                        Toggle("Remember in Keychain", isOn: $model.remember).controlSize(.regular)
+                        Toggle(model.hasKey ? "Replace saved token" : "Remember in Keychain", isOn: $model.remember)
+                            .controlSize(.regular)
                     }
                 }
                 VStack(alignment: .leading, spacing: 7) {

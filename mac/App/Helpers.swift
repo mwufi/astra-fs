@@ -2,6 +2,36 @@ import AppKit
 import Foundation
 import Security
 
+// Only store display addresses here. Keychain keeps a distinct secret per origin.
+struct SavedGateways {
+    var defaults = UserDefaults.standard
+
+    private func normalized(_ address: String) -> String? {
+        guard let url = try? SessionOrigin.validated(address), url.scheme?.lowercased() == "https" else { return nil }
+        return url.absoluteString
+    }
+
+    var all: [String] {
+        var list = defaults.stringArray(forKey: "origins") ?? []
+        if let legacy = defaults.string(forKey: "origin") { list.append(legacy) }
+        var seen = Set<String>()
+        return list.compactMap(normalized).filter { seen.insert($0).inserted }
+    }
+
+    func contains(_ address: String) -> Bool {
+        guard let key = normalized(address) else { return false }
+        return all.contains(key)
+    }
+
+    func update(_ address: String, keep: Bool) {
+        guard let key = normalized(address) else { return }
+        var list = all.filter { $0 != key }
+        if keep { list.insert(key, at: 0) }
+        defaults.set(list, forKey: "origins")
+        defaults.removeObject(forKey: "origin")
+    }
+}
+
 enum Credentials {
     private static func key(_ endpoint: URL) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.astrafs.desktop.workspace",
@@ -16,7 +46,7 @@ enum Credentials {
         data.merge(query) { a, _ in a }
         data[kSecAttrLabel as String] = "Astra FS (\(origin.url.host ?? "workspace"))"
         guard status == errSecItemNotFound, SecItemAdd(data as CFDictionary, nil) == errSecSuccess else {
-            throw AstraError("The Mac could not save this token in Keychain. Reconnect without remembering it.")
+            throw AstraError("Connected for this session. The Mac could not save this token in Keychain.")
         }
     }
 
@@ -72,11 +102,34 @@ final class Companion: @unchecked Sendable {
             .appendingPathComponent("Astra FS/Local", isDirectory: true)
     }
 
-    static var python: URL? {
-        let candidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3",
-                          "/Library/Frameworks/Python.framework/Versions/Current/bin/python3"]
-        return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
-            .map { URL(fileURLWithPath: $0) }
+    private(set) var python: URL?
+
+    static func supportedPython(candidates: [String] = [
+        "/opt/homebrew/bin/python3", "/usr/local/bin/python3",
+        "/Library/Frameworks/Python.framework/Versions/Current/bin/python3"
+    ]) async -> URL? {
+        await Task.detached(priority: .userInitiated) {
+            for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+                let probe = Process()
+                probe.executableURL = URL(fileURLWithPath: path)
+                probe.environment = ["PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+                probe.arguments = ["-IB", "-c", "import sys, sqlite3; sys.exit(sys.version_info < (3, 10))"]
+                probe.standardInput = FileHandle.nullDevice
+                probe.standardOutput = FileHandle.nullDevice
+                probe.standardError = FileHandle.nullDevice
+                do { try probe.run() } catch { continue }
+                let deadline = ContinuousClock.now + .seconds(4)
+                while probe.isRunning && ContinuousClock.now < deadline && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                if probe.isRunning {
+                    probe.terminate()
+                    continue
+                }
+                if probe.terminationStatus == 0 { return probe.executableURL }
+            }
+            return nil
+        }.value
     }
 
     init(local: Bool) { self.local = local }
@@ -123,9 +176,10 @@ final class Companion: @unchecked Sendable {
     }
 
     func openLocal(at home: URL = Companion.home) async throws -> SessionOrigin {
-        guard let python = Self.python, let script = Self.workspace else {
-            throw AstraError("Local workspaces require this app’s workspace package and Python 3.10+ from python.org or Homebrew. Cloud connections work without Python.")
+        guard let script = Self.workspace, let python = await Self.supportedPython() else {
+            throw AstraError("Local workspaces require this app’s workspace package and Python 3.10+ with SQLite from python.org or Homebrew. Cloud connections work without Python.")
         }
+        self.python = python
         struct Ready: Decodable { let port: Int }
         let data = try await start(python, ["-I", "-B", script.path, "--home", home.path])
         let ready = try JSONDecoder().decode(Ready.self, from: data)

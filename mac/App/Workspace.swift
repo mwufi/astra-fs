@@ -29,7 +29,7 @@ struct Transfer: Identifiable {
 
 @MainActor
 final class Workspace: ObservableObject {
-    @Published var address = UserDefaults.standard.string(forKey: "origin") ?? ""
+    @Published var address = SavedGateways().all.first ?? ""
     @Published var token = ""
     @Published var remember = false
     @Published var branch = "main"
@@ -60,8 +60,8 @@ final class Workspace: ObservableObject {
     private var local: Companion?
     private var volume: Companion?
     private var noticeJob: Task<Void, Never>?
-    private var remembered: Bool { UserDefaults.standard.string(forKey: "origin") == address && !address.isEmpty }
-    var hasKey: Bool { remembered }
+    var savedAddresses: [String] { SavedGateways().all }
+    var hasKey: Bool { SavedGateways().contains(address) }
     var localMode: Bool { local != nil }
     var connected: Bool { api != nil && tree != nil }
     var locked: Bool { busy != nil || transfer != nil }
@@ -155,8 +155,8 @@ final class Workspace: ObservableObject {
                         return
                     }
                     try Credentials.save(source)
-                    UserDefaults.standard.set(address, forKey: "origin")
                 }
+                if remember || useKeychain { SavedGateways().update(address, keep: true) }
             }
             token = ""
             remember = false
@@ -191,7 +191,7 @@ final class Workspace: ObservableObject {
     func forget() {
         do {
             try Credentials.remove(SessionOrigin.validated(address))
-            UserDefaults.standard.removeObject(forKey: "origin")
+            SavedGateways().update(address, keep: false)
             address = ""
             token = ""
         } catch { report(error) }
@@ -339,7 +339,7 @@ final class Workspace: ObservableObject {
     func copyAgent() {
         guard let api, let tree else { return }
         var worker: LocalAgent?
-        if localMode, let resources = Companion.workspace, let python = Companion.python {
+        if let python = local?.python, let resources = Companion.workspace {
             let client = resources.deletingLastPathComponent().appendingPathComponent("scripts/astra.py")
             worker = LocalAgent(home: Companion.home, python: python, client: client)
         }
@@ -352,6 +352,7 @@ final class Workspace: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = file.name
         panel.title = "Download the full file (\(fileBytes(size)))"
+        panel.message = "Choose a new file name. Astra FS keeps existing files unchanged."
         panel.prompt = "Download"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let start = Transfer(label: file.name, size: size, phase: "Downloading")
