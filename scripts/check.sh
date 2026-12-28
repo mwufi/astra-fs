@@ -19,6 +19,7 @@ python3 tests/test_astra_gateway.py
 python3 tests/test_astra_storage_check.py
 python3 tests/test_astra_cli.py
 python3 -IB tests/test_astra_sync.py
+python3 -IB tests/test_astra_mount.py
 ASTRA_BACKUP_MOTO="${DRIFT_TEST_MOTO:-0}" python3 tests/test_astra_backup.py
 python3 tests/checkout_plan.py "$DRIFT_BIN"
 python3 tests/read_set.py "$DRIFT_BIN"

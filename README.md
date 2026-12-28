@@ -17,7 +17,7 @@ Astra FS 0.6.0 uses the `drift` CLI and DriftFS v1 storage format. The native cl
 | Give several agents a common base | Pin `head main`, then `fork ID NAME` per agent. Each branch has its own conditional updates. |
 | Change several files in one operation | Use [`apply`](docs/APPLY.md) with a versioned manifest or the [stdio MCP server](docs/MCP.md) with a branch and optional subtree. |
 | Approve the proposed changes | Stage exact IDs with path grants using `integrate`, [test the combined tree](docs/REVIEW.md), then run `promote ID --base ID`. |
-| Edit a shared folder | Open the [Mac drive](docs/FINDER.md) on the same branch as a [sync client](docs/SYNC.md). |
+| Edit a shared folder | Open the [Mac drive](docs/FINDER.md) on the same branch as a [Linux drive](docs/LIVE-MOUNT.md) or a [sync client](docs/SYNC.md). |
 | Work in a shell, editor or compiler | Use a [pinned Linux mount](docs/STREAM.md) or `checkout REV DIR --only PATH`. |
 | Open an asset in Blender | Discover linked inputs on a pinned mount, then [export the selected files and test offline](docs/ASSETS.md). |
 | Catch up after being offline | Page through `changes REV --since ID` and inspect the net changes. |
