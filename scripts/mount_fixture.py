@@ -5,7 +5,6 @@ import collections
 import json
 import os
 import platform
-from pathlib import Path
 import random
 import re
 import shutil
@@ -15,17 +14,28 @@ import sys
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 from build_fixture import HERE, SEED, build, catalog, elapsed, fixture
-
 
 MODES = {"legacy": ["--legacy-reader"], "stream": [], "packs": ["--prefetch-packs"]}
 
 
 def trial(root, binary, env, mode, check, read_first):
     mnt = root / "mnt"
-    cmd = [sys.executable, HERE / "bridges/mount.py", "--bin", binary,
-           "--store", env["DRIFT_STORE"], "mount", "main", mnt, "--stats", *MODES[mode]]
+    cmd = [
+        sys.executable,
+        HERE / "bridges/mount.py",
+        "--bin",
+        binary,
+        "--store",
+        env["DRIFT_STORE"],
+        "mount",
+        "main",
+        mnt,
+        "--stats",
+        *MODES[mode],
+    ]
     with tempfile.TemporaryFile() as log:
         start = time.perf_counter()
         proc = subprocess.Popen(cmd, env=env, stderr=log)
@@ -62,8 +72,15 @@ def trial(root, binary, env, mode, check, read_first):
                 processes += 1
         if not processes or (mode != "legacy" and processes != 1):
             raise RuntimeError(f"unexpected number of reader reports: {processes}")
-        return dict(mode=mode, mounted_ms=mounted, first_file_ms=first, full_ms=full,
-                    readers=processes, **result, **counters)
+        return dict(
+            mode=mode,
+            mounted_ms=mounted,
+            first_file_ms=first,
+            full_ms=full,
+            readers=processes,
+            **result,
+            **counters,
+        )
 
 
 def benchmark(args):
@@ -71,17 +88,26 @@ def benchmark(args):
     compiler = os.getenv("CC", "gcc")
     if not shutil.which("fusermount3") or not Path("/dev/fuse").is_char_device():
         raise RuntimeError("requires kernel FUSE")
-    if args.s3_scratch and not re.fullmatch(r"s3://[a-z0-9][a-z0-9.-]+/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*",
-                                             args.s3_scratch):
+    if args.s3_scratch and not re.fullmatch(
+        r"s3://[a-z0-9][a-z0-9.-]+/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", args.s3_scratch
+    ):
         raise ValueError("use a dedicated test prefix without a trailing slash")
     runs = []
     report = {
         "system": platform.platform(),
-        "cpu": next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
-                     if line.startswith("model name")), "unknown"),
+        "cpu": next(
+            (
+                line.split(":", 1)[1].strip()
+                for line in Path("/proc/cpuinfo").read_text().splitlines()
+                if line.startswith("model name")
+            ),
+            "unknown",
+        ),
         "compiler": subprocess.check_output([compiler, "--version"], text=True).splitlines()[0],
         "backend": "s3" if args.s3_scratch else "directory",
-        "headers": args.headers, "trials": args.trials, "runs": runs,
+        "headers": args.headers,
+        "trials": args.trials,
+        "runs": runs,
         "cache": "new mount per trial, no Drift disk cache, OS cache untouched",
         "timing": "full_ms includes mount, first file and all checks before unmount",
     }
@@ -111,7 +137,7 @@ def benchmark(args):
         def slice_at(mnt, pos):
             with (mnt / "image").open("rb", buffering=0) as file:
                 os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_RANDOM)
-                if os.pread(file.fileno(), 64, pos) != blob[pos:pos + 64]:
+                if os.pread(file.fileno(), 64, pos) != blob[pos : pos + 64]:
                     raise RuntimeError("incorrect asset range")
 
         def sparse(mnt):
@@ -127,10 +153,13 @@ def benchmark(args):
             if args.s3_scratch:
                 store = f"{args.s3_scratch}/run-{uuid.uuid4().hex}"
                 print(f"Retaining generated {name} objects in {store}", file=sys.stderr)
-            env = dict(os.environ, DRIFT_STORE=store, DRIFT_S3_BRIDGE=str(HERE / "store/s3_bridge.py"))
+            env = dict(
+                os.environ, DRIFT_STORE=store, DRIFT_S3_BRIDGE=str(HERE / "store/s3_bridge.py")
+            )
             env.pop("DRIFT_CACHE", None)
-            subprocess.run([binary, "push", source], check=True, env=env,
-                           stdout=subprocess.DEVNULL, timeout=90)
+            subprocess.run(
+                [binary, "push", source], check=True, env=env, stdout=subprocess.DEVNULL, timeout=90
+            )
             for index in range(args.trials):
                 order = list(MODES)
                 rotation = index % len(order)
@@ -138,8 +167,17 @@ def benchmark(args):
                 for mode in order:
                     row = trial(root, binary, env, mode, check, read_first)
                     runs.append(dict(workload=name, trial=index + 1, **row))
-                    print(name, index + 1, mode, row["full_ms"], "ms", row["gets"], "GETs",
-                          file=sys.stderr, flush=True)
+                    print(
+                        name,
+                        index + 1,
+                        mode,
+                        row["full_ms"],
+                        "ms",
+                        row["gets"],
+                        "GETs",
+                        file=sys.stderr,
+                        flush=True,
+                    )
     report["median"] = {}
     for name in ("dense", "sparse"):
         report["median"][name] = {}
@@ -159,7 +197,9 @@ if __name__ == "__main__":
     parser.add_argument("binary")
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--headers", type=int, default=128)
-    parser.add_argument("--s3-scratch", help="writes two unique children under a trusted test prefix")
+    parser.add_argument(
+        "--s3-scratch", help="writes two unique children under a trusted test prefix"
+    )
     options = parser.parse_args()
     if not 1 <= options.trials <= 12 or not 1 <= options.headers <= 2048:
         parser.error("use 1..12 trials and 1..2048 headers")

@@ -1,0 +1,95 @@
+"""Exercise Boat controller budgets and failure cleanup with no network or VM launches."""
+
+import importlib.util
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location(
+    "boat_lab", Path(__file__).resolve().parents[1] / "scripts/boat-lab.py"
+)
+lab = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(lab)
+
+
+class Controller(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        with patch.object(lab, "ROOT", Path(root.name)):
+            self.job = lab.Lab("0" * 40)
+
+    def test_untrusted_arguments_never_form_shell_commands(self):
+        self.assertEqual(lab.guest_id("bx_one-2"), "bx_one-2")
+        for invalid in ("", "user", "bx_foo bar", "bx_foo;id", "bx_foo\n", "--help"):
+            with self.assertRaises(ValueError):
+                lab.guest_id(invalid)
+
+    def test_deadline_prevents_guest_action(self):
+        self.job.deadline = 0
+        with patch.object(subprocess, "Popen") as launch:
+            with self.assertRaises(TimeoutError):
+                self.job.call("ssh", "bx_first", "true")
+            launch.assert_not_called()
+
+    def test_interrupted_second_launch_stops_both_matched_guests(self):
+        ids = ["bx_first", "bx_second"]
+        with (
+            patch.object(self.job, "call", side_effect=[b"", TimeoutError]) as create,
+            patch.object(self.job, "find_owned", side_effect=[ids[:1], ids]),
+            patch.object(subprocess, "run") as stop,
+        ):
+            with self.assertRaises(TimeoutError):
+                self.job.launch(2)
+            for call in create.call_args_list:
+                args = call.args
+                self.assertEqual(args[0], "new")
+                self.assertIn("--no-env", args)
+                self.assertIn("--no-snapshots", args)
+                self.assertEqual(args[args.index("--ttl") + 1], "3600")
+                self.assertIn("astra-run=" + self.job.run, args)
+            self.job.stop_owned()
+            self.assertEqual(
+                [c.args[0][-2:] for c in stop.call_args_list], [["stop", vm] for vm in ids]
+            )
+
+    def test_stop_failure_does_not_abandon_other_guests(self):
+        self.job.owned = ["bx_first", "bx_second"]
+        with (
+            patch.object(self.job, "find_owned", side_effect=ValueError),
+            patch.object(subprocess, "run", side_effect=[OSError, None, OSError]) as stop,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "bx_first"):
+                self.job.stop_owned()
+            self.assertEqual(
+                [c.args[0][-1] for c in stop.call_args_list], ["bx_first", "bx_second", "bx_first"]
+            )
+
+    def test_compare_pins_race_result_rescue_and_integration(self):
+        common = dict(
+            base="0" * 64,
+            binary_sha256="1" * 64,
+            winning_commit="2" * 64,
+            main="3" * 64,
+            rescue="4" * 64,
+            integrated="5" * 64,
+            winner="b",
+        )
+        a = dict(common, peer="a", race_status=3)
+        b = dict(common, peer="b", race_status=0)
+        lab.check_peers([a, b])
+        for key, value in [
+            ("binary_sha256", "a" * 64),
+            ("race_status", 3),
+            ("winner", "a"),
+            ("rescue", "b" * 64),
+            ("integrated", "bad"),
+        ]:
+            with self.assertRaises(RuntimeError, msg=key):
+                lab.check_peers([a, dict(b, **{key: value})])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

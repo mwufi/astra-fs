@@ -10,12 +10,12 @@ import errno
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
@@ -38,7 +38,8 @@ class Peer:
         self.bucket, self.prefix = match.groups()
         self.local, self.remote = ("a", "b") if role == "a" else ("b", "a")
         self.s3 = boto3.client(
-            "s3", config=Config(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2})
+            "s3",
+            config=Config(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2}),
         )
         self.binary = Path(binary).resolve(strict=True)
         self.work = work
@@ -48,8 +49,12 @@ class Peer:
 
     def meet(self, stage, value=None):
         key = f"{self.prefix}/_test/{stage}-"
-        self.s3.put_object(Bucket=self.bucket, Key=key + self.local,
-                           Body=json.dumps(value).encode(), IfNoneMatch="*")
+        self.s3.put_object(
+            Bucket=self.bucket,
+            Key=key + self.local,
+            Body=json.dumps(value).encode(),
+            IfNoneMatch="*",
+        )
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             try:
@@ -75,8 +80,12 @@ class Peer:
     def change(self, data, base):
         path = self.work / "edit"
         path.write_bytes(data)
-        return subprocess.run([self.binary, "replace", "header.h", path, "--base", base],
-                              env=self.env, timeout=60, capture_output=True)
+        return subprocess.run(
+            [self.binary, "replace", "header.h", path, "--base", base],
+            env=self.env,
+            timeout=60,
+            capture_output=True,
+        )
 
     @contextlib.contextmanager
     def mounted(self, spool=None):
@@ -88,7 +97,9 @@ class Peer:
         proc = subprocess.Popen(cmd, env=self.env)
         try:
             deadline = time.monotonic() + 30
-            while proc.poll() is None and not os.path.ismount(target) and time.monotonic() < deadline:
+            while (
+                proc.poll() is None and not os.path.ismount(target) and time.monotonic() < deadline
+            ):
                 time.sleep(0.05)
             require(os.path.ismount(target), "mount failed")
             yield target
@@ -109,42 +120,67 @@ class Peer:
         payload = self.work / "payload"
         payload.write_bytes(self.local.encode() * 4096)
         manifest = self.work / "ops.json"
-        manifest.write_text(json.dumps({"v": 1, "ops": [
-            {"op": "mkdir", "path": branch},
-            {"op": "create", "path": branch + "/result", "source": "payload"},
-            {"op": "symlink", "path": branch + "/latest", "target": "result"},
-        ]}))
+        manifest.write_text(
+            json.dumps(
+                {
+                    "v": 1,
+                    "ops": [
+                        {"op": "mkdir", "path": branch},
+                        {"op": "create", "path": branch + "/result", "source": "payload"},
+                        {"op": "symlink", "path": branch + "/latest", "target": "result"},
+                    ],
+                }
+            )
+        )
         own = self.cli("apply", manifest, "-b", branch, "--base", base).decode().strip()
         self.cli("apply", manifest, "-b", branch, "--base", base, expect=3)
         other = self.meet("proposals", own)
         if self.local == "a":
-            cursor = base
-            for proposal in [own, other]:
-                plan = json.loads(self.cli("merge", proposal, "--base", cursor, "--dry-run"))
-                require(plan["status"] == "clean" and plan["incoming"] == proposal,
-                        "unexpected proposal conflict")
-                require(self.head() == cursor, "preview published changes")
-                cursor = self.cli("merge", proposal, "--base", cursor).decode().strip()
+            items = [{"id": own, "paths": ["agent-a"]}, {"id": other, "paths": ["agent-b"]}]
+            for item in items:
+                args = ("merge", item["id"], "--base", base, "--allow-path", item["paths"][0])
+                review = json.loads(self.cli(*args, "--dry-run"))
+                require(
+                    review["status"] == "clean" and review["incoming"] == item["id"],
+                    "unexpected proposal conflict",
+                )
+            integration = self.work / "integration.json"
+            integration.write_text(json.dumps({"v": 1, "proposals": items}))
+            args = ("integrate", integration, "--base", base)
+            plan = json.loads(self.cli(*args, "--dry-run"))
+            require(
+                plan["status"] == "clean" and len(plan["changes"]) == 6, "unexpected batch preview"
+            )
+            require(self.head() == base, "preview published changes")
+            cursor = self.cli(*args).decode().strip()
             self.meet("merged", cursor)
         else:
             cursor = self.meet("merged")
         require(self.head() == cursor, "wrong merged head")
-        require(json.loads(self.cli("branches")) == ["agent-a", "agent-b", "main", "rescue"],
-                "missing agent branch")
+        require(
+            json.loads(self.cli("branches")) == ["agent-a", "agent-b", "main", "rescue"],
+            "missing agent branch",
+        )
         page = json.loads(self.cli("changes", cursor, "--since", base, "-n", "1"))
-        require(page["has_more"] and page["commits"][0]["parents"][0] == base,
-                "first publication missing from feed")
+        require(
+            page["has_more"] and page["commits"][0]["parents"][0] == base,
+            "first merge missing from feed",
+        )
         rest = json.loads(self.cli("changes", cursor, "--since", page["cursor"]))
-        require(not rest["has_more"] and rest["cursor"] == cursor, "missed final publication")
-        require([e["path"] for e in page["changes"] + rest["changes"]] ==
-                [f"agent-{role}{path}" for role in "ab" for path in ("", "/latest", "/result")],
-                "incomplete agent change feed")
+        require(not rest["has_more"] and rest["cursor"] == cursor, "missed final merge")
+        require(
+            [e["path"] for e in page["changes"] + rest["changes"]]
+            == [f"agent-{role}{path}" for role in "ab" for path in ("", "/latest", "/result")],
+            "incomplete agent change feed",
+        )
         out = self.work / "out"
         self.cli("checkout", cursor, out)
         for role in "ab":
             link = out / f"agent-{role}" / "latest"
-            require(link.is_symlink() and link.read_bytes() == role.encode() * 4096,
-                    "unexpected proposal payload")
+            require(
+                link.is_symlink() and link.read_bytes() == role.encode() * 4096,
+                "unexpected proposal payload",
+            )
         self.cli("verify", cursor)
         if self.local == "a":
             report = json.loads(self.cli("audit", "--inventory"))
@@ -154,7 +190,8 @@ class Peer:
             # A separate process must read all parents from local storage.
             result = subprocess.check_output(
                 [self.binary, "--store", backup, "verify", "main", "--history"],
-                timeout=60, env=self.env,
+                timeout=60,
+                env=self.env,
             )
             require(json.loads(result)["verified"] == cursor, "incorrect mirror")
         require(self.meet("integrated", cursor) == cursor, "different integration results")
@@ -212,8 +249,9 @@ class Peer:
             manifest = json.loads((spool / "pending.json").read_bytes())
             require(manifest["base"] == won, "wrong pending base")
             self.cli("fork", won, "rescue")
-            subprocess.run([*self.mount_cmd, "recover", spool, "rescue"],
-                           env=self.env, check=True, timeout=45)
+            subprocess.run(
+                [*self.mount_cmd, "recover", spool, "rescue"], env=self.env, check=True, timeout=45
+            )
         else:
             self.meet("dirty")
             change = self.change(b"concurrent", won)
@@ -225,14 +263,27 @@ class Peer:
             tip = self.head(branch)
             final[branch] = tip
             require(self.cli("cat", tip, "header.h") == value, f"wrong {branch} data")
-            require(self.cli("log", tip, "-n", "2").splitlines()[1].split()[0].decode() == won,
-                    f"wrong {branch} history")
+            require(
+                self.cli("log", tip, "-n", "2").splitlines()[1].split()[0].decode() == won,
+                f"wrong {branch} history",
+            )
             self.cli("verify", tip)
         require(self.meet("finish", final) == final, "readers disagree on final heads")
         if workflows:
             final["integrated"] = self.proposals(final["main"])
-        print(json.dumps(dict(peer=self.local, base=base, binary_sha256=identity[1], winner=winner,
-                              race_status=result.returncode, winning_commit=won, **final)))
+        print(
+            json.dumps(
+                dict(
+                    peer=self.local,
+                    base=base,
+                    binary_sha256=identity[1],
+                    winner=winner,
+                    race_status=result.returncode,
+                    winning_commit=won,
+                    **final,
+                )
+            )
+        )
 
 
 if __name__ == "__main__":
@@ -240,8 +291,11 @@ if __name__ == "__main__":
     parser.add_argument("binary")
     parser.add_argument("--role", choices=["a", "b"], required=True)
     parser.add_argument("--store", required=True)
-    parser.add_argument("--workflows", action="store_true",
-                        help="also race atomic agent proposals and check integration and recovery")
+    parser.add_argument(
+        "--workflows",
+        action="store_true",
+        help="also race atomic agent proposals and check integration and recovery",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         Peer(args.role, args.store, args.binary, Path(tmp)).run(args.workflows)

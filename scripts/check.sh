@@ -9,6 +9,8 @@ fi
 export DRIFT_BIN
 unset DRIFT_STORE DRIFT_CACHE DRIFT_CACHE_BYTES
 sh scripts/demo.sh
+python3 scripts/agents_demo.py "$DRIFT_BIN"
+python3 tests/test_lab.py
 python3 tests/compat.py
 python3 tests/test_agents.py
 python3 tests/test_apply.py
@@ -23,6 +25,9 @@ if [ "${DRIFT_TEST_DISK:-0}" = 1 ]; then
     sh tests/full_disk.sh
 fi
 if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
+    if [ "${DRIFT_TEST_MCP:-0}" = 1 ]; then
+        python3 tests/mcp_s3.py "$DRIFT_BIN"
+    fi
     python3 tests/s3_faults.py "$DRIFT_BIN"
     if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
         python3 store/s3_test.py "$DRIFT_BIN" --mount
@@ -34,4 +39,5 @@ if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
     python3 tests/live_mount.py "$DRIFT_BIN"
     python3 tests/live_recovery.py "$DRIFT_BIN"
     python3 tests/live_posix.py "$DRIFT_BIN"
+    python3 tests/live_randomized.py "$DRIFT_BIN"
 fi

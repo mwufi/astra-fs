@@ -11,7 +11,6 @@ import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import signal
@@ -19,6 +18,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOAT = ["boat", "--no-update", "--json"]
@@ -66,27 +66,44 @@ class Lab:
         with contextlib.ExitStack() as stack:
             out = stack.enter_context((self.output / log).open("wb")) if log else subprocess.PIPE
             proc = subprocess.Popen(
-                [*BOAT, *args], stdout=out, stderr=subprocess.STDOUT if log else None,
-                stdin=subprocess.PIPE if data else subprocess.DEVNULL, start_new_session=True,
+                [*BOAT, *args],
+                stdout=out,
+                stderr=subprocess.STDOUT if log else None,
+                stdin=subprocess.PIPE if data else subprocess.DEVNULL,
+                start_new_session=True,
             )
             try:
                 body, _ = proc.communicate(data, timeout=seconds)
             finally:
                 stop_process(proc)
             if proc.returncode:
-                raise RuntimeError(f"boat {args[0]} exited {proc.returncode}, see {log or self.output}")
+                raise RuntimeError(
+                    f"boat {args[0]} exited {proc.returncode}, see {log or self.output}"
+                )
             return body
 
     def shell(self, vm, script, **options):
-        return self.call("ssh", vm, f"set -euo pipefail; umask 077; cd {self.work}; {script}",
-                         **options)
+        return self.call(
+            "ssh", vm, f"set -euo pipefail; umask 077; cd {self.work}; {script}", **options
+        )
 
     def launch(self, count):
         # Tag every attempt so an interrupted response can be reconciled.
         for role in range(count):
-            self.call("new", "--type", "default", "--ttl", "3600", "--no-env",
-                      "--no-snapshots", "--label", "astra-run=" + self.run,
-                      "--name", f"{self.run}-{role}", timeout=120)
+            self.call(
+                "new",
+                "--type",
+                "default",
+                "--ttl",
+                "3600",
+                "--no-env",
+                "--no-snapshots",
+                "--label",
+                "astra-run=" + self.run,
+                "--name",
+                f"{self.run}-{role}",
+                timeout=120,
+            )
             guests = self.find_owned()
             if len(guests) != role + 1:
                 raise RuntimeError("could not reconcile guest launch")
@@ -104,15 +121,26 @@ class Lab:
         owned = set(self.owned)
         with contextlib.suppress(subprocess.SubprocessError, ValueError):
             owned.update(self.find_owned())
-        for vm in owned:
-            subprocess.run([*BOAT, "stop", vm], timeout=30, check=True,
-                           stdout=subprocess.DEVNULL)
+        outstanding = set(owned)
+        for _ in range(2):
+            for vm in sorted(outstanding):
+                try:
+                    subprocess.run(
+                        [*BOAT, "stop", vm], timeout=30, check=True, stdout=subprocess.DEVNULL
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                outstanding.remove(vm)
+        if outstanding:
+            raise RuntimeError(f"could not stop guests {sorted(outstanding)}. Check boat list.")
 
     def verify(self, vm, archive, digest):
         print(f"Testing {self.revision} on {vm}", flush=True)
         self.call("ssh", vm, f"umask 077; mkdir {self.work}")
         self.call("files", "put", vm, archive, f"{self.work}/source.tar")
-        self.shell(vm, f"""
+        self.shell(
+            vm,
+            f"""
             echo '{digest}  source.tar' | sha256sum -c -
             test "$(git get-tar-commit-id < source.tar)" = {self.revision}
             tar xf source.tar
@@ -120,87 +148,151 @@ class Lab:
             export ASTRA_TEST_REVISION={self.revision}
             timeout -k 30s 30m bash scripts/boat-test.sh
             sha256sum drift > test-results/drift.sha256
-        """, timeout=1850, log=vm + ".log")
+        """,
+            timeout=1850,
+            log=vm + ".log",
+        )
         report = self.shell(vm, "cat test-results/benchmark-*.json")
         runs = json.loads(report)["runs"]
         if len(runs) != 24 or len({r["build"]["output"] for r in runs}) != 1:
             raise RuntimeError("incomplete or inconsistent fixture report")
         (self.output / f"{vm}.json").write_bytes(report)
-        return self.shell(vm, "cat test-results/drift.sha256").split()[0].decode()
+        sha = self.shell(vm, "cat test-results/drift.sha256").split()[0].decode()
+        if not re.fullmatch("[a-f0-9]{64}", sha):
+            raise RuntimeError("invalid executable digest")
+        return sha
 
     def shared(self, guests):
         a, b = guests
         with socket.socket() as local:
             local.bind(("127.0.0.1", 0))
             port = local.getsockname()[1]
-        config = (f"export AWS_ACCESS_KEY_ID=astra-lab AWS_SECRET_ACCESS_KEY={secrets.token_hex(24)}\n"
-                  "export AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true\n"
-                  "export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null\n"
-                  f"export AWS_ENDPOINT_URL_S3=http://127.0.0.1:{port} NO_PROXY=127.0.0.1\n")
+        config = (
+            f"export AWS_ACCESS_KEY_ID=astra-lab AWS_SECRET_ACCESS_KEY={secrets.token_hex(24)}\n"
+            "export AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true\n"
+            "export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null\n"
+            f"export AWS_ENDPOINT_URL_S3=http://127.0.0.1:{port} NO_PROXY=127.0.0.1\n"
+        )
         envfile = f"/dev/shm/{self.run}"
         activate = f"source .venv/bin/activate; source {envfile}; "
         with contextlib.ExitStack() as resources:
+
             def prepare(vm):
-                self.shell(vm, "python3 -m venv .venv; .venv/bin/pip install -q "
-                           "mfusepy==3.2.0 boto3==1.45.8", timeout=180, log=vm + "-pip.log")
+                self.shell(
+                    vm,
+                    "python3 -m venv .venv; .venv/bin/pip install -q mfusepy==3.2.0 boto3==1.45.8",
+                    timeout=180,
+                    log=vm + "-pip.log",
+                )
                 self.shell(vm, f"set -C; cat > {envfile}", data=config.encode())
 
             for vm in guests:
                 resources.callback(self.cleanup, "ssh", vm, f"rm -f -- {envfile}")
             parallel(prepare, guests)
-            self.shell(a, f"""
+            self.shell(
+                a,
+                f"""
                 curl -fsSL --retry 2 --max-time 120 --proto '=https' --proto-redir '=https' \
                   https://github.com/versity/versitygw/releases/download/v1.12.0/{GATEWAY}.tar.gz -o gateway.tgz
                 echo '{GATEWAY_SHA}  gateway.tgz' | sha256sum -c -
                 tar xzf gateway.tgz
                 mkdir data
                 {GATEWAY}/versitygw --version
-            """, timeout=180, log="gateway.log")
-            process = json.loads(self.call(
-                "exec", "--detach", a,
-                f"cd {self.work} && source {envfile} && "
-                "export ROOT_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID ROOT_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY && "
-                f"exec timeout -k 5s 20m {GATEWAY}/versitygw -p 127.0.0.1:{port} "
-                "--max-connections 32 --max-requests 64 --ingress-bandwidth-limit 50MiB "
-                "--egress-bandwidth-limit 50MiB posix $PWD/data",
-            ))
+            """,
+                timeout=180,
+                log="gateway.log",
+            )
+            process = json.loads(
+                self.call(
+                    "exec",
+                    "--detach",
+                    a,
+                    f"cd {self.work} && source {envfile} && "
+                    "export ROOT_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID ROOT_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY && "
+                    f"exec timeout -k 5s 20m {GATEWAY}/versitygw -p 127.0.0.1:{port} "
+                    "--max-connections 32 --max-requests 64 --ingress-bandwidth-limit 50MiB "
+                    "--egress-bandwidth-limit 50MiB posix $PWD/data",
+                )
+            )
             resources.callback(self.cleanup, "exec", "--kill", str(int(process["pid"])), a)
             for vm in guests:
                 log = resources.enter_context((self.output / f"{vm}-tunnel.log").open("wb"))
                 tunnel = subprocess.Popen(
-                    [*BOAT, "forward", vm, "--remote", str(port), "--local", str(port),
-                     "--bind", "127.0.0.1", *(["--reverse"] if vm == b else [])],
-                    stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                    [
+                        *BOAT,
+                        "forward",
+                        vm,
+                        "--remote",
+                        str(port),
+                        "--local",
+                        str(port),
+                        "--bind",
+                        "127.0.0.1",
+                        *(["--reverse"] if vm == b else []),
+                    ],
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
                     start_new_session=True,
                 )
                 resources.callback(stop_process, tunnel)
             # A private endpoint must answer from both machines before use.
-            parallel(lambda vm: self.shell(
-                vm, f"curl -sS --retry 12 --retry-delay 1 --retry-connrefused "
-                    f"--max-time 5 -o /dev/null http://127.0.0.1:{port}"), guests)
-            self.shell(a, activate +
-                       """python3 -c 'import boto3; boto3.client("s3").create_bucket(Bucket="astra-lab")'
+            parallel(
+                lambda vm: self.shell(
+                    vm,
+                    f"curl -sS --retry 12 --retry-delay 1 --retry-connrefused "
+                    f"--max-time 5 -o /dev/null http://127.0.0.1:{port}",
+                ),
+                guests,
+            )
+            self.shell(
+                a,
+                activate
+                + """python3 -c 'import boto3; boto3.client("s3").create_bucket(Bucket="astra-lab")'
                        timeout -k 10s 3m python3 tests/live_mount.py ./drift --s3-scratch s3://astra-lab/pair
-                       """, timeout=210, log="shared-mount.log")
+                       """,
+                timeout=210,
+                log="shared-mount.log",
+            )
             output = (self.output / "shared-mount.log").read_text()
             uri = re.search(r"s3://astra-lab/pair/run-[0-9a-f]{32}", output)[0]
 
             def peer(vm):
                 role = "a" if vm == a else "b"
                 log = f"peer-{role}.log"
-                self.shell(vm, activate + f"timeout -k 10s 8m python3 tests/two_clients.py ./drift "
-                           f"--role {role} --store {uri} --workflows", timeout=510, log=log)
+                self.shell(
+                    vm,
+                    activate + f"timeout -k 10s 8m python3 tests/two_clients.py ./drift "
+                    f"--role {role} --store {uri} --workflows",
+                    timeout=510,
+                    log=log,
+                )
                 return json.loads((self.output / log).read_text().splitlines()[-1])
 
             peers = parallel(peer, guests)
-            if (sorted(p["race_status"] for p in peers) != [0, 3]
-                    or peers[0]["integrated"] != peers[1]["integrated"]):
-                raise RuntimeError("inconsistent two-client results")
+            check_peers(peers)
             return peers
 
     @staticmethod
     def cleanup(*args):
         subprocess.run([*BOAT, *args], check=True, timeout=30, stdout=subprocess.DEVNULL)
+
+
+def check_peers(peers):
+    expected = ("base", "binary_sha256", "winning_commit", "main", "rescue", "integrated")
+    if (
+        len(peers) != 2
+        or [p["peer"] for p in peers] != ["a", "b"]
+        or sorted(p["race_status"] for p in peers) != [0, 3]
+    ):
+        raise RuntimeError("inconsistent race outcomes")
+    winner = next(p["peer"] for p in peers if p["race_status"] == 0)
+    if any(p["winner"] != winner for p in peers):
+        raise RuntimeError("inconsistent race winner")
+    for name in expected:
+        value = peers[0][name]
+        if not re.fullmatch("[0-9a-f]{64}", value) or value != peers[1][name]:
+            raise RuntimeError(f"peers disagree on {name}")
 
 
 def main():
@@ -210,7 +302,9 @@ def main():
     owner.add_argument("--guests", nargs="+", type=guest_id, help="existing disposable guests")
     parser.add_argument("--revision", required=True, help="full trusted local Git commit ID")
     args = parser.parse_args()
-    if args.guests and not (1 <= len(args.guests) <= 2 and len(set(args.guests)) == len(args.guests)):
+    if args.guests and not (
+        1 <= len(args.guests) <= 2 and len(set(args.guests)) == len(args.guests)
+    ):
         parser.error("supply one or two distinct sandbox IDs")
     if not re.fullmatch("[a-f0-9]{40}", args.revision):
         parser.error("expected a full SHA-1 Git commit")
@@ -218,8 +312,11 @@ def main():
     print(f"Results in {lab.output}", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / "source.tar"
-        subprocess.run(["git", "archive", "--format=tar", f"--output={archive}", args.revision],
-                       cwd=ROOT, check=True)
+        subprocess.run(
+            ["git", "archive", "--format=tar", f"--output={archive}", args.revision],
+            cwd=ROOT,
+            check=True,
+        )
         if archive.stat().st_size > 16 << 20:
             raise RuntimeError("source export exceeds the 16 MiB lab limit")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -232,11 +329,15 @@ def main():
             result.update(guests=vms, binary_sha256=hashes[0])
             if len(vms) == 2:
                 result["peers"] = lab.shared(vms)
+                if result["peers"][0]["binary_sha256"] != hashes[0]:
+                    raise RuntimeError("peer binary differs from verified build")
             result["passed"] = True
         finally:
-            (lab.output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
-            if args.new:
-                lab.stop_owned()
+            try:
+                (lab.output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+            finally:
+                if args.new:
+                    lab.stop_owned()
     print(f"Passed {lab.revision} on {len(vms)} guest(s).")
 
 
