@@ -134,13 +134,18 @@ class Apply(Arguments):
     ops: list[Operation] = Field(min_length=1, max_length=64)
     message: str = Field(default="agent changes", max_length=512)
 
-    def stage(self, directory):
+    def stage(self, directory, workspace_path):
         if "\0" in self.message:
             raise Failure("invalid_message")
         ops = []
         remaining = MAX_BATCH
         for i, change in enumerate(self.ops):
             op = change.model_dump(exclude_none=True, exclude={"text", "base64"})
+            # Only workspace operands take the prefix. A link target stays
+            # relative to its parent and may never contain a parent component.
+            op["path"] = workspace_path(change.path)
+            if isinstance(change, Rename):
+                op["to"] = workspace_path(change.to)
             if isinstance(change, File):
                 if (change.text is None) == (change.base64 is None):
                     raise Failure("supply_exactly_one_of_text_or_base64")
@@ -172,10 +177,11 @@ class Failure(Exception):
 
 
 class Workspace:
-    def __init__(self, binary, store, branch, writable):
+    def __init__(self, binary, store, branch, writable, subtree=None):
         self.cli = [binary, "--store", store]
         self.branch = branch
         self.writable = writable
+        self.subtree = "" if subtree is None else relative(subtree)
         self.pin = None
         self.seen = deque(maxlen=64)
         self.env = os.environ.copy()
@@ -228,13 +234,47 @@ class Workspace:
                     os.killpg(proc.pid, signal.SIGKILL)
                 await proc.communicate()
 
-    async def observe(self, *args):
-        commit = (await self.run(*args)).strip().decode("ascii")
+    def workspace_path(self, path):
+        if not self.subtree:
+            return path
+        if not path:
+            return self.subtree
+        combined = self.subtree + "/" + path
+        if len(combined.encode()) > 4095:
+            raise Failure("path_too_long")
+        return combined
+
+    def virtual_path(self, path):
+        if not self.subtree:
+            return path
+        if path == self.subtree:
+            return ""
+        prefix = self.subtree + "/"
+        return path[len(prefix) :] if path.startswith(prefix) else None
+
+    async def admit(self, commit):
         if not ID.fullmatch(commit):
             raise Failure("invalid_commit")
-        if commit not in self.seen:
-            self.seen.append(commit)
+        if commit in self.seen:
+            return commit
+        if self.subtree:
+            # The native listing validates the complete parent chain. Point
+            # lookup alone cannot establish that all ancestors are directories.
+            found = False
+
+            def check_root(line):
+                nonlocal found
+                if not found and line.startswith(b"dir "):
+                    found = json.loads(line.split(b" ", 2)[2]) == self.subtree
+
+            await self.run("ls", commit, line_handler=check_root)
+            if not found:
+                raise Failure("subtree_unavailable")
+        self.seen.append(commit)
         return commit
+
+    async def observe(self, *args):
+        return await self.admit((await self.run(*args)).strip().decode("ascii"))
 
     def allowed(self, revision):
         if revision is None or revision == self.pin:
@@ -260,7 +300,9 @@ class Workspace:
                 return
             if directory:
                 kind, size, raw = line.split(b" ", 2)
-                path = json.loads(raw)
+                path = self.virtual_path(json.loads(raw))
+                if path is None:
+                    return
                 if path == request.path:
                     found = kind == b"dir"
                     return
@@ -269,7 +311,9 @@ class Workspace:
                 item = {"path": path, "kind": kind.decode(), "size": int(size)}
             else:
                 op, raw = line.split(b" ", 1)
-                path = json.loads(raw)
+                path = self.virtual_path(json.loads(raw))
+                if path is None:
+                    return
                 item = {"path": path, "op": op.decode()}
             if request.after is not None and path <= request.after:
                 return
@@ -294,8 +338,10 @@ class Workspace:
     async def apply(self, request):
         if not self.writable:
             raise Failure("read_only")
+        if self.subtree:
+            self.allowed(request.expected_base)
         with tempfile.TemporaryDirectory(prefix="astra-batch-") as tmp:
-            manifest = request.stage(Path(tmp))
+            manifest = request.stage(Path(tmp), self.workspace_path)
             try:
                 self.pin = await self.observe(
                     "apply",
@@ -337,9 +383,10 @@ class Workspace:
         revision = self.allowed(request.revision)
         if isinstance(request, Page):
             return await self.page(request, revision)
+        path = self.workspace_path(request.path)
         if isinstance(request, Stat):
-            raw = await self.run("stat", "--", revision, request.path, cap=2 << 20)
-            attrs = json.loads(raw)[request.path]
+            raw = await self.run("stat", "--", revision, path, cap=2 << 20)
+            attrs = json.loads(raw)[path]
             attrs.pop("chunks", None)
             if len(json.dumps(attrs)) > MAX_PAGE:
                 raise Failure("result_too_large")
@@ -352,7 +399,7 @@ class Workspace:
             str(request.length + 1),
             "--",
             revision,
-            request.path,
+            path,
             cap=request.length + 1,
         )
         chunk = raw[: request.length]
@@ -425,7 +472,10 @@ async def serve(workspace):
         "astra-fs",
         on_list_tools=list_tools,
         on_call_tool=call_tool,
-        instructions="Use astra_head first. Reads default to the pin. Only session-observed revisions are readable.",
+        instructions=(
+            "Use astra_head first. Paths are relative to the root returned by astra_list. "
+            "Reads default to the pin. Only session-observed revisions are readable."
+        ),
     )
     async with stdio_server() as (reader, writer):
         await server.run(reader, writer, server.create_initialization_options())
@@ -436,6 +486,7 @@ async def main():
     parser.add_argument("--bin", required=True)
     parser.add_argument("--store", required=True)
     parser.add_argument("--branch", required=True)
+    parser.add_argument("--subtree", help="expose only this existing workspace directory")
     parser.add_argument("--writable", action="store_true")
     parser.add_argument("--fork-from", help="create a fresh writable branch at startup")
     args = parser.parse_args()
@@ -446,14 +497,28 @@ async def main():
     os.umask(0o077)
     try:
         workspace = Workspace(
-            Path(args.bin).resolve(strict=True), args.store, args.branch, args.writable
+            Path(args.bin).resolve(strict=True),
+            args.store,
+            args.branch,
+            args.writable,
+            args.subtree,
         )
         if args.fork_from:
-            workspace.pin = await workspace.observe("fork", "--", args.fork_from, args.branch)
+            source = args.fork_from
+            if workspace.subtree:
+                # Preflight the exact commit before creating a persistent ref.
+                source = (
+                    await workspace.admit(source)
+                    if ID.fullmatch(source)
+                    else await workspace.observe("head", source)
+                )
+            workspace.pin = await workspace.observe("fork", "--", source, args.branch)
         else:
             workspace.pin = await workspace.observe("head", args.branch)
     except (Failure, OSError, TimeoutError, ValueError):
-        parser.error("cannot open or create the configured branch")
+        parser.error(
+            "cannot open or create the configured workspace. Check the branch and subtree."
+        )
     await serve(workspace)
 
 

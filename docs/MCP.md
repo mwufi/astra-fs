@@ -34,6 +34,14 @@ For a host that accepts an `mcpServers` object, replace the example paths with a
 
 For a writable task, use a dedicated branch such as `agent-42` and add `--writable`. Create it beforehand with `drift fork main agent-42` against the same store, or add `--fork-from main` to the first launch. The latter requires write access and refuses an existing destination. Remove `--fork-from` on reconnect.
 
+## Expose one directory
+
+To restrict the tool namespace, add `"--subtree", "packages/editor"` to the launcher's arguments. The directory must already exist. Omit this option for the entire branch. With this example an agent reads `src/main.c` to get `packages/editor/src/main.c`. Listing `""` shows the contents of `packages/editor`. List results, diff rows and pagination cursors use these relative names and exclude siblings such as `packages/editor-tests`.
+
+The server checks the native directory tree before admitting each new revision, including the exact source commit before creating a fork. If an external writer deletes the directory or replaces it with a file or symlink, `astra_head` reports `subtree_unavailable`. That revision remains inaccessible. The previous pin continues to work. After the operator restores a directory, call `astra_head` with `refresh` set to true to move forward.
+
+For a scoped batch, use a base ID the session has already observed. Both sides of a rename must stay under the virtual root. Edits cannot target the root itself. Link targets retain their link-relative meaning. The tools never follow links, and new links cannot contain parent components. The path length budget includes the launcher's prefix.
+
 ## Tool contract
 
 Start with `astra_head`. The server pins the startup commit. An external write changes `head` while default reads still see `pinned`. A successful batch or explicit refresh moves the pin. Read tools accept a full commit ID in `revision` only when the session observed it on this branch. The server remembers up to 64 distinct IDs plus the current pin.
@@ -71,4 +79,6 @@ Results appear as structured content and JSON text. Errors set the MCP error fla
 
 ## Scope
 
-Tools cannot choose a store, access arbitrary host paths, select a different branch, run shell commands or merge proposals. CLI diagnostics stay out of tool results. The server can return all file contents on the configured branch, including hidden files. Use a clean export and treat workspace bytes as untrusted input. Anyone with direct store access retains the store's permissions across branches. Use separate stores and scoped credentials when agents require isolation.
+Tools cannot choose a store, change the subtree, access arbitrary host paths, select a different branch, run shell commands or merge proposals. CLI diagnostics stay out of tool results. All content in the exposed directory is readable, including hidden files. Use a clean export and treat workspace bytes as untrusted input.
+
+The subtree guard applies to MCP tool inputs and outputs. The trusted server and native client still have store access and process full-tree metadata. Branch IDs and conditional writes cover the entire snapshot, so changes elsewhere can advance the head or cause a conflict. An operator who moves a file into the exposed directory makes it visible. Keep the launcher, shell and storage credentials outside the agent's control. Use separate stores and scoped credentials for isolation at the storage layer.
