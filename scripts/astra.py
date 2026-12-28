@@ -470,7 +470,18 @@ def position(reply, size, upload=None):
 
 def transfer(api, source, payload, check_source):
     size = payload["size"]
-    state = position(api.json("uploads", payload), size)
+
+    def acknowledged(reply, expected=None):
+        if "move_from" in payload:
+            require(
+                reply.get("move_from") == payload["move_from"]
+                and reply.get("path") == payload["path"]
+                and reply.get("commit") != payload["base"],
+                "gateway did not confirm the requested move, inspect the branch before retrying",
+            )
+        return position(reply, size, expected)
+
+    state = acknowledged(api.json("uploads", payload))
     upload = state["id"]
     print(f"upload {upload} at byte {state['offset']} of {size}", file=sys.stderr, flush=True)
     path = "uploads/" + upload
@@ -488,12 +499,14 @@ def transfer(api, source, payload, check_source):
                     "X-Astra-SHA256": hashlib.sha256(block).hexdigest(),
                 }
                 _, raw = api.request("PUT", f"{path}?offset={offset}", body=block, headers=headers)
-                state = position(decode(raw), size, upload)
+                state = acknowledged(decode(raw), upload)
                 require(state["offset"] == offset + count, "unexpected block acknowledgement")
+                if "move_from" in payload:
+                    require(state["commit"] is None, "unexpected publication on move block")
             else:
                 check_source()
                 reply = api.json(path + "/commit", {}, repeat=False, timeout=1260)
-                state = position(reply, size, upload)
+                state = acknowledged(reply, upload)
                 require(state["commit"] is not None, "missing publication acknowledgement")
             failures = 0
         except Interrupted as exc:
@@ -502,7 +515,7 @@ def transfer(api, source, payload, check_source):
             if failures >= 3:
                 raise
             time.sleep(max(exc.delay, 0.25 * 2**failures))
-            state = position(api.json("uploads", payload), size, upload)
+            state = acknowledged(api.json("uploads", payload), upload)
             require(state["offset"] >= offset, "upload cursor moved backwards")
             failures = failures + 1 if state["offset"] == offset else 0
     return state["commit"]
@@ -533,6 +546,10 @@ def resolve_base(api, value):
 
 def push(api, args):
     path = relative(args.path)
+    move_from = getattr(args, "move_from", None)
+    if move_from is not None:
+        require(relative(move_from) != path, "move source and destination must differ")
+        require(args.base is not None, "--move-from requires --base ID or --base-from DIR")
     base = resolve_base(api, args.base) if args.base is not None else api.head(args.branch)
     with regular(args.source) as source:
         info = os.fstat(source.fileno())
@@ -555,6 +572,8 @@ def push(api, args):
             "sha256": digest.hexdigest(),
             "message": args.message if args.message is not None else f"Publish {path}",
         }
+        if move_from is not None:
+            payload["move_from"] = move_from
         print(f"upload base {base}", file=sys.stderr, flush=True)
         try:
             return transfer(api, source, payload, check_source)
@@ -672,6 +691,10 @@ def arguments():
     upload = command("push", "publish one file with a conditional branch update")
     upload.add_argument("source", type=Path)
     upload.add_argument("path", help="remote relative path")
+    upload.add_argument(
+        "--move-from", metavar="OLD_PATH",
+        help="rename a remote file and replace its bytes in one commit (requires an explicit base)",
+    )
     upload.add_argument("-m", "--message")
     add_upload_base(upload)
     return parser.parse_args()

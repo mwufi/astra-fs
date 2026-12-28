@@ -73,13 +73,28 @@ python3 "$client" push review-job/videos/shot.json videos/shot.json \
     --base-from review-job -m "Adjust shot settings"
 ```
 
-`--base-from` takes the saved commit from the clone and checks its gateway address. It is an alternative to `--base ID`. The destination branch still comes from `-b` or `ASTRA_BRANCH`. Protect the local metadata as part of the job. The command leaves the original clone pinned. A stale head fails instead of overwriting a concurrent change. A different tunnel port has a different origin, so supply an independently verified `--base` after reconnecting through a new tunnel. If neither option is supplied to `push`, it observes the current branch head just before publication. That mode cannot detect changes made while the agent worked on an older version.
+`--base-from` takes the saved commit from the clone and checks its gateway address. It is an alternative to `--base ID`. The destination branch still comes from `-b` or `ASTRA_BRANCH`. Protect the local metadata as part of the job. The command leaves the original clone pinned. A stale head fails instead of overwriting a concurrent change. A different tunnel port has a different origin, so supply an independently verified `--base` after reconnecting through a new tunnel. If neither option is supplied to an ordinary `push`, it observes the current branch head just before publication. That mode cannot detect changes made while the agent worked on an older version.
+
+## Rename a remote file and publish new bytes
+
+Suppose the worker will replace `videos/rough.mp4` with a new render named `videos/final.mp4`. Pin the branch before rendering and upload the finished local file.
+
+```sh
+python3 "$client" clone edit-job
+# Finish and close final.mp4 locally.
+python3 "$client" push final.mp4 videos/final.mp4 \
+    --move-from videos/rough.mp4 --base-from edit-job -m "Publish the final cut"
+```
+
+`--move-from` requires `--base-from DIR` or `--base ID`. Both remote paths must be writable. The old path must be a regular file and the new path must be absent under an existing directory. A single conditional commit moves the name, preserves the remote mode and replaces the content. Earlier snapshots keep the old file. The command leaves the local source and clone untouched.
+
+The client sends the full replacement file and checks both paths on each upload reply. Older gateways reject the request. If a reply is missing a path or reports a different path, inspect the branch and retry the same request against its original base. Never split the operation into a push and a delete.
 
 ## Recover an interrupted push
 
 The client hashes a finished regular file in bounded blocks, then streams the missing bytes. Keep the source unchanged through publication. The gateway verifies each block and the completed file. A successful push prints a commit ID to stdout. The base, upload ID and initial byte offset go to stderr.
 
-1. After a disconnect or process restart, repeat the command with **the original `--base`**, same token, branch, path, message and file contents. The gateway returns the acknowledged offset or the receipt for a completed publication. The client rehashes the source locally and skips acknowledged bytes.
+1. After a disconnect or process restart, repeat the command with **the original pin**, same token, branch, path, `--move-from` if used, message and file contents. The gateway returns the acknowledged offset or the receipt for a completed publication. The client rehashes the source locally and skips acknowledged bytes.
 2. If the base is stale, inspect `head` and `log`. Exit code 3 means a conflict or failed precondition. Review the new revision before choosing another base. A fresh push without `--base` uses the head observed at the start of that invocation.
 3. Use `cancel UPLOAD_ID` to discard an abandoned, unpublished transfer with its original credential. Check the branch first when publication might already have happened. A cancellation cannot undo a published commit.
 
@@ -102,6 +117,7 @@ Use `python3 scripts/astra.py [-b BRANCH] COMMAND`. The branch defaults to `ASTR
 | `get PATH [--ref REF] [--offset N] [--length N] [-o FILE]` | Exact binary data |
 | `link PATH [--ref REF] [--at SECONDS]` | A pinned `astrafs://` link for a file or movie timestamp, checked using metadata only |
 | `push SOURCE PATH [--base ID or --base-from DIR] [-m MESSAGE]` | Upload or resume one file and print the new ID |
+| `push SOURCE PATH --move-from OLD_PATH (--base ID or --base-from DIR)` | Rename and replace a remote file in one commit |
 | `cancel UPLOAD_ID`, `meter` | JSON cancellation status or transfer counters |
 
 Git's [partial clone](https://git-scm.com/docs/git-clone) defers object retrieval. [Sparse checkout](https://git-scm.com/docs/git-sparse-checkout) selects working-tree paths. Astra uses its own HTTP protocol and [DriftFS snapshots](FORMAT.md) for those workflows and for reads inside large files. Tree operations still require the full metadata response. Use the [native Linux client](../README.md#build-and-run) for a mounted workspace, merge, audit or multi-file transaction.

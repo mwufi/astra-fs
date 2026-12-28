@@ -52,6 +52,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def upload_status(self, spec, status, phase):
+        if "move_from" in spec and self.server.fault != "missing-" + phase:
+            status = dict(status, move_from=spec["move_from"], path=spec["path"])
+            if self.server.fault == "wrong-" + phase:
+                status["move_from" if phase in ("init", "commit") else "path"] = "wrong"
+            if self.server.fault == "unchanged-commit" and phase == "commit":
+                status["commit"] = spec["base"]
+        return self.send(status)
+
     def request_api(self):
         state = self.server
         url = urlsplit(self.path)
@@ -134,7 +143,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(data, 206, **headers)
         if url.path == "/v1/uploads":
             spec = json.loads(raw)
+            if "move_from" in spec and state.fault == "legacy":
+                return self.send({"error": "unexpected upload field"}, 400)
             uid = hashlib.sha256(raw).hexdigest()[:32]
+            phase = "resume" if uid in state.uploads else "init"
             if uid not in state.uploads:
                 if state.branches[spec["branch"]] != spec["base"]:
                     return self.send({"error": "stale base"}, 409)
@@ -146,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             status = state.uploads[uid][-1]
             if state.fault == "oversize":
                 return self.send(dict(status, chunk_size=10 << 20))
-            return self.send(status)
+            return self.upload_status(spec, status, phase)
         if url.path.startswith("/v1/uploads/"):
             uid = url.path.split("/")[3]
             spec, data, status = state.uploads[uid]
@@ -169,8 +181,8 @@ class Handler(BaseHTTPRequestHandler):
                 status["offset"] = len(data)
                 if state.fault == "mutate":
                     os.utime(state.source, (1, 1))
-                if state.fault == "drop-put":
-                    state.fault = "drop-commit"
+                if state.fault in ("drop-put", "drop-bad-resume"):
+                    state.fault = "drop-commit" if state.fault == "drop-put" else "wrong-resume"
                     self.close_connection = True
                     return
             else:
@@ -185,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 if state.fault == "drop-commit":
                     self.close_connection = True
                     return
-            return self.send(status)
+            return self.upload_status(spec, status, "put" if self.command == "PUT" else "commit")
         return self.send({}, 404)
 
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = request_api
@@ -349,6 +361,51 @@ class AgentClient(unittest.TestCase):
         self.assertEqual(spec["path"], VIDEO)
         self.assertEqual(data, state.source.read_bytes())
 
+    def test_move_requires_distinct_paths_and_an_explicit_pin(self):
+        state = self.server
+        state.source.write_bytes(b"finished")
+        command = ("push", state.source, VIDEO, "--move-from")
+        self.cli(*command, TEXT, status=1)
+        for bad in ("", VIDEO, "../clip", "/clip", "dir//file"):
+            self.cli(*command, bad, "--base", BASE, status=1)
+        self.assertEqual(state.calls, [])
+
+    def test_move_stops_on_missing_or_wrong_echo_without_falling_back(self):
+        state = self.server
+        state.source.write_bytes(b"more than one block")
+        for fault, offsets in (
+            ("legacy", []),
+            ("missing-init", []),
+            ("wrong-init", []),
+            ("wrong-put", [0]),
+            ("drop-bad-resume", [0]),
+            ("wrong-commit", [0, 16]),
+            ("unchanged-commit", [0, 16]),
+        ):
+            with self.subTest(fault=fault):
+                state.fault = fault
+                state.offsets.clear()
+                state.branches["main"] = BASE
+                command = ("push", state.source, VIDEO, "--move-from", TEXT, "--base", BASE)
+                self.assertEqual(self.cli(*command, "-m", fault, status=1), b"")
+                self.assertEqual(state.offsets, offsets)
+        self.assertEqual(state.commits, 2)
+        self.assertTrue(all(spec["move_from"] == TEXT for spec, *_ in state.uploads.values()))
+        self.assertTrue(all(path.startswith("/v1/uploads") for _, path, _ in state.calls))
+
+    def test_move_recovers_lost_block_and_commit_acks_at_clone_pin(self):
+        state = self.server
+        self.cli("clone", "job")
+        state.source.write_bytes(b"upload" * 6)
+        state.fault = "drop-put"
+        args = ("push", state.source, "notes/moved", "--move-from", TEXT, "--base-from", "job")
+        for _ in range(2):
+            self.assertEqual(self.cli(*args).decode().strip(), NEXT)
+        self.assertEqual((state.commits, state.offsets), (1, [0, 16, 32]))
+        spec, data, _ = next(iter(state.uploads.values()))
+        self.assertEqual((spec["move_from"], spec["path"], spec["base"]), (TEXT, "notes/moved", BASE))
+        self.assertEqual(data, state.source.read_bytes())
+
     def test_push_from_clone_retries_same_receipt_but_rejects_a_stale_edit(self):
         state = self.server
         self.cli("clone", "job")
@@ -497,6 +554,39 @@ class AgentClient(unittest.TestCase):
             self.assertEqual(json.loads(self.cli("meter"))["file_bytes"], 37)
             self.cli("pull", "clone", "--only", VIDEO)
             self.assertEqual((self.work / "clone" / VIDEO).read_bytes(), content)
+
+    def test_real_gateway_move_from_clone_is_one_scoped_commit(self):
+        with self.real_gateway() as tokens:
+            main = self.cli("head").decode().strip()
+            self.cli("fork", "shots", "--base", main)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(astra_auth.main([
+                    "add", "--name", "editor", "--branch", "shots", "--subtree", "renders",
+                    "--auth-file", str(self.work / "clients.json"), "--output-dir", str(tokens),
+                ]), 0)
+            self.env.update(ASTRA_BRANCH="shots", ASTRA_TOKEN_FILE=str(tokens / "editor.token"))
+            source, target = self.server.source, "renders/final + 彩色.mp4"
+            source.write_bytes(b"old")
+            pin = self.cli("push", source, VIDEO, "--base", main).decode().strip()
+            self.cli("clone", "job")
+            data = video(17, (8 << 20) + 37)
+            source.write_bytes(data)
+            command = ("push", source, target, "--move-from", VIDEO)
+            before = json.loads(self.cli("meter"))
+            tip = self.cli(*command, "--base-from", "job")
+            self.assertEqual(self.cli(*command, "--base", pin), tip)
+            after = json.loads(self.cli("meter"))
+            self.assertEqual(after["upload_bytes"] - before["upload_bytes"], len(data))
+            self.assertEqual(after["file_bytes"], before["file_bytes"])
+            self.assertEqual(self.cli("head"), tip)
+            self.assertEqual(self.cli("head", "main").decode().strip(), main)
+            self.assertEqual(json.loads(self.cli("log", "-n", "1"))["commits"][0]["parents"], [pin])
+            self.assertEqual(self.cli("get", VIDEO, "--ref", pin), b"old")
+            self.cli("get", VIDEO, status=1)
+            self.assertEqual(self.cli("get", target, "--offset", str(len(data) - 41)), data[-41:])
+            source.write_bytes(b"different")
+            self.cli(*command, "--base-from", "job", status=3)
+            self.assertEqual(self.cli("head"), tip)
 
     @unittest.skipUnless(os.getenv("DRIFT_BIN"), "native merge and promotion require DRIFT_BIN")
     def test_native_review_of_two_commit_video(self):
