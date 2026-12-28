@@ -23,6 +23,7 @@ python3 -IB tests/test_astra_mount.py
 # Journal recovery and concurrent editors use the same engine on Linux and Mac.
 python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_rename_recovery.py
+python3 -IB mac/Local/test_restart.py
 ASTRA_BACKUP_MOTO="${DRIFT_TEST_MOTO:-0}" python3 tests/test_astra_backup.py
 python3 tests/checkout_plan.py "$DRIFT_BIN"
 python3 tests/read_set.py "$DRIFT_BIN"

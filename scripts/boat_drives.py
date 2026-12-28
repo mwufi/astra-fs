@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ sys.path[:0] = [str(ROOT / "mac/Drive"), str(ROOT / "scripts")]
 import astra
 from drive import Sync
 from filesystem import FileSystem
+from journal import PAGE
 from nfs import Volume, _mountinfo
 
 
@@ -68,6 +70,60 @@ def mac_drive(origin, token):
         expect(_mountinfo(point) is None, "drive remains mounted")
         point.rmdir()
         scratch.rmdir()
+
+
+def recover_sparse(origin, token, base):
+    """Reopen the client with no page cache, then publish just the queued bytes."""
+    size = 16 << 20
+    changes = {index * PAGE + 11: b"Z" for index in range(40)}
+    with tempfile.TemporaryDirectory(prefix="astra-reopen-") as scratch:
+        folder = Path(scratch).resolve() / "journal"
+        with (
+            contextlib.closing(astra.Gateway.session(origin, token)) as api,
+            contextlib.closing(FileSystem(api, "main", folder)) as writer,
+        ):
+            expect(writer.scope == "Shared" and writer.writable and writer.pin == base,
+                   "unexpected recovery test workspace")
+            file = writer.lookup(writer.lookup(1, "Shared"), "scene.bin")
+            expect(writer.getattr(file)["size"] == size, "wrong recovery fixture")
+            for offset, value in changes.items():
+                writer.write(file, offset, value)
+            writer.fsync(file)
+            dirty = writer.status()
+            expect(dirty["pending"] == 1 and dirty["publications"] == 0,
+                   "expected an unpublished journal")
+        with (
+            contextlib.closing(astra.Gateway.session(origin, token)) as api,
+            contextlib.closing(FileSystem(api, "main", folder)) as resumed,
+        ):
+            expect(resumed.pin == base and resumed.status()["pending"] == 1,
+                   "drive lost its local save")
+            before = api.json("meter")
+            expect(resumed.synchronize(force=True), "cold publication failed")
+            expect(not resumed.synchronize(force=True), "duplicate publication")
+            after = api.json("meter")
+            status = resumed.status()
+            expect(status["commit"] != base and status["conflicts"] == status["pending"] == 0,
+                   "recovered branch did not settle")
+            delta = {k: after.get(k, 0) - before.get(k, 0) for k in (
+                "patches", "patch_bytes", "upload_bytes", "file_bytes",
+                "whole_files", "patch_read_bytes", "patch_write_bytes",
+            )}
+            expect(delta["patches"] == 1 and delta["upload_bytes"] == delta["patch_bytes"] == len(changes)
+                   and delta["file_bytes"] == delta["whole_files"] == status["received"] == 0,
+                   "unexpected traffic after opening a cold journal")
+    # Construct the oracle from the fixture recipe without reading back the asset.
+    expected = hashlib.sha256()
+    for start in range(0, size, PAGE):
+        page = bytearray(b"B" * PAGE)
+        if start + 11 in changes:
+            page[11:12] = changes[start + 11]
+        if start + PAGE == size:
+            page[-128:-118] = b"From-Linux"
+        expected.update(page)
+    return {"commit": astra.commit(status["commit"]), "dirty_pages": len(changes),
+            "initial_read_bytes": dirty["received"], "after_restart": delta,
+            "expected_sha256": expected.hexdigest()}
 
 
 def exercise(lab, guests, boat, stop_process):
@@ -171,6 +227,15 @@ def exercise(lab, guests, boat, stop_process):
                    "unexpected reads or sparse edit traffic")
         lab.shell(a, f"env -i ./drift --store live-objects verify {tree['commit']} --history",
                   timeout=90, log="drives-verify.log")
-        print("Verified three mounted clients and the final native history", flush=True)
+        print("Verified three mounted clients. Reopening a pending 40-page save.", flush=True)
+        restart = recover_sparse(url, desktop, tree["commit"])
+        pin = restart["commit"]
+        digest = lab.shell(a, f"env -i ./drift --store live-objects cat {pin} Shared/scene.bin "
+                              "| sha256sum", timeout=90).split()[0].decode("ascii")
+        expect(digest == restart["expected_sha256"], "unexpected asset bytes after restart")
+        restart["verified_sha256"] = digest
+        lab.shell(a, f"env -i ./drift --store live-objects verify {pin} --history",
+                  timeout=90, log="drives-restart.log")
+        print("Verified the complete asset and history after a 40-byte cold save", flush=True)
         return {"linux": results, "mac": status, "meter": meter,
-                "history_verified": True, "asset_bytes": 16 << 20}
+                "history_verified": True, "asset_bytes": 16 << 20, "restart": restart}

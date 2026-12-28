@@ -20,6 +20,7 @@ import astra
 
 PAGE = 128 << 10
 ZERO = bytes(PAGE)
+MAX_RANGES = 256
 
 
 def private_folder(path: Path):
@@ -66,6 +67,63 @@ class Attempt:
     sha256: str | None = None
     checks: tuple = ()
     commit: str | None = None
+
+
+def _range_key(edit, ranges):
+    # A stale or damaged hint must never omit bytes. Bind it to the exact
+    # generation and immutable source, including across app downgrades.
+    return hashlib.sha256(astra.encode(
+        [edit.key, edit.source_content, edit.original, edit.version, ranges]
+    )).digest()
+
+
+def _ranges(db, edit):
+    if not edit.source_content or edit.keep != edit.original or edit.size != edit.original:
+        return None
+    row = db.execute(
+        "SELECT spans,digest FROM write_ranges WHERE file=? "
+        "AND length(spans) BETWEEN 1 AND 32768 AND length(digest)=32", (edit.key,)
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        spans = json.loads(row[0])
+        if not isinstance(spans, list) or not 0 < len(spans) <= MAX_RANGES:
+            return None
+        previous = 0
+        for version, first, end in spans:
+            if (any(type(i) is not int for i in (version, first, end))
+                    or not previous < version <= edit.version or not 0 <= first < end <= edit.size):
+                return None
+            previous = version
+        if row[1] == _range_key(edit, spans):
+            return spans
+    except (TypeError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def _page_ranges(db, edit):
+    """Coalesce overlapping writes and split them at the boundaries of cached pages."""
+    spans = _ranges(db, edit)
+    if not spans:
+        return None
+    windows = {}
+    count = 0
+    for first, end in sorted((first, end) for _, first, end in spans):
+        while first < end:
+            index, start = divmod(first, PAGE)
+            stop = min(end - index * PAGE, PAGE)
+            page = windows.setdefault(index, [])
+            if page and start <= page[-1][1]:
+                page[-1] = page[-1][0], max(page[-1][1], stop)
+            else:
+                count += 1
+                if count > MAX_RANGES:
+                    return None
+                page.append((start, stop))
+            first = index * PAGE + stop
+    return windows
 
 
 class Pages:
@@ -161,6 +219,23 @@ class Frozen:
             digest.update(block)
         return digest.hexdigest()
 
+    def patch_parts(self):
+        # Pages remain the full recovery source of truth. Fall back to them
+        # for old journals, size changes and highly fragmented edits.
+        windows = _page_ranges(self.db, self.edit)
+        for index, data in self.db.execute(
+            "SELECT page,body FROM pieces WHERE file=? ORDER BY page", (self.edit.key,)
+        ):
+            if windows is None:
+                yield index * PAGE, data
+            else:
+                for start, end in windows.pop(index, ()):
+                    if end > len(data):
+                        raise OSError(errno.EIO, "Incomplete drive journal page")
+                    yield index * PAGE + start, data[start:end]
+        if windows:
+            raise OSError(errno.EIO, "Missing drive journal page")
+
 
 class Journal:
     def __init__(self, folder):
@@ -199,6 +274,10 @@ class Journal:
                     file TEXT PRIMARY KEY REFERENCES edits(file) ON DELETE CASCADE,
                     evidence TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS write_ranges (
+                    file TEXT PRIMARY KEY REFERENCES edits(file) ON DELETE CASCADE,
+                    spans BLOB NOT NULL, digest BLOB NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS renames (
                     message TEXT PRIMARY KEY, base TEXT NOT NULL, source TEXT NOT NULL,
                     destination TEXT NOT NULL, file TEXT
@@ -236,6 +315,31 @@ class Journal:
 
     def forget(self, edit):
         self.db.execute("DELETE FROM edits WHERE file=?", (edit.key,))
+
+    def advance(self, old, new, *, written=None, first_write=False, accepted=None):
+        """Update optional write ranges in the same transaction as their pages."""
+        self.save(new)
+        if (not new.source_content or new.size != new.keep or new.keep != new.original
+                or new.original != old.original):
+            return
+        # A pre-existing edit without a usable log may already have dirty bytes
+        # anywhere in its pages. Only start a log from a clean remote inode.
+        spans = [] if first_write else _ranges(self.db, old)
+        if spans is None:
+            return
+        if accepted is not None:
+            spans = [row for row in spans if row[0] > accepted]
+            if not spans:
+                # The acknowledged snapshot now contains every dirty byte.
+                # A later chmod or mtime update can publish metadata alone.
+                self.db.execute("DELETE FROM pieces WHERE file=?", (old.key,))
+        if written is not None:
+            spans.append([new.version, *written])
+        if not spans or len(spans) > MAX_RANGES:
+            self.db.execute("DELETE FROM write_ranges WHERE file=?", (old.key,))
+            return
+        self.db.execute("INSERT OR REPLACE INTO write_ranges VALUES (?,?,?)",
+                        (new.key, astra.encode(spans), _range_key(new, spans)))
 
     def record(self, attempt):
         self.db.execute("INSERT OR REPLACE INTO attempts VALUES (?,?)",

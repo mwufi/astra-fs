@@ -22,6 +22,8 @@ The [self-host exercise](../scripts/boat-selfhost.sh) uses its own prefix on the
 
 On a Mac controller, add `--live-mounts` to the two-guest command. The controller uses an isolated native volume and gives each of the two Linux FUSE clients a separate short-lived token scoped to `Shared`. The first agent writes a request, the second edits the tail of a 16 MiB asset and the Mac responds via a temporary file and rename. The agents then rename the original request and remove the response. The lab requires convergence, a verified final history, constrained range traffic and a sparse patch. The mount uses its own private temporary directory. It leaves the desktop workspace and Finder Favorite alone.
 
+After that exchange the Mac controller uses the same drive backend without a mount. It edits one byte in each of 40 pages and closes the writer before publication. The second instance must open the journal with an empty cache, send exactly 40 bytes of patch data and make zero file reads on the gateway. The first writer’s page reads are counted separately. The Linux guest hashes the entire result and verifies the new history. The controller independently calculates the expected digest from the fixture recipe. See `live_mounts.restart`, `drives-verify.log` and `drives-restart.log` in the lab result.
+
 ```sh
 python3 -IB scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --new 2 --extended --live-mounts
 ```

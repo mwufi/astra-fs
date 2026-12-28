@@ -507,6 +507,100 @@ class Drive(unittest.TestCase):
             self.assertEqual(old[:start] + part + old[start + len(part):], new)
             self.assertLessEqual(len(part), b - a)
 
+    def test_disjoint_patches_survive_cache_loss(self):
+        a = self.left
+        # Dirty pages exceed the 4 MiB patch ceiling. Only send the spans
+        # this writer changed, even after the foreground cache disappears.
+        body = bytearray(b"0" * (40 * PAGE + 31))
+        ino = self.create(a, "scene", body)
+        for index in range(40):
+            pos = index * PAGE + 7
+            a.write(ino, pos, b"v")
+            body[pos] = ord("v")
+        for start, data in [(75, b"abcd"), (74, b"ZW"), (78, b"yx"), (PAGE - 1, b"xy")]:
+            a.write(ino, start, data)
+            body[start:start + len(data)] = data
+        a.setattr(ino, mode=0o600, mtime=4711)
+        a.fsync(ino)
+        a.close()
+        fresh = self.connect("left")
+        before = fresh.api.json("meter")
+        self.assertTrue(fresh.synchronize())
+        after = fresh.api.json("meter")
+        self.assertEqual(after["upload_bytes"] - before["upload_bytes"], 48)
+        self.assertEqual(after["patch_bytes"], 48)
+        self.assertEqual(after["file_bytes"], before["file_bytes"])
+        self.assertFalse(fresh.journal.db.execute("SELECT 1 FROM write_ranges").fetchall())
+        self.right.refresh()
+        ino = self.right.lookup(1, "scene")
+        self.assertEqual(self.right.getattr(ino)["mode"], 0o600)
+        for offset in range(0, len(body), 1 << 20):
+            self.assertEqual(self.right.read(ino, offset, 1 << 20), body[offset:offset + (1 << 20)])
+
+    def test_optional_range_hints_never_replace_the_journal(self):
+        a = self.left
+        for case in ("legacy", "missing", "corrupt", "stale", "overflow"):
+            with self.subTest(case=case):
+                original = bytearray(b"x" * (2 * PAGE + 8))
+                ino = self.create(a, case, original)
+                a.write(ino, 101, b"a")
+                original[101] = ord("a")
+                db = a.journal.db
+                with db:
+                    if case == "legacy":
+                        db.execute("DROP TABLE write_ranges")
+                    elif case == "missing":
+                        db.execute("DELETE FROM write_ranges")
+                    elif case == "corrupt":
+                        db.execute("UPDATE write_ranges SET spans=?", (b"not JSON",))
+                    elif case == "stale":
+                        db.execute("UPDATE write_ranges SET spans=?", (b"[[1,200,201]]",))
+                if case == "overflow":
+                    for n in range(256):
+                        a.write(ino, 200 + n, b"b")
+                        original[200 + n] = ord("b")
+                    self.assertFalse(db.execute("SELECT 1 FROM write_ranges").fetchall())
+                a.close()
+                a = self.connect("left")
+                ino = a.lookup(1, case)
+                a.write(ino, PAGE + 3, b"z")
+                original[PAGE + 3] = ord("z")
+                self.assertTrue(a.synchronize(force=True))
+                self.right.refresh()
+                path = self.right.lookup(1, case)
+                self.assertEqual(self.right.read(path, 0, len(original)), original)
+
+    def test_range_write_rollback_keeps_previous_generation(self):
+        a = self.left
+        ino = self.create(a, "asset", b"abcdef")
+        a.write(ino, 2, b"X")
+        a.journal.db.execute("""
+            CREATE TEMP TRIGGER reject_span BEFORE INSERT ON write_ranges
+            BEGIN SELECT RAISE(ABORT, 'write fault'); END
+        """)
+        with self.assertRaises(OSError):
+            a.write(ino, 3, b"Z")
+        self.assertEqual(a.read(ino, 0, 6), b"abXdef")
+        a.close()
+        fresh = self.connect("left")
+        self.assertTrue(fresh.synchronize(force=True))
+        self.right.refresh()
+        self.assertEqual(self.right.read(self.right.lookup(1, "asset"), 0, 6), b"abXdef")
+
+    def test_range_then_truncate_and_regrow_zeroes_the_gap(self):
+        a = self.left
+        ino = self.create(a, "take", b"x" * (2 * PAGE))
+        a.write(ino, PAGE + 20, b"discard")
+        a.setattr(ino, size=41)
+        a.setattr(ino, size=2 * PAGE)
+        a.write(ino, PAGE + 4, b"keep")
+        a.close()
+        restart = self.connect("left")
+        self.assertTrue(restart.synchronize(force=True))
+        self.right.refresh()
+        actual = self.right.read(self.right.lookup(1, "take"), 0, 2 * PAGE)
+        self.assertEqual(actual, b"x" * 41 + bytes(PAGE + 4 - 41) + b"keep" + bytes(PAGE - 8))
+
     def test_tags_do_not_survive_remote_deletion(self):
         a, b = self.left, self.right
         self.create(a, "clip", b"video")

@@ -58,6 +58,14 @@ The default state directory is `$XDG_STATE_HOME/astra-mount` or `~/.local/state/
 
 After an interrupted session, preserve this directory. If a disconnected mount remains, unmount it normally first. Rerun the same command with the same origin, branch, token and state. A different credential or a changed tunnel port selects a different journal. Before retiring an agent or rotating its token, confirm publication and retain a backup of pending work. Never erase a journal to clear an error.
 
+## Recovering small edits
+
+The Linux and Mac clients keep a complete copy of each dirty 128 KiB page. For overwrites that preserve file size, the journal also records up to 256 write ranges per file. A fresh client can publish those ranges without downloading the old pages a second time. The original read needed to populate a partial page still counts. A patch saves client bandwidth. Rebuilding an affected storage chunk at the gateway can cost far more.
+
+Both records share one SQLite transaction. A generation number identifies which writes were in flight when a save began. If the gateway committed a save before the client exited, the client checks its receipt or patch evidence in branch history before retiring those ranges. Later writes stay pending. A missing, stale or invalid range record, a file resize, or an excessive number of writes sends the client back to the complete dirty pages. A full upload remains possible. Preserve the entire state directory across versions.
+
+Run `python3 -IB mac/Local/test_restart.py` to interrupt a packaged client and reopen it after a gateway restart. Run `python3 -IB mac/Drive/test_filesystem.py` for legacy journal handling, partial pages, an interrupted range update, conflicts and truncation.
+
 ## Test on one host
 
 `python3 -IB tests/test_astra_mount.py` runs the adapter over a disposable loopback gateway. For two real FUSE mounts with a built native Linux executable, use this command as a regular account.

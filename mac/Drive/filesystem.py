@@ -18,7 +18,7 @@ from functools import wraps
 from pathlib import PurePosixPath
 
 import astra
-from journal import PAGE, Attempt, Edit, Journal, Pages
+from journal import MAX_RANGES, PAGE, Attempt, Edit, Journal, Pages
 
 ROOT = 1
 FINDER = {".DS_Store", ".Spotlight-V100", ".TemporaryItems", ".Trashes", ".fseventsd", "Icon\r"}
@@ -394,9 +394,10 @@ class FileSystem:
             node.mtime, node.size = self.system[node.path][0], len(blob)
         else:
             with self.journal.db:
-                edit = self.journal.write(self.pages, self._edit(node), offset, data)
+                old = self._edit(node)
+                edit = self.journal.write(self.pages, old, offset, data)
                 edit = replace(edit, mtime=time.time_ns(), version=edit.version + 1)
-                self.journal.save(edit)
+                self.journal.advance(old, edit, written=(offset, end), first_write=node.edit is None)
             self._mark(node, edit)
         return len(data)
 
@@ -466,13 +467,13 @@ class FileSystem:
             self.system[node.path] = stamp, data
             node.mode, node.size, node.mtime = mode, len(data), stamp
         elif node.edit or size is not None and size != node.size:
-            edit = self._edit(node)
+            old = edit = self._edit(node)
             with self.journal.db:
                 if size is not None:
                     edit = self.journal.resize(edit, size)
                 edit = replace(edit, mode=mode, mtime=stamp, version=edit.version + 1,
                                mode_changed=edit.mode_changed or mode != edit.mode)
-                self.journal.save(edit)
+                self.journal.advance(old, edit)
             self._mark(node, edit)
         elif mode != node.mode:
             self._load(self._apply([{"op": "chmod", "path": node.path, "mode": mode}]))
@@ -598,18 +599,16 @@ class FileSystem:
                 or edit.size - edit.keep > self.patch_max):
             return None
         parts, checks, count = [], [], 0
-        for index, data in frozen.db.execute(
-            "SELECT page,body FROM pieces WHERE file=? ORDER BY page", (edit.key,)
-        ):
-            offset = index * PAGE
+        for offset, data in frozen.patch_parts():
+            within = offset % PAGE
             with self.lock:
-                prior = self.pages.cached(edit.pin, edit.source, offset)
+                prior = self.pages.cached(edit.pin, edit.source, offset - within)
             keep = max(0, edit.keep - offset)
             if keep == 0 or prior is not None:
-                prior = (prior or b"")[:min(keep, len(data))].ljust(len(data), b"\0")
+                prior = (prior or b"")[within:within + min(keep, len(data))].ljust(len(data), b"\0")
             offset, data = changed_part(offset, data, prior)
             count += len(data)
-            if count > self.patch_max or len(parts) >= 256:
+            if count > self.patch_max or len(parts) >= MAX_RANGES:
                 return None
             parts.append({"offset": offset, "data": base64.b64encode(data).decode("ascii")})
             checks.append((offset, len(data), hashlib.sha256(data).hexdigest()))
@@ -841,9 +840,10 @@ class FileSystem:
                 if current.version == edit.version:
                     self.journal.db.execute("DELETE FROM pieces WHERE file=?", (edit.key,))
                     keep = edit.size
-                self.journal.save(replace(current, expected=content, original=edit.size,
-                                          mode_changed=current.mode_changed or mode_pending,
-                                          keep=keep, pin=pin, source=edit.path, source_content=content))
+                updated = replace(current, expected=content, original=edit.size,
+                                  mode_changed=current.mode_changed or mode_pending,
+                                  keep=keep, pin=pin, source=edit.path, source_content=content)
+                self.journal.advance(current, updated, accepted=edit.version)
         self.publications += 1
 
     def _acknowledge(self, tree, edit):

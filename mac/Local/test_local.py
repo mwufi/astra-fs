@@ -17,11 +17,11 @@ from pathlib import Path
 PACK = Path(__file__).resolve().with_name("package.sh")
 
 
-class LocalWorkspace(unittest.TestCase):
+class PackagedWorkspace(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.package = self.root / "Astra FS.app/Contents/Resources/Workspace"
         self.home = self.root / "Application Support/Astra FS/Local"
         self.access = self.home / "access"
@@ -106,6 +106,8 @@ class LocalWorkspace(unittest.TestCase):
         )
         return result.stdout
 
+
+class LocalWorkspace(PackagedWorkspace):
     def test_seed_once_real_multiblock_upload_and_restart(self):
         sample = bytes(range(256)) * 512
         self.sample.write_bytes(sample)
