@@ -7,7 +7,7 @@ An agent publishes its movie once. Astra FS can jump to a frame by requesting th
 Use macOS 14 or newer. Build a local disk image from trusted sources or use the one you built on this Mac. The universal build below includes the Finder helper and a personal workspace with a 24-second sample. Building the sample requires Python 3.10+ and FFmpeg with libx264. FFprobe is optional.
 
 ```sh
-git clone --branch codex/agent-filesystem --single-branch https://github.com/mwufi/astra-fs.git
+git clone --branch main --single-branch https://github.com/mwufi/astra-fs.git
 cd astra-fs
 out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
 mac/build.sh --output "$out" --universal --with-finder --with-workspace

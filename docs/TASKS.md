@@ -2,7 +2,7 @@
 
 A worker updates a small program in a repository that also holds a large asset. Another worker changes a header. The paths merge cleanly, but the program depended on the original header. This exercise checks a transfer budget, rejects the stale combination, tests the independent fix, publishes it and restores the entire project offline.
 
-Use the review branch with the 0.4.0 executable at `./drift`, Python 3.11+, a C compiler and standard Linux tools. The [planner](CHECKOUT-PLAN.md) and [declared reads](READ-SETS.md) are companion scripts added after the release build. Run the blocks in one shell. Everything lives in a fresh temporary directory.
+Use the [Linux package](TEST-LAB.md#package-a-verified-linux-build) or build `./drift` from `main`. You need Python 3.11+, a C compiler and standard Linux tools. Run the [planner](CHECKOUT-PLAN.md) and [declared reads](READ-SETS.md) from the same source revision. Run the blocks in one shell. Everything lives in a fresh temporary directory.
 
 ## Pin and extract the working set
 

@@ -103,6 +103,9 @@ class Package(unittest.TestCase):
             self.assertEqual(tar.getmember(root + "scripts/run").mode, 0o755)
             self.assertEqual(tar.extractfile(root + "drift").read(), self.binary)
             self.assertEqual(tar.extractfile(root + "REVISION").read(), b"a" * 40 + b"\n")
+            guide = tar.extractfile(root + "QUICKSTART.md").read()
+            self.assertIn(b"https://github.com/mwufi/astra-fs/blob/main/docs/RESULTS.md", guide)
+            self.assertIn(self.data["revision"].encode(), guide)
             lines = tar.extractfile(root + "SHA256SUMS").read().decode().splitlines()
             self.assertEqual(len(lines), len(tar.getnames()) - 1)
             for line in lines:

@@ -141,7 +141,7 @@ and its own limited access token. A Mac can connect to the same gateway.
 See the [agent workflow](docs/WORKFLOWS.md), [combined review](docs/REVIEW.md),
 [Blender experiments](docs/ASSETS.md) and [optional MCP server](docs/MCP.md).
 The source and notices are included. The compiler and Python dependencies are separate.
-The [online report](https://github.com/mwufi/astra-fs/blob/codex/agent-filesystem/docs/RESULTS.md)
+The [online report](https://github.com/mwufi/astra-fs/blob/main/docs/RESULTS.md)
 contains the post-test evidence.
 
 Keep an independent backup. A writable mount checkpoints locally on sync and

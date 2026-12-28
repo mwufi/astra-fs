@@ -6,7 +6,7 @@ Use the separate [Mac media lab](CLOUD-VIDEO.md#reproduce) to generate a 2 GiB m
 
 ## Run a trusted commit from the controller
 
-Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-reference) on the controller. Commit any changes to a local review branch first. The controller sends only the Git archive of the specified revision. The guest receives neither the controller's checkout nor its Boat credentials.
+Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-reference) on the controller. Commit changes first and record the full Git revision you intend to test. The controller sends only the Git archive of the specified revision. The guest receives neither the controller's checkout nor its Boat credentials.
 
 **This command starts two billable VMs.** Each runs with `--no-env --no-snapshots --ttl 3600`. The controller sets a separate 55-minute deadline and tries to stop its own guests on exit. Stopping these VMs erases their disks.
 
@@ -41,7 +41,7 @@ python3 scripts/package_linux.py test-results/astra-REPLACE-WITH-RUN-ID --agent
 
 The second command builds a portable [agent kit](AGENT-KIT.md) from the same archive. The kit includes a CLI, video publisher, folder sync script, two guides, the license, revision and checksums. Give each worker a separate private token through its secret manager.
 
-Compare the archive with its published digest before extracting into a fresh Linux directory. Follow `QUICKSTART.md` inside the directory. Scripts added after the tested Git revision are available separately in the review branch. Run `python3 tests/package_linux.py` for offline packaging tests.
+Compare the archive with its published digest before extracting into a fresh Linux directory. Follow `QUICKSTART.md` inside the directory. For a reproducible run use the packaged scripts. The default `main` branch can contain later changes. Run `python3 tests/package_linux.py` for offline packaging tests.
 
 ### Reuse an existing guest
 
@@ -157,4 +157,4 @@ The controller runs a pinned revision and retains logs locally. Publishing a bra
 
 For a first automated experiment, cap runs at two VMs and an hour per guest. Enforce an independent controller deadline and a limit on launches, storage, requests and egress. Compare a baseline and one change on the same guest, alternating order. Record host CPU, kernel, compiler, code SHA, cache state, request counts, bytes, time to first file and full build time. Measure repeated trials and inspect outliers. Shared CPU scheduling is noisy.
 
-Stop on any incorrect byte, lost acknowledged write, unexpected conflict outcome, runaway resource use or inconclusive result. Keep changes on a review branch. Measure the persistent range reader against the legacy control and opt-in whole-pack reads. Keep sparse byte cost visible alongside compiler wall time.
+Stop on any incorrect byte, lost acknowledged write, unexpected conflict outcome, runaway resource use or inconclusive result. Keep experimental changes on a review branch until approved. Measure the persistent range reader against the legacy control and opt-in whole-pack reads. Keep sparse byte cost visible alongside compiler wall time.
