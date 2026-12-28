@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -383,21 +384,7 @@ class SyncTest(unittest.TestCase):
             self.invoke(self.b)
             if i == 2:
                 (self.a / "note.txt").write_bytes(b"local version")
-            code = f"""
-import os, sys
-sys.path.insert(0, sys.argv.pop(1))
-from scripts import astra_sync
-real = os.{method}
-def crash(a, b, **kw):
-    result = real(a, b, **kw)
-    if (b if '{method}' == 'rename' else a) == '{trigger}':
-        os._exit(67)
-    return result
-os.{method} = crash
-sys.exit(astra_sync.main())
-"""
-            self.invoke(self.a, status=67, target=["-c", code, ROOT])
-            self.assertEqual(len(list(self.a.glob(".astra-sync-*"))), 1)
+            self.interrupt_operation(method, trigger)
             self.invoke(self.a)
             self.assertEqual((self.a / "note.txt").read_bytes(), body)
             self.assertEqual(list(self.a.glob(".astra-sync-*")), [])
@@ -405,6 +392,23 @@ sys.exit(astra_sync.main())
         copies = list(self.b.glob("*conflict*"))
         self.assertEqual(len(copies), 1)
         self.assertEqual(copies[0].read_bytes(), b"local version")
+
+    def interrupt_operation(self, method, trigger):
+        code = f"""
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+from scripts import astra_sync
+real = os.{method}
+def crash(*args, **kw):
+    result = real(*args, **kw)
+    if args[int('{method}' == 'rename')] == '{trigger}':
+        os._exit(67)
+    return result
+os.{method} = crash
+sys.exit(astra_sync.main())
+"""
+        self.invoke(self.a, status=67, target=["-c", code, ROOT])
+        self.assertEqual(len(list(self.a.glob(".astra-sync-*"))), 1)
 
     def test_foreground_reconnects_after_offline_edit(self):
         self.seed()
@@ -431,6 +435,109 @@ sys.exit(astra_sync.main())
         self.assertEqual(json.loads(output.getvalue())["uploaded"], 1)
         self.invoke(self.b)
         self.assertEqual((self.b / "note.txt").read_text(), "offline")
+
+    @staticmethod
+    def editor_save(path, data):
+        temp = path.with_name("." + path.name + ".tmp")
+        with temp.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+
+    def test_offline_atomic_saves_keep_both_versions_and_editor_metadata(self):
+        self.seed()
+        hidden = self.a / ".DS_Store"
+        hidden.write_bytes(b"Finder")
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        self.editor_save(self.a / "note.txt", b"mine")
+        (self.a / "note.txt").chmod(0o640)
+        outcome = self.invoke(self.a)
+        self.assertEqual(len(outcome["conflicts"]), 1)
+        sibling = outcome["conflicts"][0]
+        self.invoke(self.b)
+        for folder in (self.a, self.b):
+            self.assertEqual((folder / "note.txt").read_bytes(), b"peer")
+            self.assertEqual((folder / sibling).read_bytes(), b"mine")
+        self.assertEqual(stat.S_IMODE((self.a / sibling).stat().st_mode), 0o640)
+        self.assertEqual(hidden.read_bytes(), b"Finder")
+        self.assertEqual(self.paths(), {"work", "work/note.txt", "work/" + sibling})
+
+    def test_interrupted_incoming_copy_does_not_undo_peer_revert(self):
+        self.seed()
+        self.editor_save(self.b / "note.txt", b"intermediate")
+        self.invoke(self.b)
+        self.interrupt_operation("link", "new")
+        self.editor_save(self.b / "note.txt", b"base")
+        reverted = self.invoke(self.b)["commit"]
+        reply = self.invoke(self.a)
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"base")
+        self.assertEqual(reply["commit"], reverted)
+        self.assertEqual(reply["uploaded"], 0)
+        self.assertEqual(list(self.a.glob(".astra-sync-*")), [])
+
+    def test_interrupted_conflict_does_not_delete_peer_revert(self):
+        self.seed()
+        self.editor_save(self.b / "note.txt", b"intermediate")
+        self.invoke(self.b)
+        self.editor_save(self.a / "note.txt", b"mine")
+        self.interrupt_operation("link", "old")
+        self.editor_save(self.b / "note.txt", b"base")
+        self.invoke(self.b)
+        self.interrupt_operation("unlink", "old")
+        reply = self.invoke(self.a)
+        self.assertEqual(reply["deleted_remote"], 0)
+        self.invoke(self.b)
+        for folder in (self.a, self.b):
+            self.assertEqual((folder / "note.txt").read_bytes(), b"base")
+            self.assertEqual([f.read_bytes() for f in folder.glob("*conflict*")], [b"mine"])
+            self.assertEqual(list(folder.glob(".astra-sync-*")), [])
+
+    def test_interrupted_conflict_can_accept_an_edit_to_the_saved_copy(self):
+        self.seed()
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        self.editor_save(self.a / "note.txt", b"mine")
+        self.interrupt_operation("link", "old")
+        (sibling,) = self.a.glob("*conflict*")
+        sibling.write_bytes(b"edited after interruption")
+        self.invoke(self.a)
+        self.invoke(self.b)
+        for folder in (self.a, self.b):
+            self.assertEqual((folder / "note.txt").read_bytes(), b"peer")
+            self.assertEqual((folder / sibling.name).read_bytes(), b"edited after interruption")
+            self.assertEqual(list(folder.glob(".astra-sync-*")), [])
+
+    def test_atomic_editor_save_after_interrupted_install_preserves_both(self):
+        self.seed()
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        self.interrupt_operation("link", "new")
+        self.editor_save(self.a / "note.txt", b"local unsynced")
+        self.editor_save(self.b / "note.txt", b"peer unsynced")
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.invoke(self.b)
+        for folder in (self.a, self.b):
+            self.assertEqual((folder / "note.txt").read_bytes(), b"peer unsynced")
+            self.assertEqual([f.read_bytes() for f in folder.glob("*conflict*")], [b"local unsynced"])
+            self.assertEqual(list(folder.glob(".astra-sync-*")), [])
+
+    def test_recovery_keeps_an_unknown_displaced_file_and_racing_editor_save(self):
+        self.seed()
+        self.editor_save(self.b / "note.txt", b"peer")
+        self.invoke(self.b)
+        self.interrupt_operation("link", "new")
+        self.editor_save(self.a / "note.txt", b"race")
+        (old,) = self.a.glob(".astra-sync-*/old")
+        before = old.stat()
+        old.write_bytes(b"mine")
+        os.utime(old, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertIn(b"manual recovery", self.invoke(self.a, status=1))
+        self.assertEqual(old.read_bytes(), b"mine")
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"race")
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"peer")
 
 
 if __name__ == "__main__":

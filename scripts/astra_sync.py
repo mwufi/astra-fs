@@ -326,6 +326,19 @@ class Folder:
                 raise
             os.fsync(fd)
 
+    def replicated(self, path, tmp, old):
+        """Only release a displaced, unlinked file if its bytes are safely replicated."""
+        previous = self.ledger.get("F" + path)
+        if previous is None or old.st_nlink != 1:
+            return False
+        with astra.regular("old", directory=tmp) as stream:
+            digest = Digest()
+            shutil.copyfileobj(stream, digest, astra.BLOCK)
+            return (
+                digest.sha.hexdigest() == previous["sha"]
+                and stamp(os.fstat(stream.fileno())) == stamp(old)
+            )
+
     def recover(self):
         """Undo an interrupted displacement or finish removing our own staging links."""
         job = self.ledger.get("local")
@@ -340,25 +353,47 @@ class Folder:
                 require(identity(st) == job["identity"], "sync staging folder changed")
                 with directory(fd, [stage]) as tmp:
                     old, new, target = info(tmp, "old"), info(tmp, "new"), info(fd, name)
-                    if old is not None:
-                        require(
-                            stat.S_ISREG(old.st_mode) and stamp(old)[:4] == job["previous"][:4],
-                            f"changed file retained in {stage}/old, manual recovery required",
-                        )
-                        saved = job.get("copy")
-                        preserved = saved and same(old, info(fd, saved))
-                        if not job.get("done") and not preserved and not same(new, target):
-                            if target is None:
-                                os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
-                            else:
-                                require(
-                                    same(old, target),
-                                    f"concurrent file in {stage}/old, manual recovery required",
-                                )
-                            os.fsync(fd)
-                        os.unlink("old", dir_fd=tmp)
+                    saved = job.get("copy")
+                    preserved = saved and same(old, info(fd, saved))
+                    installed = same(new, target)
+                    restored = same(old, target)
                     if new is not None:
                         require(stat.S_ISREG(new.st_mode), "invalid staged file")
+                    if old is not None:
+                        # The user can edit the visible conflict file while we are
+                        # stopped. In that case only release our second link.
+                        width = 2 if preserved or restored else 4
+                        require(
+                            stat.S_ISREG(old.st_mode) and job["previous"]
+                            and stamp(old)[:width] == job["previous"][:width],
+                            f"changed file retained in {stage}/old, manual recovery required",
+                        )
+                    if not job.get("done") and old and not (preserved or restored or installed):
+                        if target is None:
+                            os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
+                            os.fsync(fd)
+                        else:
+                            # An editor can install a new inode after our crash.
+                            # Keep it and only discard an exact, known baseline.
+                            require(
+                                not saved and stat.S_ISREG(target.st_mode)
+                                and self.replicated(path, tmp, old),
+                                f"concurrent file in {stage}/old, manual recovery required",
+                            )
+                    if not job.get("done") and (
+                        installed or preserved or (old and target and not restored)
+                    ):
+                        # A peer can change or revert the branch before restart.
+                        # Installed bytes belong to their pinned incoming version.
+                        # A missing target after saving a sibling is not a delete.
+                        # Persist this before removing either recovery link.
+                        os.fsync(fd)
+                        with self.ledger.db:
+                            self.ledger.put("F" + path, job.get("incoming") if installed else None)
+                            self.ledger.put("local", dict(job, done=True))
+                    if old is not None:
+                        os.unlink("old", dir_fd=tmp)
+                    if new is not None:
                         os.unlink("new", dir_fd=tmp)
                     os.fsync(tmp)
                 os.rmdir(stage, dir_fd=fd)
@@ -398,6 +433,10 @@ class Folder:
                         with self.ledger.db:
                             self.ledger.put("F" + path, dict(row, stamp=local["stamp"]))
                         return False
+                    if remote:
+                        job["incoming"] = row
+                        with self.ledger.db:
+                            self.ledger.put("local", job)
                     if local:
                         os.rename(name, "old", src_dir_fd=fd, dst_dir_fd=tmp)
                         os.fsync(tmp)
