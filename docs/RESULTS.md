@@ -1,4 +1,53 @@
-# Astra FS 0.3.0 verification
+# Astra FS 0.4.0 verification
+
+**Two independent Boat machines passed the [extended lab](TEST-LAB.md) on 28 December 2026.** Both built the same Linux executable. A third build from a remote Astra FS mount matched them byte for byte. The controller stopped both disposable guests. A follow-up Boat listing found zero guests with this run’s label.
+
+| Identity | Value |
+| --- | --- |
+| Public Git revision | [`7e77ca2a454559427cf2223e40091b29d3be1e64`](https://github.com/mwufi/astra-fs/commit/7e77ca2a454559427cf2223e40091b29d3be1e64) |
+| Source archive SHA-256 | `bb335c03c7fc411551c08c9446a6ea262b58b25d0344b3937552ce933951dd91` |
+| Linux x86-64 executable SHA-256 | `3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a` |
+| Linux package SHA-256 | `6a454830535f8c37a7775b1ae16e5728e0ca2c88896381506f914929af0503ab` |
+| Guest toolchain | Linux 7.0.0-44-generic, Blood 0.0.25, `BLOOD_CPU=generic`, Clang 18.1.3, GCC 13.3.0, Python 3.12.3 |
+
+The [run report](benchmarks/boat-04.json) includes the immutable IDs, both peers’ outcomes, per-suite counts and large-file and coordination measurements. An earlier run at `7a3dbef` stopped before peer readback because SSH delivered diagnostics after a machine-readable result. The controller now captures the result separately on the guest. The Git revision identifies the tree exported with `git archive --format=tar`. The evidence and optional companion tools were added afterwards. The [package procedure](TEST-LAB.md#package-a-verified-linux-build) reproduced the same archive twice on the controller. To repeat the test with two billable guests, use the pinned revision with `python3 scripts/boat-lab.py --new 2 --extended --revision 7e77ca2a454559427cf2223e40091b29d3be1e64`.
+
+## Two machines sharing a project
+
+1. **Hold a stable input.** A kept a read-only mount open. B published a different header. A saw the new branch head while its open view and symlink still returned the original bytes.
+2. **Race and recover.** Both replaced the header from the same base. A succeeded and B returned conflict 3. In a separate conflict A synced a writable overlay before B moved the branch. A’s clean unmount could not publish. A recovered the spool to `rescue`. Both clients verified the two sets of bytes and their parent IDs.
+3. **Test before publishing.** Each guest proposed a directory, file and relative symlink. A integrated the exact proposal IDs with path grants on `review`. Both guests exported just the proposed directories and checked the data through the symlinks. A promoted the tested ID, rejected a stale retry and verified a local mirror. Both readers agreed on `a117703b7ffab94016c7784255443b6601348ff2d71e5811bbbe42b938069cae` after reading both pages of the change feed.
+4. **Rebuild on Astra.** On a fresh prefix, A published all 118 files in the Git archive. B compared its mount to an independent copy, ran all 21 native tests and built the CLI with an empty initial environment. B proposed only a new `build/` directory containing the executable and checksums. A checked the complete tree and the executable against its own build, promoted that staged ID, mirrored all three commits and ran the restored CLI with no storage credentials. B verified the history and retrieved the released build with a sparse checkout.
+
+The shared service was VersityGW 1.12.0 with disk storage on A and loopback-only SSH forwards to B. Both machines also tested independent local storage and Moto. This exercise used synthetic data and the project’s own source.
+
+## Release checks
+
+| Check | Result |
+| --- | --- |
+| Per machine | 21 native and 109 Python tests passed. These counts exclude standalone application and failure checks. |
+| Native diagnostics on B | All 21 passed again in each of ASan, UBSan and guard mode. The linter reported advice and zero dead definitions. |
+| Linux mounts | Kernel FUSE over a directory and a loopback S3 service, editor saves, rename flags, append, Git and SQLite rollback and WAL. Each machine compared 600 seeded edits with a plain directory. B compared 10,000 more. All cold checkouts matched. |
+| Process and storage failures | A killed writer recovered its last synced namespace. A full private tmpfs preserved the acknowledged head. The HTTP fault tests covered dropped connections, service unavailability, timeouts, delays, intervening writes and lost acknowledgements. A successful promotion with a lost response was never replayed. |
+| Tool access | MCP stdio with subtree and branch limits, competing edits, atomic batches and a separate cold S3 read. |
+| Distribution | Extracted into two isolated Linux environments with networking disabled. Verified the checksum manifest and ran the demo on bare Ubuntu without Python or a compiler. A second environment compiled and executed the demos, repeated the sparse and 100-proposal fixtures, and ran the documented README, [workflow](WORKFLOWS.md) and [combined review](REVIEW.md) examples. |
+
+## Read and publication costs
+
+- The [guest A](benchmarks/checkout-a-04.json) and [guest B](benchmarks/checkout-b-04.json) fixtures each ran 24 local checkouts across Blood and Python, cold and warm. All 48 compared every file, compiled the 2,049-file project and printed `2154794671`. Median native cold and warm checkouts took 56.7 and 50.6 ms on A, 72.5 and 53.2 ms on B. Timings exclude compilation. The OS cache was left enabled.
+- Both HTTP proxies observed one `Range: bytes=0-8191` pack request for two selected adjacent 4 KiB files. B’s directory-store fixture read 16,547 bytes in three logical GETs to export one 4 KiB file beside 32,768 unrelated files. A 4 KiB probe within a misaligned chunk used one 128 KiB verification frame.
+- A published **512 MiB under a 256 MiB address-space limit** per CLI process, changed 4 KiB near the midpoint, checked both versions, verified history and matched a cold restore by SHA-256. Peak child RSS was 43,100 KiB. Replacement wrote 2,393,510 bytes and read 534,852,625 bytes at the origin to verify reused data. Deduplication saves writes here. The verification reads remain expensive.
+- B ran 25 rounds of four concurrent alternatives. All 75 rejected candidates stayed recoverable in staging. The release store contained only the original and 25 accepted commits, and restored offline. Each in-store promotion used seven logical reads and one 64-byte conditional update in this fixture. Round 25 read 66,822 bytes for promotion and 1,734,226 bytes for a separate full-history mirror.
+
+The [additional sparse task](TASKS.md) ran on local Linux with the same binary and the review branch’s companion scripts. The directory and loopback Moto versions rejected an over-budget checkout before creating the destination. They then predicted and measured four GETs for two files, detected a changed declared header in a clean path merge and restored the approved code and an omitted 8 MiB asset. The read-set, checkout planner and packaging suites contributed eight, six and three further tests respectively. These results are separate from the per-guest counts.
+
+The [Blender measurements](ASSETS.md) used the exact Boat executable in a separate local Linux environment under x86-64 emulation. The directory and private gateway runs each checked 28 fresh mounts and four checkouts. A planned three-file checkout reproduced all 4,096 pixels offline. A [declared image sequence](BLENDER-SEQUENCE.md) reproduced all 12,288 pixels across three different frames. A local emulated build from the same source produced a different executable digest (`90a9dabff15298f89392b8e90a3ee170de6b6f0aac6174348f8b09f456508ca8`). It used the same Blood and Clang versions but a different GCC package revision. The exact cause is unresolved. Reproducibility here covers the two Boat machines and the rebuild on Astra. It does not extend to every compiler environment.
+
+These checks establish the tested behavior for trusted writers. AWS S3, power loss, guest-disk loss, hostile tenants and live cross-mount coherence remain outside this proof. A successful sync checkpoints to the local spool. Remote publication requires a successful clean unmount. Keep independent backups. See the [roadmap](ROADMAP.md) for production release gates.
+
+---
+
+## Historical verification for Astra FS 0.3.0
 
 **The pinned release passed on two independent Boat guests on 28 December 2026.** The strongest end-to-end check used Astra FS itself. Guest A published the 82-file source tree. Guest B mounted it from A’s S3 gateway, ran the native tests, rebuilt the CLI and proposed the executable with a checksum. A reviewed only the `build/` change, published it, mirrored the three-commit history and ran the restored binary without S3 credentials. B independently checked the result. Every rebuilt CLI matched the original bytes.
 
@@ -15,7 +64,7 @@ The [public source commit](https://github.com/mwufi/astra-fs/commit/fa3f8b77920d
 
 The [machine-readable report](benchmarks/boat.json) records the source archive digest, binary identity, peer results, counters and test totals. The evidence was added after the tested revision. The [lab guide](TEST-LAB.md) describes the controller and its guest limits.
 
-## What passed
+### What passed
 
 - **Per guest** the baseline passed 19 native and 13 Python tests. The release passed 21 native and 86 Python tests plus the standalone kernel, HTTP, S3 and application checks below. Both builds came from the same verified Git archive. The release native suite also passed on B with each of `--asan`, `--ubsan` and `--guard`.
 - **Two clients** used a separate disk-backed VersityGW 1.12.0 server on A through loopback and private SSH forwards. A pinned read-only mount kept its old bytes after B advanced the branch. Two conditional writers raced from a common head. A succeeded and B returned conflict 3. In a separate race B advanced the branch, A’s writable unmount failed as expected and A recovered its pending checkpoint to `rescue`. Both peers verified the two histories. They then published disjoint proposals and agreed on the integrated ID after a scoped batch, cursor paging and cold reads.
@@ -24,7 +73,7 @@ The [machine-readable report](benchmarks/boat.json) records the source archive d
 - **Kernel behavior** covered editor saves, append, rename flags, symlinks, Git, SQLite rollback and WAL, forced process termination after sync, and recovery checksums. The release compared 600 seeded edits per guest and another 10,000 edits on B against an ordinary directory, including cold restoration of both revisions.
 - **Distribution** used a fresh extraction of the packaged archive on A. File checksums, the native demo, the eight-workspace demo and the documented branch, integration and backup procedures passed.
 
-## Coordination under contention
+### Coordination under contention
 
 These are generated workspaces with eight concurrent workers on a directory store. Each worker checked out one directory and published a header and a note. The comparison includes review and integration. Workspace creation, independent verification and program compilation are outside the timed interval. Independent merges deliberately start with shared bases and retry stale attempts. A group publication checks the same proposal IDs, creates the same logical tree and moves its destination once.
 
@@ -35,7 +84,7 @@ These are generated workspaces with eight concurrent workers on a directory stor
 
 The 64-workspace row uses medians. The independent runs retried 418, 405 and 415 stale attempts. The 128-workspace trial used the demo’s internal exercise function to reach the plan limit. The public example accepts up to 64 workspaces. Each result retained all proposal commits. No benchmark result is a latency guarantee.
 
-## Kernel mount performance
+### Kernel mount performance
 
 Each cell is the median of three trials with rotating order, a new mount, no application disk cache and the OS page cache left alone. The dense workload mounted a generated source tree, read the first file, compiled and executed a C program, and compared the entire tree. Sparse trials sampled 192 bytes at three positions in a 3 MiB asset. Time includes mounting and checks, excluding unmount. GETs and bytes are logical engine operations, including metadata.
 
@@ -52,7 +101,7 @@ Each cell is the median of three trials with rotating order, a new mount, no app
 
 The dense gateway test ran on A against its loopback gateway. The dual-guest correctness test used the tunnel. The legacy control selected `--legacy-reader` in the same build. Its local dense run started 4,100 readers. Both persistent modes used one reader. Pack prefetch cut request counts but moved 6.9 times as many bytes on the sparse workload. Range reads remain the default.
 
-## Checkout and large files
+### Checkout and large files
 
 Each guest also ran 24 local Blood and Python checkouts with the [standard fixture](../scripts/build_fixture.py). All 48 restored and compared 2,049 files, compiled and printed `2154794671`. See the [guest A](benchmarks/checkout-a.json) and [guest B](benchmarks/checkout-b.json) trials.
 
@@ -67,6 +116,6 @@ The repeated results vary by guest and trial. They do not establish a consistent
 
 A separate local test on B published 512 MiB of deterministic input under a 256 MiB virtual address limit per CLI process. A 4 KiB change straddled the midpoint. The test checked sparse reads of both versions, verified the full history and compared the SHA-256 of a cold restore. Peak child RSS was about 42 MiB. The replacement wrote 2,393,510 bytes and read 534,852,624 origin bytes because it verified reused locators. Reducing this read cost for large edits remains open.
 
-## Scope of the result
+### Scope of the result
 
 This lab exercised real Linux kernel mounts, local storage, Moto and a private disk-backed S3 service. It used generated fixtures and the project’s own source. It did not exercise an AWS bucket, a power cut, guest-disk loss, untrusted storage writers or continuous cross-machine coherence. Local syncs depend on the spool surviving. Some metadata operations after unlink can return `ESTALE`. The [roadmap](ROADMAP.md) lists the remaining production release gates.

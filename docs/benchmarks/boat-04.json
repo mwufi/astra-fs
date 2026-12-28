@@ -1,0 +1,956 @@
+{
+  "revision": "7e77ca2a454559427cf2223e40091b29d3be1e64",
+  "archive_sha256": "bb335c03c7fc411551c08c9446a6ea262b58b25d0344b3937552ce933951dd91",
+  "passed": true,
+  "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+  "peers": [
+    {
+      "peer": "a",
+      "base": "aefda1cdf202b1d271783f0d4f5238ae3b1af366c3c8d37c28aa35f607b4f463",
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "424dd21b09e96fb92e3ec6dcaa51f6d274f83c114e52bfe81da877ff95fca55d",
+      "main": "7e7ba4a2c8622f3e9a8c9837063be6e8391af9b2ec0142f2a888eef2428b5260",
+      "rescue": "482155d790e5dc61ab6063702b9ad6bcc9bf5a7e66e54f98e62e110cedc7dfc7",
+      "integrated": "a117703b7ffab94016c7784255443b6601348ff2d71e5811bbbe42b938069cae"
+    },
+    {
+      "peer": "b",
+      "base": "aefda1cdf202b1d271783f0d4f5238ae3b1af366c3c8d37c28aa35f607b4f463",
+      "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "424dd21b09e96fb92e3ec6dcaa51f6d274f83c114e52bfe81da877ff95fca55d",
+      "main": "7e7ba4a2c8622f3e9a8c9837063be6e8391af9b2ec0142f2a888eef2428b5260",
+      "rescue": "482155d790e5dc61ab6063702b9ad6bcc9bf5a7e66e54f98e62e110cedc7dfc7",
+      "integrated": "a117703b7ffab94016c7784255443b6601348ff2d71e5811bbbe42b938069cae"
+    }
+  ],
+  "selfhost": {
+    "source": "d3a95a04b057a72d0b25170e50994f71f4587669ff9a89d6920e0c2cbdbe3260",
+    "candidate": "be50a9aa95c3e524d82bb9ddd3ff1a29573970a5ff1287a75e0e41941ca0a3ee",
+    "published": "6f74ea54c85c9067ed3a3bd5b4937677a5b8dbed16af9d50e0155522b201f648",
+    "source_files": 118,
+    "rebuilt_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+    "native_tests": 21,
+    "verified_commits": 3,
+    "offline_restore": true
+  },
+  "release": "0.4.0",
+  "date_utc": "2026-12-28",
+  "reports": {
+    "a": {
+      "native_tests": 21,
+      "python_tests": 109,
+      "suites": {
+        "controller": 8,
+        "compatibility": 9,
+        "agents": 22,
+        "promote": 5,
+        "apply": 8,
+        "stream": 8,
+        "selection": 4,
+        "sparse": 6,
+        "cache": 9,
+        "journal": 14,
+        "bridge": 8,
+        "mcp": 8
+      },
+      "checkout_runs": 24,
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 56.713,
+          "warm": 50.555
+        },
+        "reference": {
+          "cold": 140.156,
+          "warm": 165.755
+        }
+      },
+      "verified_build_output": "2154794671",
+      "random_edits": [
+        {
+          "seed": 2728,
+          "steps": 600
+        }
+      ],
+      "native_test_modes": [
+        "release"
+      ]
+    },
+    "b": {
+      "native_tests": 21,
+      "python_tests": 109,
+      "suites": {
+        "controller": 8,
+        "compatibility": 9,
+        "agents": 22,
+        "promote": 5,
+        "apply": 8,
+        "stream": 8,
+        "selection": 4,
+        "sparse": 6,
+        "cache": 9,
+        "journal": 14,
+        "bridge": 8,
+        "mcp": 8
+      },
+      "checkout_runs": 24,
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 72.508,
+          "warm": 53.245
+        },
+        "reference": {
+          "cold": 238.361,
+          "warm": 223.197
+        }
+      },
+      "verified_build_output": "2154794671",
+      "random_edits": [
+        {
+          "seed": 2728,
+          "steps": 600
+        },
+        {
+          "seed": 4531,
+          "steps": 10000
+        }
+      ],
+      "native_test_modes": [
+        "release",
+        "release --asan",
+        "release --ubsan",
+        "release --guard"
+      ]
+    }
+  },
+  "labelled_guests_remaining": 0,
+  "environment": {
+    "kernel": "Linux 7.0.0-44-generic x86_64",
+    "blood": "0.0.25",
+    "target": "BLOOD_CPU=generic",
+    "clang": "18.1.3",
+    "gcc": "13.3.0",
+    "python": "3.12.3",
+    "shared_store": "VersityGW 1.12.0 on guest A, POSIX data directory, private SSH forwards to guest B. No AWS bucket."
+  },
+  "large_file": {
+    "source_bytes": 536870912,
+    "address_space_limit_bytes": 268435456,
+    "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+    "original_sha256": "4b68ed0fe0ce8168207e64a3a25e19931b1349185cf1f67921356de6d302004a",
+    "push": {
+      "seconds": 4.027,
+      "gets": 0,
+      "get_bytes": 0,
+      "puts": 190,
+      "put_bytes": 537058487,
+      "cache_hits": 0
+    },
+    "verify_base": {
+      "seconds": 0.695,
+      "gets": 189,
+      "get_bytes": 537058423,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "replace": {
+      "seconds": 1.384,
+      "gets": 189,
+      "get_bytes": 534852625,
+      "puts": 4,
+      "put_bytes": 2393510,
+      "cache_hits": 0
+    },
+    "pinned_sparse": {
+      "seconds": 0.003,
+      "gets": 3,
+      "get_bytes": 318583,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "new_sparse": {
+      "seconds": 0.004,
+      "gets": 3,
+      "get_bytes": 318656,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "history": {
+      "seconds": 1.388,
+      "gets": 378,
+      "get_bytes": 1074116919,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "checkout": {
+      "seconds": 1.202,
+      "gets": 189,
+      "get_bytes": 537058496,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "expected_sha256": "29a95e9355a872ad24f51f0127e1e8373e44d3c82e58356fc7edacac649c891a",
+    "patched_bytes": 4096,
+    "peak_child_rss_kib": 43100,
+    "outcome": "Verified both revisions and exact cold restore"
+  },
+  "sparse": {
+    "arch": "x86_64",
+    "kernel": "7.0.0-44-generic",
+    "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+    "stats": "Logical reads on a directory store by immutable ID, no prior cache. Payload subtracts metadata for the same commit. Bridge probes exclude kernel readahead.",
+    "selected_file_bytes": 4096,
+    "frame_bytes": 131072,
+    "neighbors": {
+      "pack_bytes": 3153920,
+      "metadata": {
+        "gets": 2,
+        "get_bytes": 1634,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "checkout_one": {
+        "gets": 3,
+        "get_bytes": 5730,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0,
+        "payload_bytes": 4096
+      },
+      "checkout_two": {
+        "gets": 3,
+        "get_bytes": 9826,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0,
+        "payload_bytes": 8192
+      },
+      "bridge_two": {
+        "gets": 4,
+        "get_bytes": 9826,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0,
+        "payload_bytes": 8192
+      },
+      "prefetch_one": {
+        "gets": 3,
+        "get_bytes": 3155554,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0,
+        "payload_bytes": 3153920
+      }
+    },
+    "unaligned_chunk": {
+      "file_bytes": 16777216,
+      "chunk_start": 2057388,
+      "chunk_bytes": 660246,
+      "probe_offset": 2228224,
+      "offset_within_frame": 39764,
+      "metadata": {
+        "gets": 2,
+        "get_bytes": 5583,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "direct": {
+        "gets": 3,
+        "get_bytes": 136655,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0,
+        "payload_bytes": 131072
+      },
+      "bridge": {
+        "gets": 3,
+        "get_bytes": 136655,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0,
+        "payload_bytes": 131072
+      }
+    },
+    "path_scaling": [
+      {
+        "other_files": 64,
+        "stat": {
+          "gets": 2,
+          "get_bytes": 543,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "all_metadata": {
+          "gets": 2,
+          "get_bytes": 543,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "cat": {
+          "gets": 3,
+          "get_bytes": 4639,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "checkout_one": {
+          "gets": 3,
+          "get_bytes": 4639,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        }
+      },
+      {
+        "other_files": 32768,
+        "stat": {
+          "gets": 2,
+          "get_bytes": 12451,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "all_metadata": {
+          "gets": 137,
+          "get_bytes": 131373,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "cat": {
+          "gets": 3,
+          "get_bytes": 16547,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "checkout_one": {
+          "gets": 3,
+          "get_bytes": 16547,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        }
+      }
+    ]
+  },
+  "exploration": {
+    "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+    "kernel": "7.0.0-44-generic",
+    "arch": "x86_64",
+    "rounds": 25,
+    "parallel_proposals": 4,
+    "proposals": 100,
+    "accepted": 25,
+    "rejected_and_recovered": 75,
+    "anchor_bytes": 65536,
+    "cold_restore": true,
+    "inventory": {
+      "release": {
+        "branches": 1,
+        "reachable": {
+          "commits": 26,
+          "pages": 26,
+          "packs": 26
+        },
+        "unreferenced": {
+          "commits": 0,
+          "pages": 0,
+          "packs": 0
+        }
+      },
+      "stage": {
+        "branches": 101,
+        "reachable": {
+          "commits": 101,
+          "pages": 101,
+          "packs": 101
+        },
+        "unreferenced": {
+          "commits": 0,
+          "pages": 0,
+          "packs": 0
+        }
+      }
+    },
+    "stats": "Synthetic four-way table extension. No model inference. Directory stores, no disk cache. Promotion counts mirror operations across both stores. In comparison mode in_store measures promote of the same ID on staging main first. Group time includes fork through full checkout and test.",
+    "trials": [
+      {
+        "round": 1,
+        "proposal_group_ms": 25.69,
+        "promotion_ms": 9.65,
+        "promotion": {
+          "gets": 12,
+          "get_bytes": 133196,
+          "puts": 7,
+          "put_bytes": 66632,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.27,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66627,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 2,
+        "proposal_group_ms": 25.66,
+        "promotion_ms": 12.27,
+        "promotion": {
+          "gets": 18,
+          "get_bytes": 199846,
+          "puts": 10,
+          "put_bytes": 67192,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.38,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66706,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 3,
+        "proposal_group_ms": 21.98,
+        "promotion_ms": 15.61,
+        "promotion": {
+          "gets": 24,
+          "get_bytes": 266505,
+          "puts": 13,
+          "put_bytes": 67759,
+          "cache_hits": 0
+        },
+        "in_store_ms": 1.95,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66713,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 4,
+        "proposal_group_ms": 21.72,
+        "promotion_ms": 15.63,
+        "promotion": {
+          "gets": 30,
+          "get_bytes": 333169,
+          "puts": 16,
+          "put_bytes": 68331,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.27,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66718,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 5,
+        "proposal_group_ms": 21.58,
+        "promotion_ms": 18.5,
+        "promotion": {
+          "gets": 36,
+          "get_bytes": 399840,
+          "puts": 19,
+          "put_bytes": 68909,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.15,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66724,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 6,
+        "proposal_group_ms": 26.49,
+        "promotion_ms": 22.01,
+        "promotion": {
+          "gets": 42,
+          "get_bytes": 466514,
+          "puts": 22,
+          "put_bytes": 69491,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.64,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66728,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 7,
+        "proposal_group_ms": 21.97,
+        "promotion_ms": 24.19,
+        "promotion": {
+          "gets": 48,
+          "get_bytes": 533193,
+          "puts": 25,
+          "put_bytes": 70078,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.47,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66733,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 8,
+        "proposal_group_ms": 24.42,
+        "promotion_ms": 22.51,
+        "promotion": {
+          "gets": 54,
+          "get_bytes": 599871,
+          "puts": 28,
+          "put_bytes": 70667,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.2,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66735,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 9,
+        "proposal_group_ms": 21.14,
+        "promotion_ms": 26.57,
+        "promotion": {
+          "gets": 60,
+          "get_bytes": 666560,
+          "puts": 31,
+          "put_bytes": 71264,
+          "cache_hits": 0
+        },
+        "in_store_ms": 1.98,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66743,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 10,
+        "proposal_group_ms": 23.92,
+        "promotion_ms": 30.49,
+        "promotion": {
+          "gets": 66,
+          "get_bytes": 733254,
+          "puts": 34,
+          "put_bytes": 71866,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.14,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66748,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 11,
+        "proposal_group_ms": 20.89,
+        "promotion_ms": 31.33,
+        "promotion": {
+          "gets": 72,
+          "get_bytes": 799949,
+          "puts": 37,
+          "put_bytes": 72471,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.12,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66751,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 12,
+        "proposal_group_ms": 21.61,
+        "promotion_ms": 35.29,
+        "promotion": {
+          "gets": 78,
+          "get_bytes": 866653,
+          "puts": 40,
+          "put_bytes": 73083,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.2,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66758,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 13,
+        "proposal_group_ms": 60.79,
+        "promotion_ms": 35.96,
+        "promotion": {
+          "gets": 84,
+          "get_bytes": 933358,
+          "puts": 43,
+          "put_bytes": 73698,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.27,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66761,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 14,
+        "proposal_group_ms": 23.76,
+        "promotion_ms": 39.83,
+        "promotion": {
+          "gets": 90,
+          "get_bytes": 1000070,
+          "puts": 46,
+          "put_bytes": 74318,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.24,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66766,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 15,
+        "proposal_group_ms": 21.79,
+        "promotion_ms": 47.88,
+        "promotion": {
+          "gets": 96,
+          "get_bytes": 1066787,
+          "puts": 49,
+          "put_bytes": 74943,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.26,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66771,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 16,
+        "proposal_group_ms": 20.93,
+        "promotion_ms": 48.5,
+        "promotion": {
+          "gets": 102,
+          "get_bytes": 1133509,
+          "puts": 52,
+          "put_bytes": 75573,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.6,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66776,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 17,
+        "proposal_group_ms": 26.48,
+        "promotion_ms": 56.13,
+        "promotion": {
+          "gets": 108,
+          "get_bytes": 1200238,
+          "puts": 55,
+          "put_bytes": 76209,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.88,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66782,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 18,
+        "proposal_group_ms": 26.72,
+        "promotion_ms": 60.11,
+        "promotion": {
+          "gets": 114,
+          "get_bytes": 1266969,
+          "puts": 58,
+          "put_bytes": 76848,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.43,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66785,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 19,
+        "proposal_group_ms": 21.74,
+        "promotion_ms": 58.71,
+        "promotion": {
+          "gets": 120,
+          "get_bytes": 1333705,
+          "puts": 61,
+          "put_bytes": 77492,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.02,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66790,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 20,
+        "proposal_group_ms": 21.78,
+        "promotion_ms": 63.4,
+        "promotion": {
+          "gets": 126,
+          "get_bytes": 1400444,
+          "puts": 64,
+          "put_bytes": 78140,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.41,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66794,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 21,
+        "proposal_group_ms": 35.75,
+        "promotion_ms": 62.26,
+        "promotion": {
+          "gets": 132,
+          "get_bytes": 1467188,
+          "puts": 67,
+          "put_bytes": 78793,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.26,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66799,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 22,
+        "proposal_group_ms": 25.07,
+        "promotion_ms": 62.23,
+        "promotion": {
+          "gets": 138,
+          "get_bytes": 1533937,
+          "puts": 70,
+          "put_bytes": 79451,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.45,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66804,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 23,
+        "proposal_group_ms": 25.21,
+        "promotion_ms": 60.34,
+        "promotion": {
+          "gets": 144,
+          "get_bytes": 1600695,
+          "puts": 73,
+          "put_bytes": 80116,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.02,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66811,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 24,
+        "proposal_group_ms": 18.52,
+        "promotion_ms": 65.37,
+        "promotion": {
+          "gets": 150,
+          "get_bytes": 1667456,
+          "puts": 76,
+          "put_bytes": 80785,
+          "cache_hits": 0
+        },
+        "in_store_ms": 1.96,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66815,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      },
+      {
+        "round": 25,
+        "proposal_group_ms": 22.23,
+        "promotion_ms": 63.01,
+        "promotion": {
+          "gets": 156,
+          "get_bytes": 1734226,
+          "puts": 79,
+          "put_bytes": 81461,
+          "cache_hits": 0
+        },
+        "in_store_ms": 2.19,
+        "in_store": {
+          "gets": 7,
+          "get_bytes": 66822,
+          "puts": 1,
+          "put_bytes": 64,
+          "cache_hits": 0
+        }
+      }
+    ]
+  },
+  "review_branch_companions": {
+    "location": "Separate local Linux runs using the Boat executable, after the pinned guest suite",
+    "binary_sha256": "3725583d4ea89706f034400a75d1cd391db8341ac0ed66d8064180d3c3e4f32a",
+    "unit_tests": {
+      "package_linux": 3,
+      "read_set": 8,
+      "checkout_plan": 6
+    },
+    "tasks": {
+      "directory": {
+        "logical_bytes": 46,
+        "cold_total": {
+          "get_bytes": 671,
+          "gets": 4
+        },
+        "actual": {
+          "get_bytes": 671,
+          "gets": 4
+        },
+        "rejected_limit": [
+          "logical_bytes"
+        ],
+        "stale_path": "include/number.h",
+        "restored": "1c50daf6f6fbc4d2ae8ce54d49c58c84c5a90f0d3e89d223cf2b4c9bc18382fc",
+        "omitted_asset_bytes": 8388608
+      },
+      "loopback_moto": {
+        "logical_bytes": 46,
+        "cold_total": {
+          "get_bytes": 671,
+          "gets": 4
+        },
+        "actual": {
+          "get_bytes": 671,
+          "gets": 4
+        },
+        "rejected_limit": [
+          "logical_bytes"
+        ],
+        "stale_path": "include/number.h",
+        "restored": "72f44aac2cc280da7b2086be927c7eaa9833c7d6ad80096077a408342f99bac1",
+        "omitted_asset_bytes": 8388608
+      }
+    }
+  },
+  "standalone_checks": [
+    "Kernel FUSE on directory and Moto",
+    "Git and SQLite",
+    "SIGKILL after file and directory sync",
+    "ENOSPC and retry",
+    "MCP on loopback S3",
+    "Fault proxy with lost acknowledgement, dropped connection, HTTP 503, delays, timeout and intervening writer",
+    "One HTTP range bytes=0-8191 for adjacent 4 KiB files",
+    "Staged two-client integration, guarded promotion, rescue and mirror"
+  ],
+  "package": {
+    "name": "astra-fs-0.4.0-linux-x86_64.tar.gz",
+    "sha256": "6a454830535f8c37a7775b1ae16e5728e0ca2c88896381506f914929af0503ab",
+    "checksummed_files": 121,
+    "checks": [
+      "Ubuntu 24.04 without compiler or Python, offline demo",
+      "Ubuntu 24.04 with GCC and Python, offline demos plus README, WORKFLOWS, REVIEW shell examples"
+    ]
+  }
+}

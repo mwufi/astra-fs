@@ -4,10 +4,12 @@
 
 Astra FS 0.4.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
-[Research](docs/RESEARCH.md) · [Agent workflow](docs/WORKFLOWS.md) · [Combined review](docs/REVIEW.md) · [Blender and large assets](docs/ASSETS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
+[Research](docs/RESEARCH.md) · [Run a sparse task](docs/TASKS.md) · [Agent workflow](docs/WORKFLOWS.md) · [Combined review](docs/REVIEW.md) · [Blender and large assets](docs/ASSETS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
 
 | When you want to… | Start here |
 | --- | --- |
+| Set a task’s working set and read budget | [Preview a cold checkout](docs/CHECKOUT-PLAN.md), select exact files and compare predicted and actual GETs. |
+| Check for changed task inputs | [Record file, missing-name and listing dependencies](docs/READ-SETS.md), then compare them with the combined candidate. |
 | Give several agents a common base | Pin `head main`, then `fork ID NAME` per agent. Each branch has its own conditional updates. |
 | Change several files in one operation | Use [`apply`](docs/APPLY.md) with a versioned manifest or the [stdio MCP server](docs/MCP.md) with a branch and optional subtree. |
 | Approve the proposed changes | Stage exact IDs with path grants using `integrate`, [test the combined tree](docs/REVIEW.md), then run `promote ID --base ID`. |
@@ -33,6 +35,8 @@ sh scripts/demo.sh
 The demo forks a tiny C project, edits one header and checks that the original branch still says 41. If a C compiler is available, it builds the proposed branch and checks for 42. It then merges, verifies both revisions and removes the temporary workspace. This local workflow runs without Python, a FUSE device or cloud credentials.
 
 With Python and a C compiler, run `python3 scripts/agents_demo.py ./drift --agents 8` for a complete local coordination exercise. It forks sparse workspaces, publishes independent batches, compares concurrent merges with a single group publication, restores the accepted tree and runs the compiled program. Try 64 workspaces to exercise contention.
+
+The [sparse task example](docs/TASKS.md) combines a checkout budget, declared inputs, a stale proposal, compilation and an offline restore. These Python companions and the multi-frame Blender example are available in the review branch. The [Linux package](docs/TEST-LAB.md#package-a-verified-linux-build) contains the exact revision that ran on Boat. Use a checkout of this branch with that executable for the additional tools.
 
 Blood is [early pre-alpha](https://blood-lang.org/changelog) and its cryptographic code is unaudited. Keep independent backups and use disposable test data.
 
@@ -157,7 +161,15 @@ sh scripts/check.sh
 python3 scripts/build_fixture.py "$DRIFT_BIN" > my-run.json
 ```
 
-The default suite exercises native and Python compatibility, multi-agent integration, merge conflicts, corruption, cache limits, recovery, sparse reads and a simulated FUSE loop. The optional suites exercise real devices and SDKs.
+Run the review branch’s optional companion tests separately.
+
+```sh
+python3 tests/package_linux.py
+python3 tests/read_set.py ./drift
+python3 tests/checkout_plan.py ./drift
+```
+
+The [asset guide](docs/ASSETS.md#reproduce-the-measurements) describes the optional Blender tests. The default suite exercises native and Python compatibility, multi-agent integration, merge conflicts, corruption, cache limits, recovery, sparse reads and a simulated FUSE loop. The optional suites exercise real devices and SDKs.
 
 | Flag | Extra prerequisites |
 | --- | --- |

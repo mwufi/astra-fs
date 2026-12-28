@@ -22,6 +22,10 @@ The [design review](RESEARCH.md) separates reproducible workspaces, agent execut
 
 These checks target trusted writers, immutable snapshots and local Linux tools. They do not establish provider-specific durability, access control for hostile tenants, universal POSIX compatibility or live coherence across machines.
 
+## Companion tools tested with the 0.4 binary
+
+The [sparse task](TASKS.md) combines the [budget planner](CHECKOUT-PLAN.md) and [declared inputs](READ-SETS.md) with the native CLI. The planner predicts cold logical transfers for exact files. A task can now flag changed file versions, previously missing files and directory listings before approval. A [multi-frame Blender exercise](BLENDER-SEQUENCE.md) verifies declared image sequence dependencies. These additions were tested separately on local Linux with the Boat binary. They are absent from the pinned source archive.
+
 ## Next releases
 
 The rows within each stage can proceed independently unless a dependency is stated. Keep readers compatible with v1 fixtures. Any change to the encoded format needs a versioned reader, migration test, dry run and documented downgrade path.
@@ -32,9 +36,9 @@ These workstreams can proceed in parallel. Treat the acceptance tests as release
 
 | Team | Next work | Acceptance |
 | --- | --- | --- |
-| Coordination | Record versions of inputs read by a proposal, including missing names and directory listings. Support an explicit dependency list when instrumentation is incomplete. | Reproduce [the incompatible pair](REVIEW.md) and a changed include directory. Invalidate stale evidence before promotion. Keep the combined test for contracts the filesystem cannot observe. |
-| Storage | Index cumulative chunk offsets in Blood and deduplicate simultaneous frame reads within one authorized cache. Add transfer budgets and a machine-readable cost preview. | One cold frame fetch per simultaneous identical miss. Verified failures reach every waiter. Unrelated tasks never see cached bytes outside their grants. Preserve dense build throughput. |
-| Assets | Version task inputs alongside the project. Expand nested libraries, UDIM tiles, frame sequences, renderer options and cache dependencies. Separate declared, observed and unresolved inputs. | A full and disconnected partial render agree for every frame of a short test sequence. A missing texture or late cache frame fails readiness. Omitted assets survive edits and promotion. |
+| Coordination | Teach mounted sessions to record observed inputs, including missing names and directory listings. Compare observations to explicit declarations and report blind spots. | Reproduce [the incompatible pair](REVIEW.md) and a changed include directory. Invalidate stale evidence before promotion. Keep the combined test for contracts the filesystem cannot observe. |
+| Storage | Index cumulative chunk offsets in Blood and deduplicate simultaneous frame reads within one authorized cache. Enforce transfer budgets at the native reader, including preflight and concurrent operations, and compare them with planner estimates. | One cold frame fetch per simultaneous identical miss. Verified failures reach every waiter. Unrelated tasks never see cached bytes outside their grants. Preserve dense build throughput. |
+| Assets | Extend the declared sequence example to nested libraries, UDIM tiles, frame remapping, renderer options and cache dependencies. Separate declared, observed and unresolved inputs. | A full and disconnected partial render agree for every frame of a short test sequence. A missing texture or late cache frame fails readiness. Omitted assets survive edits and promotion. |
 | Tooling | Add native range edits from an immutable base, recovery after truncation and a bounded local spool. | Measure one changed vertex and one 4 KiB in-place patch separately. Report all reads, writes, local bytes and restore equality. Preserve integrity checks and fail on a changed base. |
 
 ### 1. Qualify storage and recovery

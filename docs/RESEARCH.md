@@ -30,7 +30,7 @@ The [coordination-avoidance paper](https://www.vldb.org/pvldb/vol8/p185-bailis.p
 
 The [runnable example](REVIEW.md) upgrades a server and independently narrows the client’s supported protocol. Each proposal passes by itself and the path preview is clean. Their combination fails. A corrected pair passes. The example also moves the staging branch after approval and tests a stale destination.
 
-This led to `promote ID --base ID` in 0.4. The coordinator can publish the tested snapshot without recomputing the merge. The first-parent restriction keeps existing change cursors usable. The next improvement is recording declared reads or recording observed ones with coverage limits. An observed file list cannot capture every semantic assumption, so keep the combined tests.
+This led to `promote ID --base ID` in 0.4. The coordinator can publish the tested snapshot without recomputing the merge. The first-parent restriction keeps existing change cursors usable. The [declared-input companion](READ-SETS.md) now checks explicit dependencies on immutable snapshots. Recording observed reads with documented coverage limits remains open. An observed file list cannot capture every semantic assumption, so keep the combined tests.
 
 ### Four alternatives, one accepted history
 
