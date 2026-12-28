@@ -14,6 +14,7 @@ import http.client
 import importlib.util
 import json
 import os
+import platform
 import re
 import signal
 import socket
@@ -23,6 +24,7 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from media_lab.mac_probe import measure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +55,7 @@ def wait_ready(tunnel, port):
     raise TimeoutError("gateway did not answer")
 
 
-def exercise(lab, vm, archive, temp, mib, inspect, recovery):
+def exercise(lab, vm, archive, temp, mib, inspect, recovery, drive=False):
     print("Installing pinned toolchain, checking archive and building Blood", flush=True)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     lab.call("ssh", vm, f"umask 077; mkdir {lab.work}")
@@ -217,6 +219,34 @@ def exercise(lab, vm, archive, temp, mib, inspect, recovery):
             )
         if mib >= 2048:
             require(total < source["file_bytes"] // 4, "macOS received too much data")
+        live = None
+        if drive:
+            from media_lab.drive_probe import check_drive
+
+            print("Mounting a writable Mac drive on a disposable fork", flush=True)
+            launch("live")
+            wait_ready(tunnel, port)
+            run("fork-drive")
+            credential = lab.shell(vm, f"cat /dev/shm/{lab.run}/tokens/desktop.token").decode().strip()
+            live = check_drive(origin, credential, source, preview_pin, temp.resolve(), run)
+            run("stop-live")
+            trace = [json.loads(line) for line in fetch("live.log").decode().splitlines()
+                     if line.startswith("{")]
+            drive_reads = [entry for entry in trace if entry.get("event") == "read"]
+            require(
+                sum(r["length"] for r in drive_reads) == live["meter"]["file_bytes"]
+                and max(r["offset"] + r["length"] for r in drive_reads) > mib << 20
+                and max(r["length"] for r in drive_reads) <= 1 << 20,
+                "inconsistent drive range accounting",
+            )
+            print("Checking native history and the restored original after Mac writes", flush=True)
+            run("verify-drive", 850)
+            require(
+                fetch("roundtrip.sha256").decode().split()[0] == source["sha256"]
+                and fetch("roundtrip-pin").decode().strip() == live["history_tip"],
+                "drive round-trip on the guest disagrees with the original",
+            )
+            live["native_history_and_sha256"] = True
     return {
         "revision": lab.revision,
         "binary_sha256": binary,
@@ -226,6 +256,7 @@ def exercise(lab, vm, archive, temp, mib, inspect, recovery):
         "preview_bytes": preview_size,
         "upload_with_preview": combined,
         "offline_restore": restored,
+        "drive": live,
         "verified_source_sha256": source["sha256"],
         "source_bytes": source["file_bytes"],
         "coded_video_bytes": source["video_bytes"],
@@ -248,6 +279,7 @@ def main():
     )
     parser.add_argument("--revision", required=True)
     parser.add_argument("--recovery", action="store_true", help="also exercise a full offline restore")
+    parser.add_argument("--drive", action="store_true", help="test Mac file seeks and two-way guest sync")
     parser.add_argument("--mib", default=2048, type=int, choices=[64, 2048])
     parser.add_argument(
         "--inspect", default=0, type=int, help="optional manual Mac app interval, seconds"
@@ -288,9 +320,13 @@ def main():
         archive = temp / "source.tar"
         subprocess.run(["git", "archive", "--format=tar", "-o", archive, sha], check=True)
         subprocess.run(["bash", "mac/Tests/build-proofs.sh", temp / "tools"], check=True)
+        if args.drive:
+            subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-warnings-as-errors",
+                            "-target", f"{platform.machine()}-apple-macosx14.0",
+                            "mac/Drive/Seek.swift", "-o", temp / "tools/file-seek"], check=True)
         try:
             (vm,) = lab.launch(1)
-            summary = exercise(lab, vm, archive, temp, args.mib, args.inspect, args.recovery)
+            summary = exercise(lab, vm, archive, temp, args.mib, args.inspect, args.recovery, args.drive)
         except BaseException:
             if lab.owned:
                 with contextlib.suppress(Exception):

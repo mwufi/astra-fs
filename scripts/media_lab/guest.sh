@@ -40,6 +40,10 @@ prepare)
     python3 scripts/astra_auth.py init --auth-file "$private/clients" --output-dir "$private/tokens" --expires-in 3600
     python3 scripts/astra_auth.py add --auth-file "$private/clients" --output-dir "$private/tokens" \
         --branch media --subtree Movies --allow-fork --name renderer --expires-in 3600
+    for role in desktop editor; do
+        python3 scripts/astra_auth.py add --auth-file "$private/clients" --output-dir "$private/tokens" \
+            --branch handoff --subtree Movies --allow-fork --name "$role" --expires-in 3600
+    done
     python3 -c 'import secrets; print("export AWS_SECRET_ACCESS_KEY=" + secrets.token_hex(32))' > "$private/sdk"
     cat >> "$private/sdk" <<'ENV'
 export AWS_ACCESS_KEY_ID=astra-lab AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
@@ -59,7 +63,7 @@ create)
     curl -sS --retry 20 --retry-delay 1 --retry-connrefused --max-time 5 -o /dev/null "$AWS_ENDPOINT_URL_S3"
     .venv/bin/python3 -c 'import boto3; boto3.client("s3").create_bucket(Bucket="astra-lab")'
     ;;
-writer|reader)
+writer|reader|live)
     source "$private/sdk"
     source .venv/bin/activate
     echo "$$" > "$private/$1.pid"
@@ -67,7 +71,7 @@ writer|reader)
         --state "$PWD/staging" --auth-file "$private/clients" --port 18787 \
         >"test-results/$1.json" 2>"test-results/$1.log"
     ;;
-stop-writer|stop-reader)
+stop-writer|stop-reader|stop-live)
     role=$(echo "$1" | cut -d- -f2)
     pid=$(cat "$private/$role.pid")
     grep -aq 'scripts/astra_gateway.py' "/proc/$pid/cmdline"
@@ -105,6 +109,48 @@ render)
     python3 scripts/astra.py meter > test-results/pair-upload.json
     printf '%s\n' "$preview" > test-results/preview-pin
     echo "Published a seekable companion and preserved the original"
+    ;;
+fork-drive|check-patch|sync-agent|sync-deletion)
+    test -z "$(printenv AWS_SECRET_ACCESS_KEY || true)"
+    export ASTRA_TOKEN_FILE="$private/tokens/editor.token" ASTRA_URL="$endpoint" ASTRA_BRANCH=handoff
+    sync_agent() {
+        python3 -IB scripts/astra_sync.py "$PWD/agent" --branch handoff --subtree Movies \
+            --state-dir "$PWD/sync-state" --max-file-bytes 4096 --once
+        test ! -e agent/Tide.mp4
+    }
+    case "$1" in
+    fork-drive)
+        python3 -IB scripts/astra.py fork handoff --base "$(cat test-results/preview-pin)"
+        sync_agent
+        ;;
+    check-patch)
+        bytes=$(wc -c <source/Tide.mp4)
+        test "$(python3 -IB scripts/astra.py get Movies/Tide.mp4 --offset "$((bytes - 64))" \
+            --length 12 --max-bytes 12)" = 'ASTRA-DRIVE!'
+        ;;
+    sync-agent)
+        sync_agent
+        test "$(cat agent/Notes/draft.txt)" = 'from mac'
+        printf 'from boat\n' > agent/Notes/draft.txt
+        sync_agent
+        mv agent/Notes/{draft,review}.txt
+        sync_agent
+        ;;
+    sync-deletion)
+        sync_agent
+        test ! -e agent/Notes
+        test "$(python3 -IB scripts/astra.py head media)" = "$(cat test-results/preview-pin)"
+        ;;
+    esac
+    ;;
+verify-drive)
+    source "$private/sdk"
+    source .venv/bin/activate
+    export DRIFT_S3_BRIDGE="$PWD/store/s3_bridge.py" DRIFT_STORE="$store"
+    pin=$(./drift head handoff)
+    ./drift verify "$pin" --history
+    ./drift cat "$pin" Movies/Tide.mp4 | sha256sum >test-results/roundtrip.sha256
+    printf '%s\n' "$pin" >test-results/roundtrip-pin
     ;;
 verify)
     source "$private/sdk"
