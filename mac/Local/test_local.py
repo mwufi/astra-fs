@@ -225,6 +225,7 @@ class LocalWorkspace(unittest.TestCase):
             self.assertFalse(path.name.startswith("test"))
             self.assertNotIn("__pycache__", path.parts)
         self.assertIn(Path("scripts/astra.py"), before)
+        self.assertIn(Path("scripts/astra_video.py"), before)
         self.assertIn(Path("local.py"), before)
         other = self.root / "other"
         other.mkdir(mode=0o700)
