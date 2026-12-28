@@ -134,7 +134,7 @@ class Lab:
         if outstanding:
             raise RuntimeError(f"could not stop guests {sorted(outstanding)}. Check boat list.")
 
-    def verify(self, vm, archive, digest):
+    def verify(self, vm, archive, digest, extended=False):
         print(f"Testing {self.revision} on {vm}", flush=True)
         self.call("ssh", vm, f"umask 077; mkdir {self.work}")
         self.call("files", "put", vm, archive, f"{self.work}/source.tar")
@@ -145,7 +145,7 @@ class Lab:
             test "$(git get-tar-commit-id < source.tar)" = {self.revision}
             tar xf source.tar
             bash scripts/boat-test.sh --probe
-            export ASTRA_TEST_REVISION={self.revision}
+            export ASTRA_TEST_REVISION={self.revision} ASTRA_EXTENDED={int(extended)}
             timeout -k 30s 30m bash scripts/boat-test.sh
             sha256sum drift > test-results/drift.sha256
         """,
@@ -162,7 +162,60 @@ class Lab:
             raise RuntimeError("invalid executable digest")
         return sha
 
-    def shared(self, guests):
+    def retain_binary(self, vm, digest):
+        dest = self.output / "drift-linux-x86_64"
+        self.call("files", "get", vm, f"{self.work}/drift", dest, timeout=90)
+        dest.chmod(0o600)
+        if (
+            dest.stat().st_size > 32 << 20
+            or hashlib.sha256(dest.read_bytes()).hexdigest() != digest
+        ):
+            raise RuntimeError("retrieved executable differs from verified build")
+
+    def measurements(self, guests, digest):
+        def measure(item):
+            vm, name, script = item
+            data = self.shell(vm, "timeout -k 15s 10m python3 scripts/" + script, timeout=640)
+            report = json.loads(data)
+            if report["binary_sha256"] != digest:
+                raise RuntimeError(f"unexpected build in {name}")
+            (self.output / f"{name}.json").write_bytes(data)
+
+        a, b = guests
+        parallel(
+            measure,
+            [
+                (a, "large", "large_fixture.py ./drift"),
+                (b, "sparse", "sparse_fixture.py ./drift"),
+                (b, "exploration", "exploration_fixture.py ./drift --compare"),
+            ],
+        )
+
+    def selfhost(self, guests, activate):
+        a, b = guests
+        prefix = f"s3://astra-lab/selfhost/{self.run}"
+        setup = (
+            activate + f'export DRIFT_STORE={prefix} DRIFT_S3_BRIDGE="$PWD/store/s3_bridge.py"; '
+        )
+
+        def stage(vm, action, *pins):
+            print(f"Self-host {action}", flush=True)
+            command = f"bash scripts/boat-selfhost.sh {action} {self.revision} " + " ".join(pins)
+            log = f"selfhost-{action}.log"
+            self.shell(vm, setup + command, log=log, timeout=420)
+            last = (self.output / log).read_text().strip().splitlines()[-1]
+            if not re.fullmatch("[a-f0-9]{64}", last):
+                raise RuntimeError(f"expected a commit ID at end of {log}")
+            return last
+
+        base = stage(a, "seed")
+        proposed = stage(b, "build", base)
+        approved = stage(a, "accept", base, proposed)
+        if stage(b, "verify", base, approved) != approved:
+            raise RuntimeError("peer verified a different self-host commit")
+        return dict(source=base, candidate=proposed, published=approved)
+
+    def shared(self, guests, extended=False):
         a, b = guests
         with socket.socket() as local:
             local.bind(("127.0.0.1", 0))
@@ -271,6 +324,9 @@ class Lab:
 
             peers = parallel(peer, guests)
             check_peers(peers)
+            if extended:
+                proof = self.selfhost(guests, activate)
+                (self.output / "selfhost.json").write_text(json.dumps(proof, indent=2) + "\n")
             return peers
 
     @staticmethod
@@ -301,7 +357,14 @@ def main():
     owner.add_argument("--new", type=int, choices=[1, 2], help="create and stop billable guests")
     owner.add_argument("--guests", nargs="+", type=guest_id, help="existing disposable guests")
     parser.add_argument("--revision", required=True, help="full trusted local Git commit ID")
+    parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="with two guests, run additional native, sparse, large-file and cross-build tests",
+    )
     args = parser.parse_args()
+    if args.extended and (args.new or len(args.guests)) != 2:
+        parser.error("--extended requires exactly two guests")
     if args.guests and not (
         1 <= len(args.guests) <= 2 and len(set(args.guests)) == len(args.guests)
     ):
@@ -323,12 +386,19 @@ def main():
         result = dict(revision=args.revision, archive_sha256=digest, passed=False)
         try:
             vms = args.guests or lab.launch(args.new)
-            hashes = parallel(lambda vm: lab.verify(vm, archive, digest), vms)
+            hashes = parallel(
+                lambda vm: lab.verify(vm, archive, digest, args.extended and vm == vms[1]), vms
+            )
             if len(set(hashes)) != 1:
                 raise RuntimeError("different native binary hashes")
             result.update(guests=vms, binary_sha256=hashes[0])
+            if args.extended:
+                lab.retain_binary(vms[0], hashes[0])
+                lab.measurements(vms, hashes[0])
             if len(vms) == 2:
-                result["peers"] = lab.shared(vms)
+                result["peers"] = lab.shared(vms, args.extended)
+                if args.extended:
+                    result["selfhost"] = json.loads((lab.output / "selfhost.json").read_text())
                 if result["peers"][0]["binary_sha256"] != hashes[0]:
                     raise RuntimeError("peer binary differs from verified build")
             result["passed"] = True

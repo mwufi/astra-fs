@@ -12,6 +12,10 @@ Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-
 python3 scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --new 2
 ```
 
+Add `--extended` to the two-guest command for release qualification. It uses the same two guests and deadlines. It retrieves the executable after checking both digests, runs the native suite under ASan, UBSan and guard mode on one guest, and exercises 10,000 additional random edits. It also records a 512 MiB replacement under a 256 MiB process limit, the [sparse read fixture](../scripts/sparse_fixture.py), and [25 rounds of concurrent proposals](../scripts/exploration_fixture.py).
+
+The [self-host exercise](../scripts/boat-selfhost.sh) uses its own prefix on the private gateway. A publishes a clean Git archive. B compares the mount with its own archive, runs the native tests and rebuilds Astra on the mount. A reviews the binary and checksum in a staging commit, compares them with its independent build and promotes the tested ID. A restored executable must verify its local mirror with an empty credential environment. B reads the released build back by ID. Look for `selfhost.json`, stage logs and a digest-matched `drift-linux-x86_64` in the local result directory. The downloaded copy remains non-executable until packaged.
+
 Use `--new 1` for the single-machine suite. To reuse two existing **disposable** guests instead, run the following. Their owner remains responsible for stopping them. Each guest retains a separate checkout under `/home/user/astra-*` until the guest is discarded.
 
 ```sh
@@ -112,7 +116,7 @@ python3 tests/two_clients.py ./drift --role b --store "$DRIFT_STORE" --workflows
 1. Both guests verify the same base, bytes and executable. A read-only mount on A stays pinned as B advances the branch. A fresh resolution sees B’s new head.
 2. Both guests race a replacement from a common base. Exactly one succeeds. The loser exits 3. Both read the winning bytes and reverify the original ID.
 3. A checkpoints a writable mount. B advances its branch before A unmounts. A rescues the conflicting [local spool](RECOVERY.md) to a new branch. Both verify the two outcomes and their parentage.
-4. Each guest publishes an independent directory, file and symlink. A reviews exact pins and integrates both with path grants. Both page through the resulting history, check a fresh checkout and agree on the head. A audits the store and verifies an independent local mirror.
+4. Each guest publishes an independent directory, file and symlink. A reviews exact pins and integrates both on a review branch with path grants. Both peers test sparse exports at the staged ID before A promotes that exact candidate and checks stale retry rejection. Both page through the resulting history, check a fresh checkout and agree on the head. A audits the store and verifies an independent local mirror.
 5. Run fault injection against the isolated loopback service only. The full guest suite exercises the SDK and storage failures without touching an external bucket. Acknowledged local syncs require the complete spool to survive.
 
 Apply a retention policy only to disposable test prefixes. The test client never deletes remote objects. Use a separate cleanup identity if needed.

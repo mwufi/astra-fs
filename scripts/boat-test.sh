@@ -59,6 +59,14 @@ export DRIFT_BIN="$PWD/drift"
 sha256sum "$DRIFT_BIN"
 DRIFT_TEST_MOTO=1 DRIFT_TEST_FUSE=1 DRIFT_TEST_DISK=1 DRIFT_TEST_MCP=1 \
     timeout -k 20s 15m sh scripts/check.sh
+if [[ ${ASTRA_EXTENDED:-0} == 1 ]]; then
+    echo "Extended checks"
+    blood lint --dead
+    for mode in --asan --ubsan --guard; do
+        timeout -k 10s 4m blood test --release --engine native "$mode"
+    done
+    timeout -k 15s 4m python3 tests/live_randomized.py "$DRIFT_BIN" --steps 10000 --seed 4531
+fi
 timeout -k 10s 5m python3 scripts/build_fixture.py "$DRIFT_BIN" > "$tmp/result.json"
 python3 - "$tmp/result.json" <<'PY'
 import json, sys

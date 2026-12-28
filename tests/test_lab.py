@@ -1,5 +1,6 @@
 """Exercise Boat controller budgets and failure cleanup with no network or VM launches."""
 
+import hashlib
 import importlib.util
 import subprocess
 import tempfile
@@ -66,6 +67,40 @@ class Controller(unittest.TestCase):
             self.assertEqual(
                 [c.args[0][-1] for c in stop.call_args_list], ["bx_first", "bx_second", "bx_first"]
             )
+
+    def test_retained_binary_must_match_the_two_guests(self):
+        data = b"ELF fixture"
+
+        def transfer(*args, **kwargs):
+            args[-1].write_bytes(data)
+
+        with patch.object(self.job, "call", side_effect=transfer):
+            with self.assertRaises(RuntimeError):
+                self.job.retain_binary("bx_a", "b" * 64)
+            self.job.retain_binary("bx_a", hashlib.sha256(data).hexdigest())
+            dest = self.job.output / "drift-linux-x86_64"
+            self.assertEqual(dest.read_bytes(), data)
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+
+    def test_selfhost_pins_controls_and_rejects_inconsistent_peer(self):
+        ids = ["1" * 64, "2" * 64, "3" * 64, "3" * 64]
+        guests = ["bx_a", "bx_b"]
+
+        def stage(vm, script, log, timeout):
+            (self.job.output / log).write_text("stage diagnostics\n" + next(outputs) + "\n")
+
+        with patch.object(self.job, "shell", side_effect=stage) as shell:
+            outputs = iter(ids)
+            report = self.job.selfhost(guests, "")
+            self.assertEqual(list(report.values()), ids[:3])
+            self.assertEqual([c.args[0] for c in shell.call_args_list], guests * 2)
+            self.assertTrue(shell.call_args_list[2].args[1].endswith(ids[0] + " " + ids[1]))
+            outputs = iter(ids[:3] + ["4" * 64])
+            with self.assertRaisesRegex(RuntimeError, "different self-host"):
+                self.job.selfhost(guests, "")
+            outputs = iter(["unrecognized result"])
+            with self.assertRaisesRegex(RuntimeError, "expected a commit"):
+                self.job.selfhost(guests, "")
 
     def test_compare_pins_race_result_rescue_and_integration(self):
         common = dict(
