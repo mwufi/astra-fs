@@ -55,8 +55,32 @@ priv fn check_data(loc: format.Locator, bytes: [u8], frames: bool) fails {format
     }
 }
 
+// The destination prefix can make a valid 4095-byte relative name too
+// long for one Linux syscall. Split only on an actual component boundary.
+priv fn checkout_cut(path:str) -> u64 fails {format.Invalid} {
+    let cut:u64 = 4095
+    while cut > 256 && path.byte(cut) != '/' { cut -= 1 }
+    if cut <= 256 { fail bad("oversized path component") }
+    cut
+}
+
+priv fn checkout_parent(path:str) -> std.os.Fd from {} needs {std.sys.Fs}
+    fails {std.sys.IoError,format.Invalid} {
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .Dir) { fail bad("expected checkout directory") }
+    move fd
+}
+
 priv fn write_piece(file:str, pos:u64, bytes:[u8]) needs {std.sys.Fs}
     fails {std.sys.IoError,format.Invalid} {
+    if file.len() > 4095 {
+        let cut = checkout_cut(file)?
+        let dir = checkout_parent(file[0..cut])?
+        defer std.sys.Fs.close_quiet(move dir)
+        write_piece("/proc/self/fd/${dir.borrow().raw_fd()}${file[cut..file.len()]}",pos,bytes)?
+        return
+    }
     let fd = std.sys.Fs.open(file, .WriteOnlyNoFollow)?
     defer std.sys.Fs.close(move fd)?
     let count: u64 = 0
@@ -87,7 +111,8 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:
         spans.push(Span {part,start:loc.offset,end:loc.offset+loc.size})
     }
     spans.sort_by { a,b =>
-        if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
+        if a.start < b.start { .Less } else if a.start > b.start { .Greater }
+        else if a.end < b.end { .Less } else if a.end > b.end { .Greater } else { .Equal }
     }
     let covered:u64 = 0
     let last:u64 = 0
@@ -127,7 +152,10 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:
             let loc = e.chunks[span.part.chunk]
             let bytes = data[span.start-start..span.end-start]
             check_data(loc,bytes,false)?
-            s.remember(loc.id,bytes)
+            // Equal physical spans sort together. Verify each locator but install once.
+            if j == i || missing[j-1].start != span.start || missing[j-1].end != span.end {
+                s.remember(loc.id,bytes)
+            }
             write_piece(at_path(root,e.path),span.part.pos,bytes)?
         }
         i = next
@@ -139,16 +167,19 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:
 pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [str]) -> u64 needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let verify = root.is_empty()
+    let sparse = !verify && !only.is_empty()
     let groups = group_ranges(rows, only)?
     let total: u64 = 0
     for g in groups {
-        if !verify && !only.is_empty() && !s.has_pack(g.pack)? {
-            if s.restore_partial(rows, root, g)? is .Some(n) {
+        let data = if sparse && s.lookup_bytes(g.pack,0) is .Some(hit) {
+            move hit
+        } else {
+            if sparse && s.restore_partial(rows, root, g)? is .Some(n) {
                 total += n
                 continue
             }
+            s.blob("packs", g.pack)?
         }
-        let data = s.blob("packs", g.pack)?
         total += data.len()
         for part in g.parts {
             let loc = rows[part.row].chunks[part.chunk]
@@ -163,6 +194,30 @@ pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [
     total
 }
 
+priv fn checkout_entry(path:str, e:format.Entry, finish:bool)
+    needs {std.sys.Fs, std.os.Libc} fails {std.sys.IoError,format.Invalid} {
+    if path.len() > 4095 {
+        let cut = checkout_cut(path)?
+        let dir = checkout_parent(path[0..cut])?
+        defer std.sys.Fs.close_quiet(move dir)
+        checkout_entry("/proc/self/fd/${dir.borrow().raw_fd()}${path[cut..path.len()]}",e,finish)?
+        return
+    }
+    if !finish {
+        if e.kind == "dir" {
+            std.sys.Fs.create_dir_mode(path, 448)?
+        } else if e.kind == "file" {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384)?
+            std.sys.Fs.close(move fd)?
+        }
+        return
+    }
+    if e.kind == "link" { std.sys.Fs.symlink(e.target,path)? }
+    let stamp = std.sys.FileTime.At(std.time.Timestamp { ns:e.mtime })
+    std.sys.Fs.set_times_nofollow(path, stamp, stamp)?
+    if e.kind != "link" { permissions(path,e.mode)? }
+}
+
 pub fn Session.checkout(mut s: Session, rows: [format.Entry], root: str, only: [str])
     needs {std.sys.Fs, std.sys.Process, std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
@@ -173,27 +228,17 @@ pub fn Session.checkout(mut s: Session, rows: [format.Entry], root: str, only: [
     errdefer { let _ = try std.sys.Fs.remove_tree(root) }
     for e in rows {
         if e.path.is_empty() || !selected(e.path, only) { continue }
-        let path = at_path(root, e.path)
-        if e.kind == "dir" {
-            std.sys.Fs.create_dir_mode(path, 448)?
-        } else if e.kind == "file" {
-            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384)?
-            std.sys.Fs.close(move fd)?
-        }
+        checkout_entry(at_path(root,e.path),e,false)?
     }
     let _ = s.transfer(rows, root, only)?
-    for e in rows {
-        if e.kind == "link" && selected(e.path, only) { std.sys.Fs.symlink(e.target,at_path(root,e.path))? }
-    }
+    // Create links only after all ordinary file writes. Each parent stays
+    // private and writable until its last child has its final metadata.
     let i = rows.len()
     while i > 0 {
         i -= 1
         let e = rows[i]
         if !selected(e.path, only) { continue }
-        let path = at_path(root, e.path)
-        let stamp = std.sys.FileTime.At(std.time.Timestamp { ns:e.mtime })
-        std.sys.Fs.set_times_nofollow(path, stamp, stamp)?
-        if e.kind != "link" { permissions(path,e.mode)? }
+        checkout_entry(at_path(root,e.path),e,true)?
     }
 }
 
@@ -238,13 +283,18 @@ pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, lengt
         // In dense mode, fetch one shared pack on its first demand. A
         // stand-alone large chunk still benefits from sparse frame reads.
         let dense = r.prefetch && loc.total <= PACK_BYTES && loc.size < loc.total
-        if r.pack_id == loc.pack || dense || s.has_pack(loc.pack)? {
-            if r.pack_id != loc.pack {
-                let data = s.blob("packs",loc.pack)?
-                if loc.total != data.len() { fail bad("pack length mismatch") }
-                r.pack = move data
+        if r.pack_id != loc.pack && (dense || s.has_pack(loc.pack)?) {
+            if dense || (hi-lo)*2 >= loc.total {
+                r.pack = s.blob("packs",loc.pack)?
+                r.pack_id = loc.pack.clone()
+            } else if s.lookup_bytes(loc.pack,loc.total) is .Some(hit) {
+                // A damaged whole-pack cache entry must not mask a valid
+                // cached chunk or force a full transfer for a short read.
+                r.pack = move hit
                 r.pack_id = loc.pack.clone()
             }
+        }
+        if r.pack_id == loc.pack {
             if loc.total != r.pack.len() { fail bad("pack length mismatch") }
             let bytes = r.pack[loc.offset..loc.offset + loc.size]
             check_data(loc,bytes,false)?

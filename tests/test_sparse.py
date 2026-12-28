@@ -1,8 +1,11 @@
 """Measure selected bytes, verify the chunk cache and exercise checkout cleanup."""
 
+import ctypes
 import json
 import os
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,7 +37,7 @@ class SparseTransfers(unittest.TestCase):
         self.pin = self.cli("push", self.src)[0].decode().strip()
         encoded, self.metadata = self.cli("index", self.pin)
         self.loc = {k: v["chunks"][0] for k, v in json.loads(encoded).items() if k}
-        self.assertEqual(len(set(loc[2] for loc in self.loc.values())), 1)
+        self.assertEqual(len({loc[2] for loc in self.loc.values()}), 1)
         self.assertEqual(self.loc["a"], self.loc["copy"])
         self.assertEqual(self.loc["b"][3], BLOCK)
         self.assertEqual(self.loc["z"][3], 10 * BLOCK)
@@ -43,12 +46,11 @@ class SparseTransfers(unittest.TestCase):
 
     def cli(self, *args, status=0):
         p = subprocess.run(
-            [BINARY, "--stats", *args], env=self.env, capture_output=True, timeout=30
+            [BINARY, "--stats", *args], env=self.env, capture_output=True, timeout=30, check=False
         )
         self.assertEqual(p.returncode, status, (args, p.stderr))
-        return p.stdout, json.loads(p.stderr.splitlines()[-1]) if not status and args[
-            0
-        ] != "cache" else None
+        stats = json.loads(p.stderr.splitlines()[-1]) if not status and args[0] != "cache" else None
+        return p.stdout, stats
 
     def extract(self, name, paths, status=0):
         dest = self.root / name
@@ -91,6 +93,51 @@ class SparseTransfers(unittest.TestCase):
         self.assertEqual(self.extract("again", ["a", "b", "copy"])["gets"], 0)
         self.cli("prefetch", self.pin, "--only", "a")
         self.assertEqual(self.extract("from-pack", ["z", "a"])["gets"], 0)
+
+    def test_corrupt_cached_pack_falls_back_to_verified_chunks(self):
+        cache = self.root / "cache"
+        self.env["DRIFT_CACHE"] = str(cache)
+        self.extract("initial", ["a", "b"])
+        self.cli("prefetch", self.pin, "--only", "a")
+        cached = next(cache.rglob(self.loc["a"][2]))
+        cached.write_bytes(b"?" * cached.stat().st_size)
+        mixed = self.extract("mixed", ["a", "copy", "z"])
+        self.assertEqual((mixed["gets"], mixed["get_bytes"]), (1, BLOCK))
+        self.pack.unlink()
+        data, counters = self.cli("cat", self.pin, "b", "--offset", "11", "--length", "17")
+        self.assertEqual((data, counters["gets"]), (b"B" * 17, 0))
+        self.assertEqual(self.extract("offline", ["a", "b", "copy", "z"])["gets"], 0)
+        next(cache.rglob(self.loc["b"][0])).unlink()
+        self.extract("sparse-missing", ["a", "b"], status=1)
+        self.extract("dense-missing", ["middle"], status=1)
+        self.cli("verify", self.pin, status=1)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux inotify")
+    def test_duplicate_span_installed_once(self):
+        cache = self.root / "cache"
+        self.env["DRIFT_CACHE"] = str(cache)
+        self.cli("prefetch", self.pin, "--metadata")
+        namespace = next(cache.rglob(self.pin)).parent
+        libc = ctypes.CDLL(None, use_errno=True)
+        fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        self.assertGreaterEqual(fd, 0, os.strerror(ctypes.get_errno()))
+        self.addCleanup(os.close, fd)
+        # Watch both sides of each atomic rename so repeat installs stay distinct.
+        moved_from, moved_to = 0x40, 0x80
+        wd = libc.inotify_add_watch(fd, os.fsencode(namespace), moved_from | moved_to)
+        self.assertGreaterEqual(wd, 0, os.strerror(ctypes.get_errno()))
+        self.extract("duplicates", ["a", "copy", "b"])
+        events = os.read(fd, 16384)
+        installed = []
+        header = struct.Struct("iIII")
+        pos = 0
+        while pos < len(events):
+            _, mask, _, size = header.unpack_from(events, pos)
+            pos += header.size
+            if mask & moved_to:
+                installed.append(events[pos : pos + size].rstrip(b"\0").decode())
+            pos += size
+        self.assertCountEqual(installed, [self.loc["a"][0], self.loc["b"][0]])
 
     def test_bad_second_chunk_never_publishes_a_partial_tree(self):
         self.env["DRIFT_CACHE"] = str(self.root / "cache")

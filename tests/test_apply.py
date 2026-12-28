@@ -220,6 +220,45 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual((out / valid).read_bytes(), self.payload)
         self.assertEqual(os.readlink(out / "link"), target)
 
+    def test_checkout_anchors_paths_that_exceed_a_single_syscall(self):
+        # A multi-byte name straddles the kernel path limit in the destination.
+        part = "é" * 127 + "x"
+        dirs = ["/".join([part] * i) for i in range(1, 16)]
+        filename = dirs[-1] + "/" + part
+        link = dirs[-1] + "/" + "b" * 255
+        directory = dirs[-1] + "/" + "c" * 255
+        self.assertEqual(len(filename.encode()), 4095)
+        ops = [{"op": "mkdir", "path": path} for path in dirs]
+        ops.extend(
+            [
+                {"op": "create", "path": filename, "source": "files/input", "mode": 0o751},
+                {"op": "symlink", "path": link, "target": part},
+                {"op": "mkdir", "path": directory, "mode": 0o710},
+            ]
+        )
+        self.cli("fork", self.base, "review")
+        tip = self.apply(ops, "-b", "review")
+        self.cli("promote", tip, "--base", self.base)
+        self.cli("verify", tip, "--history")
+        for tag, extra in [("all", []), ("some", ["--only", dirs[-1]])]:
+            dest = self.root / tag
+            self.cli("checkout", tip, dest, *extra)
+            parent = dest / dirs[-1]
+            fd = os.open(parent, os.O_DIRECTORY)
+            try:
+                self.assertEqual(os.readlink("b" * 255, dir_fd=fd), part)
+                self.assertEqual(os.stat(part, dir_fd=fd).st_mode & 0o777, 0o751)
+                self.assertEqual(os.stat("c" * 255, dir_fd=fd).st_mode & 0o777, 0o710)
+                with os.fdopen(os.open(part, os.O_RDONLY, dir_fd=fd), "rb") as data:
+                    self.assertEqual(data.read(), self.payload)
+            finally:
+                os.close(fd)
+        loc = json.loads(self.cli("stat", tip, filename))[filename]["chunks"][0]
+        (self.store / "packs" / loc[2][:2] / loc[2]).write_bytes(b"bad")
+        dest = self.root / "broken"
+        self.cli("checkout", tip, dest, "--only", filename, expect=1)
+        self.assertFalse(dest.exists(), "a corrupt long file left a partial tree")
+
     def test_bad_schema_and_unsafe_manifest(self):
         for data in [
             b"{}",
