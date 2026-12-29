@@ -21,6 +21,7 @@ import astra
 import astra_auth
 import astra_gateway
 from filesystem import FileSystem
+from reference.driftfs.repo import Repo
 
 
 def check(condition, message):
@@ -175,6 +176,20 @@ def trial(home, binary, count, rounds):
         past = connect("viewer", baseline, folder="pinned")
         check(snapshot(past) == {target: original}, "historical revision changed")
         tip = clients[0].pin
+        # One empty root, one seed and one publication per queued edit.
+        # Check intermediate revisions too. A later chmod could otherwise
+        # conceal an interval in which private data was readable by others.
+        expected_commits = 2 + 2 * count * rounds
+        repo = Repo(home / "objects")
+        revision = tip
+        for remaining in range(expected_commits - 1, -1, -1):
+            view = repo.snapshot(revision)
+            check(all(row["mode"] == 0o600 for path, row in view.entries.items() if path),
+                  "a published revision lost the private mode")
+            parents = view.commit["parents"]
+            check(len(parents) == int(remaining > 0), "unexpected publication count or merge")
+            if remaining:
+                revision = parents[0]
         history = None
         if binary:
             result = subprocess.run(
@@ -194,10 +209,6 @@ def trial(home, binary, count, rounds):
                 "native verification returned a different tip",
             )
             history = verified["commits"]
-            # The gateway creates files with 0644. The drive publishes the 0600 mode
-            # separately on every new name, including each conflict sibling.
-            # The empty root and the seed content precede the concurrent saves.
-            expected_commits = 2 + 2 * count * rounds + len(items)
             check(
                 history == expected_commits,
                 f"expected {expected_commits} commits, got {history}",

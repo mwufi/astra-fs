@@ -12,6 +12,7 @@ sh scripts/demo.sh
 python3 scripts/agents_demo.py "$DRIFT_BIN"
 python3 tests/test_lab.py
 python3 -IB tests/test_lsvd_lab.py
+python3 -IB tests/test_lsvd_alternating.py
 python3 tests/package_linux.py
 python3 tests/compat.py
 python3 tests/test_agents.py
@@ -31,6 +32,8 @@ python3 -IB tests/test_verify_folder.py
 python3 -IB tests/test_desktop_native_folder.py
 python3 -IB tests/test_checkout_portable.py
 python3 -IB mac/Local/test_r2_native.py
+python3 -IB mac/Local/test_r2_upload.py
+python3 -IB tests/test_r2_parallel.py
 python3 -IB tests/test_r2_agent.py
 python3 -IB tests/test_astra_folder.py
 bash tests/import_folder.sh 250
@@ -50,6 +53,7 @@ python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_eject_recovery.py
 python3 -IB mac/Drive/test_rename_recovery.py
 python3 -IB mac/Local/test_restart.py
+python3 -IB tests/test_boat_drives.py
 python3 -IB tests/drive_contention.py --bin "$DRIFT_BIN" --clients 3 --rounds 2
 ASTRA_BACKUP_MOTO="${DRIFT_TEST_MOTO:-0}" python3 tests/test_astra_backup.py
 python3 tests/checkout_plan.py "$DRIFT_BIN"
