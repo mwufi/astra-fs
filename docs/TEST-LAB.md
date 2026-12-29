@@ -4,6 +4,17 @@ Use an empty [default sandbox](https://docs.boat.dev/machines) with x86-64 Linux
 
 Use the separate [Mac media lab](CLOUD-VIDEO.md#reproduce) to generate a 2 GiB movie, publish it with a scoped worker, audit the backup and seek to two exact frames in the original and the viewing copy. It runs on one disposable Boat guest with a Mac as the viewer.
 
+## Test the drive before starting VMs
+
+On macOS or Linux with Git, tar, Bash and Python 3.10+, run this from the repository root for a **trusted commit**. The [drive check](../scripts/check-drive.sh) executes the tests from a temporary Git archive of the specified full commit ID. It ignores uncommitted changes and runs each suite with a fresh environment, private temporary home and loopback storage. It starts no VMs and mounts no volumes.
+
+```sh
+pin=$(git rev-parse HEAD)
+sh scripts/check-drive.sh "$pin"
+```
+
+It checks rename recovery, eject handling, journal restarts, filesystem operations, gateway behavior, two-way folder sync and the lab controller. The local gateway uses the Python store. The Boat lab adds the native Blood executable, real mounts and cross-machine traffic. Reuse the same `"$pin"` for the guest command so later commits do not change the revision under test.
+
 ## Run a trusted commit from the controller
 
 Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-reference) on the controller. Commit changes first and record the full Git revision you intend to test. The controller sends only the Git archive of the specified revision. The guest receives neither the controller's checkout nor its Boat credentials.
@@ -25,7 +36,9 @@ On a Mac controller, add `--live-mounts` to the two-guest command. The controlle
 After that exchange the Mac controller uses the same drive backend without a mount. It edits one byte in each of 40 pages and closes the writer before publication. The second instance must open the journal with an empty cache, send exactly 40 bytes of patch data and make zero file reads on the gateway. The first writer’s page reads are counted separately. The Linux guest hashes the entire result and verifies the new history. The controller independently calculates the expected digest from the fixture recipe. See `live_mounts.restart`, `drives-verify.log` and `drives-restart.log` in the lab result.
 
 ```sh
-python3 -IB scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --new 2 --extended --live-mounts
+pin=$(git rev-parse HEAD)
+sh scripts/check-drive.sh "$pin" &&
+    python3 -IB scripts/boat-lab.py --revision "$pin" --new 2 --extended --live-mounts
 ```
 
 The separate [cloud movie test](CLOUD-VIDEO.md#reproduce) uses `--drive` for a direct AVFoundation seek on a regular mounted file, followed by a sparse write and two-way folder sync.
