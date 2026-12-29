@@ -55,6 +55,9 @@ def trace(binary, root, commands, *flags):
             kind = "sync"
         else:
             continue
+        if f"{root}/.layer.init.blood-tmp-" in line:
+            counts[phase][f"layer.init:{kind}"] += 1
+            continue
         if f'<{root / "base"}>, "1",' in line:
             counts[phase][f"base/1:{kind}"] += 1
             continue

@@ -256,6 +256,11 @@ def identity(binary, root):
     with daemon(*writer) as p:
         stop(p)
     require(marker.read_bytes() == init and wal.read_bytes() == stable, "migration changed log")
+    with daemon(*writer) as p:
+        call(p, b"WRIT", 2, 2, data=b"Z")
+        marker.unlink()
+        call(p, b"SYNC", error=errno.EIO)
+        require(p.wait(timeout=5) == 1 and wal.read_bytes() == stable, "lost marker ignored")
 
 
 if __name__ == "__main__":

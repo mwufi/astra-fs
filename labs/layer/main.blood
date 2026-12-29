@@ -100,26 +100,33 @@ priv fn present(path: str) -> bool needs {std.sys.Fs} fails {std.sys.IoError} {
 
 // The marker survives complete loss of the WAL. Earlier checked logs are
 // adopted by their first writer only after replay succeeds.
-priv fn check_marker(path: str, source: Base, wal: std.sys.Stat, observer: bool)
-    needs {std.sys.Fs} fails {std.sys.IoError} {
+priv fn check_marker(root: str, path: str, source: Base, wal: std.sys.Stat, observer: bool)
+    -> Option<Marker> needs {std.sys.Fs} fails {std.sys.IoError} {
     let existing = present(path)?
-    if !existing && observer { return }
+    if !existing && observer { return .None }
     let expected = std.bytes.Bytes.with_capacity(40)
     expected.push_str("INIT/01\n")
     expected.push_u64_le(source.id.dev)
     expected.push_u64_le(source.id.low)
     expected.push_u64_le(wal.dev)
     expected.push_u64_le(wal.inode)
-    let how: std.sys.OpenHow = if existing { .ReadNonBlockNoFollow } else { .ReadWriteCreateNew }
-    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),how,384)?
-    defer std.sys.Fs.close_quiet(move fd)
-    if existing {
+    let stamp = if existing {
+        let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
         let st = std.sys.Fs.stat_fd(fd)?
         if !(st.kind is .File) || st.nlink != 1 || st.len != expected.len() { fail corrupt() }
         let bytes = std.sys.Fs.read_exact_at(fd,0,st.len)?
         if !std.bytes.eq(bytes,expected) { fail corrupt() }
-    } else { std.sys.Fs.write_all(fd,expected)? }
-    if !observer { std.sys.Fs.sync(fd,.Stable)? }
+        if !observer { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))? }
+        st
+    } else {
+        // Never expose half an identity while upgrading a valid old log.
+        let tmp = std.sys.AtomicFile.create(path,384)?
+        tmp.write_all(expected) catch { e => { std.sys.AtomicFile.abort(move tmp); fail e } }
+        std.sys.AtomicFile.commit_durable(move tmp,.Stable)?
+        std.sys.Fs.lstat(path)?
+    }
+    .Some(Marker {path:path.clone(),stamp})
 }
 
 priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError} {
@@ -155,10 +162,7 @@ priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError
         l.stamp = .Some(st)
     }
     if !observer { std.sys.Fs.sync(fd,.Stable)? }
-    check_marker(marker,source,st,observer)?
-    if !observer {
-        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
-    }
+    l.marker = check_marker(root,marker,source,st,observer)?
     std.sys.Fs.lock(fd,.Unlock)?
     serve(mut l,source,fd,path,observer)?
 }

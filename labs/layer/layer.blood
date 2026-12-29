@@ -74,7 +74,13 @@ pub struct Base {
     id: std.sys.FileId
 }
 
+priv struct Marker {
+    path: str
+    stamp: std.sys.Stat
+}
+
 pub struct Layer {
+    marker: Option<Marker> = .None
     bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     pages: Map<Page, Vec<Piece>> = Map.new()
     files: Map<u32, std.sys.Stat> = Map.new()
@@ -145,7 +151,11 @@ pub fn Layer.stage(mut l: Layer, id: u32, st: std.sys.Stat, start: u64, data: [u
 
 // A failed append or sync is terminal. Never retry an uncertain append.
 pub fn Layer.sync(mut l: Layer, source: Base, fd: std.os.Fd, path: str) needs { std.sys.Fs,std.os.Libc } fails { std.sys.IoError } {
-    if l.pending == 0 { return }
+    if l.marker is .Some(marker) && std.sys.Fs.lstat(marker.path)? != marker.stamp { fail corrupt() }
+    if l.pending == 0 {
+        if l.stamp != .Some(std.sys.Fs.lstat(path)?) { fail corrupt() }
+        return
+    }
     let header = std.bytes.Bytes.with_capacity(HEADER)
     header.push_str("BATCH/1\n")
     header.push_u64_le(l.end)

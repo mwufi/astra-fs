@@ -45,7 +45,7 @@ def server(*cmd):
                 proc.kill()
 
 
-def fixture(old, root):
+def fixture(new, root):
     rng = random.Random(78198)
     image = bytearray(SIZE)
     for i in range(0, SIZE, 1 << 20):
@@ -55,7 +55,7 @@ def fixture(old, root):
     pages = list(range(0, HOT, BLOCK))
     rng.shuffle(pages)
     hits, misses = pages[:SPREAD], pages[SPREAD:]
-    with server(old, root) as writer:
+    with server(new, root) as writer:
         def edit(at, n):
             data = rng.randbytes(n)
             call(writer, b"WRIT", at, n, data)
@@ -103,7 +103,7 @@ def observe(binary, root, image, queries):
 def main(old, new):
     with tempfile.TemporaryDirectory(prefix="layer-lookup-") as tmp:
         root = Path(tmp)
-        image, cases = fixture(old, root)
+        image, cases = fixture(new, root)
         runs = []
         order = [("old", old), ("new", new)]
         for pair in range(2):

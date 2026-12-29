@@ -33,8 +33,9 @@ def check(binary, root, fault, count):
     ):
         raise AssertionError(lines)
     for i, line in enumerate(calls):
-        target = {1: root / "layer.init", 2: root}.get(i, root / "layer.wal")
-        if f"<{target}>" not in line or (i in (3, 4) and f", {40 if i == 3 else 8})" not in line):
+        target = root if i == 2 else root / "layer.wal"
+        expected_fd = f"<{root}/.layer.init.blood-tmp-" if i == 1 else f"<{target}>"
+        if expected_fd not in line or (i in (3, 4) and f", {40 if i == 3 else 8})" not in line):
             raise AssertionError(line)
     if fault and ("INJECTED" not in calls[-1] or "EIO" not in calls[-1]):
         raise AssertionError(calls)
@@ -51,6 +52,18 @@ def check(binary, root, fault, count):
     expected = b"" if count == 5 else reply(0, len(data)) + payload + ok
     if seen.returncode != int(count == 5) or seen.stdout != expected:
         raise AssertionError((fault, seen.returncode, seen.stderr))
+    if not fault:
+        marker, wal = root / "layer.init", root / "layer.wal"
+        stable = wal.read_bytes()
+        marker.unlink()  # Simulate a valid pre-marker root.
+        for injection in ("error=EIO", "signal=SIGKILL"):
+            run = subprocess.run([*args, "-e", f"inject=fsync:{injection}:when=2", binary, root],
+                                 input=read + stop, capture_output=True, timeout=10)
+            if not run.returncode or run.stdout or marker.exists() or wal.read_bytes() != stable:
+                raise AssertionError(("interrupted marker publication", run.stderr))
+        retry = subprocess.run([binary, root], input=read + stop, capture_output=True, timeout=10)
+        if retry.returncode or retry.stdout != expected or not marker.exists() or wal.read_bytes() != stable:
+            raise AssertionError(("could not resume marker publication", retry.stderr))
     print(f"{fault or 'clean'} passed with {count - 3} publication calls, no base pread, replay checked")
 
 
