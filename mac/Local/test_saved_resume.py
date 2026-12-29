@@ -266,6 +266,65 @@ offline.main()
         self.assertEqual(self.lab.read_xattr(original, TAG_KEY), NEW_TAG)
         self.assertFalse(moved.exists())
 
+    def reviewed_revert(self, *, interrupted=False, retag=True):
+        original, moved = self.folder / "note.txt", self.folder / "edit.txt"
+        pin = self.peer_move(original, moved)
+        if interrupted:
+            self.interrupt("link", "new", moved.name, resumeKey=self.key)
+        else:
+            with original.open("rb"), self.mac.helper(resumeKey=self.key, commit=pin) as proc:
+                self.assertEqual(self.mac.wait(proc, "retrying")["busyCount"], 1)
+        if retag:
+            self.lab.put_xattr(moved, TAG_KEY, NEW_TAG)
+        tip = self.peer_move(moved, original)
+        review = self.resume("review")
+        self.assertEqual(review["sampleHere"], [moved.name])
+        return original, moved, dict(commit=tip, resumeKey=self.key, approvedDeletes=review["reviewKey"])
+
+    @staticmethod
+    def edit_open_successor(editor):
+        # Preserve the original size and mtime while changing the bytes.
+        fd = editor.fileno()
+        stamp = os.fstat(fd)
+        editor.write(b"late")
+        editor.flush()
+        os.fsync(fd)
+        os.utime(fd, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+    def assert_both_published(self, original, moved):
+        self.lab.invoke(self.lab.b)
+        for root in (self.folder, self.lab.b):
+            self.assertEqual((root / original.name).read_bytes(), b"base")
+            self.assertEqual((root / moved.name).read_bytes(), b"late")
+        self.assertEqual(self.lab.read_xattr(moved, TAG_KEY), NEW_TAG)
+        self.assertEqual(list(self.folder.glob(".astra-sync-*")), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Finder move")
+    def test_open_original_during_revert_keeps_late_successor_write(self):
+        original, moved, approved = self.reviewed_revert()
+        with original.open("rb") as reader, moved.open("r+b") as editor, self.mac.helper(
+            **approved, notifyChanges=True
+        ) as proc:
+            self.mac.wait(proc, "retrying")
+            self.assertTrue(os.path.samestat(moved.stat(), os.fstat(editor.fileno())))
+            self.edit_open_successor(editor)
+            editor.close()
+            self.mac.wait(proc)
+            self.assertEqual(proc.wait(timeout=5), 0)
+            self.assertTrue(os.path.samestat(original.stat(), os.fstat(reader.fileno())))
+        self.assert_both_published(original, moved)
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Finder move")
+    def test_successor_write_after_reverse_link_survives_restart(self):
+        original, moved, approved = self.reviewed_revert(interrupted=True)
+        with moved.open("r+b") as editor:
+            self.interrupt("link", "new", original.name, **approved)
+            self.edit_open_successor(editor)
+        with self.mac.helper(**approved, notifyChanges=True) as proc:
+            self.mac.wait(proc)
+            self.assertEqual(proc.wait(timeout=5), 0)
+        self.assert_both_published(original, moved)
+
     def test_interrupted_manual_removal_is_restored_before_resume_review(self):
         (self.lab.a / "note.txt").unlink()
         head = self.lab.invoke(self.lab.a)["commit"]
