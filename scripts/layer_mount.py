@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from contextlib import contextmanager
 import errno
 import fcntl
 import itertools
@@ -14,6 +16,7 @@ import re
 import shutil
 import stat
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +65,10 @@ class Operations:
         self.handles = {}
         self.ids = itertools.count(1)
         self.dirty = False
+        self._state = threading.Condition()
+        self._users = Counter()
+        self._pending = set()
+        self._generation = 0
         for ident, info in sorted(files.items()):
             if call(client.size, ident) != info.st_size:
                 fail(errno.EIO)
@@ -86,12 +93,37 @@ class Operations:
             fail(errno.EBADF)
         return self.handles[fh]
 
+    @contextmanager
+    def _using(self, fh):
+        # Release removes the handle immediately but waits for its users.
+        with self._state:
+            handle = self._handle(fh)
+            self._users[fh] += 1
+        try:
+            yield handle
+        finally:
+            with self._state:
+                self._users[fh] -= 1
+                if not self._users[fh]:
+                    del self._users[fh]
+                    if fh not in self.handles:
+                        self._state.notify_all()
+
+    def _drain(self):
+        # Under _state. Wait only for writes already admitted, so a stream
+        # of later writes cannot starve a read or a barrier.
+        if self._pending:
+            prior = self._pending.copy()
+            while not prior.isdisjoint(self._pending):
+                self._state.wait()
+
     def getattr(self, path, fh=None):
         if path == "/" and not fh:
             return dict(st_ino=1, st_mode=stat.S_IFDIR | 0o500, st_nlink=2, st_size=4096,
                         st_uid=os.getuid(), st_gid=os.getgid())
-        ident = self._handle(fh)[0] if fh else self._file(path)
-        size, stamp = self.sizes[ident], self.times[ident]
+        with self._state:
+            ident = self._handle(fh)[0] if fh else self._file(path)
+            size, stamp = self.sizes[ident], self.times[ident]
         return dict(st_ino=ident + 1, st_mode=stat.S_IFREG | (0o400 if self.readonly else 0o600),
                     st_uid=os.getuid(), st_gid=os.getgid(), st_nlink=1, st_size=size,
                     st_blocks=(size + 511) // 512, st_blksize=4096,
@@ -109,69 +141,100 @@ class Operations:
             fail(errno.EROFS)
         if flags & (os.O_TRUNC | os.O_APPEND):
             fail(errno.EINVAL)
-        fh = next(self.ids)
-        self.handles[fh] = (ident, flags)
-        return fh
+        with self._state:
+            fh = next(self.ids)
+            self.handles[fh] = (ident, flags)
+            return fh
 
     def truncate(self, path, length, fh=None):
         if self.readonly:
             fail(errno.EROFS)
-        ident = self._handle(fh)[0] if fh else self._file(path)
+        with self._state:
+            ident = self._handle(fh)[0] if fh else self._file(path)
         if length != self.sizes[ident]:
             fail(errno.EINVAL)
         return 0
 
     def read(self, path, size, offset, fh):
-        ident, flags = self._handle(fh)
-        if flags & os.O_ACCMODE == os.O_WRONLY:
-            fail(errno.EBADF)
-        if offset < 0 or not 0 <= size <= MAX_IO:
-            fail(errno.EINVAL)
-        size = min(size, self.sizes[ident] - offset)
-        if size <= 0:
-            return b""
-        data = call(self.client.read, ident, offset, size)
-        if not isinstance(data, bytes) or len(data) != size:
-            fail(errno.EIO)
-        return data
+        with self._using(fh) as (ident, flags):
+            if flags & os.O_ACCMODE == os.O_WRONLY:
+                fail(errno.EBADF)
+            if offset < 0 or not 0 <= size <= MAX_IO:
+                fail(errno.EINVAL)
+            size = min(size, self.sizes[ident] - offset)
+            if size <= 0:
+                return b""
+            with self._state:
+                self._drain()
+            data = call(self.client.read, ident, offset, size)
+            if not isinstance(data, bytes) or len(data) != size:
+                fail(errno.EIO)
+            return data
 
     def write(self, path, data, offset, fh):
-        ident, flags = self._handle(fh)
+        with self._using(fh) as (ident, flags):
+            if self.readonly:
+                fail(errno.EROFS)
+            if flags & os.O_ACCMODE == os.O_RDONLY:
+                fail(errno.EBADF)
+            if offset < 0 or len(data) > MAX_IO:
+                fail(errno.EINVAL)
+            if offset + len(data) > self.sizes[ident]:
+                fail(errno.EFBIG)
+            if not data:
+                return 0
+            ticket = object()
+            with self._state:
+                self._pending.add(ticket)
+            try:
+                if call(self.client.write, ident, offset, data) != len(data):
+                    fail(errno.EIO)
+                with self._state:
+                    self.times[ident] = time.time_ns()
+                    self._generation += 1
+                    self.dirty = True
+            finally:
+                with self._state:
+                    self._pending.remove(ticket)
+                    self._state.notify_all()
+            if flags & (os.O_SYNC | os.O_DSYNC):
+                self._sync()
+            return len(data)
+
+    def _sync(self, *, force=True):
         if self.readonly:
-            fail(errno.EROFS)
-        if flags & os.O_ACCMODE == os.O_RDONLY:
-            fail(errno.EBADF)
-        if offset < 0 or len(data) > MAX_IO:
-            fail(errno.EINVAL)
-        if offset + len(data) > self.sizes[ident]:
-            fail(errno.EFBIG)
-        if not data:
-            return 0
-        if call(self.client.write, ident, offset, data) != len(data):
-            fail(errno.EIO)
-        self.times[ident] = time.time_ns()
-        self.dirty = True
-        if flags & (os.O_SYNC | os.O_DSYNC):
-            self.fsync(path, 0, fh)
-        return len(data)
+            return
+        with self._state:
+            self._drain()
+            if not force and not self.dirty:
+                return
+            target = self._generation
+        # GroupLayer owns the pipe and the barrier. Never serialize its
+        # callers here or mark a write that raced the reply as clean.
+        call(self.client.sync)
+        with self._state:
+            if self._generation == target:
+                self.dirty = False
 
     def fsync(self, path, datasync, fh):
-        self._handle(fh)
-        if not self.readonly:
-            call(self.client.sync)
-            self.dirty = False
+        with self._using(fh):
+            self._sync()
         return 0
 
     def flush(self, path, fh):
-        # FUSE can flush duplicated descriptors repeatedly. Report a failed
-        # barrier on close, and leave dirty set so the next barrier can retry.
-        if self._handle(fh)[1] & os.O_ACCMODE and self.dirty:
-            self.fsync(path, 0, fh)
+        # Duplicated descriptors can flush repeatedly. A failed sync leaves
+        # the generation dirty so another close cannot silently skip it.
+        with self._using(fh) as (_, flags):
+            if flags & os.O_ACCMODE:
+                self._sync(force=False)
         return 0
 
     def release(self, path, fh):
-        self._handle(fh)
-        del self.handles[fh]
+        with self._state:
+            self._handle(fh)
+            del self.handles[fh]
+            while self._users[fh]:
+                self._state.wait()
         return 0
 
 
@@ -191,7 +254,11 @@ def run(args):
         raise RuntimeError("need /dev/fuse and fusermount3")
     os.environ["FUSE_LIBRARY_NAME"] = "fuse3"
     import mfusepy
-    from layer_client import Layer
+    grouped = getattr(args, "group_sync", False)
+    if grouped:
+        from layer_group import GroupLayer as Layer
+    else:
+        from layer_client import Layer
 
     if mfusepy.fuse_version_major != 3:
         raise RuntimeError("need FUSE 3")
@@ -213,7 +280,7 @@ def run(args):
             ops = Operations(client, files, args.read_only)
             if not os.path.samestat(info, point.lstat()) or os.listdir(fd):
                 fail(errno.ESTALE)
-            mfusepy.FUSE(ops, str(point), fsname="astra-layer", foreground=True, nothreads=True,
+            mfusepy.FUSE(ops, str(point), fsname="astra-layer", foreground=True, nothreads=not grouped,
                          default_permissions=True, use_ino=True, direct_io=True, ro=args.read_only,
                          nodev=True, nosuid=True, noexec=True, attr_timeout=0, entry_timeout=0,
                          negative_timeout=0)
@@ -227,6 +294,8 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--mountpoint", type=Path, required=True)
     parser.add_argument("--read-only", action="store_true")
+    parser.add_argument("--group-sync", action="store_true",
+                        help="use threaded callbacks and share concurrent native barriers")
     prior = os.umask(0o077)
     try:
         run(parser.parse_args(argv))
