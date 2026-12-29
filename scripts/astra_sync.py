@@ -799,7 +799,7 @@ class Plan:
         self.aliases = check_names(base, local, remote)
         self.put, self.pull, self.remove_here, self.remove_there = set(), set(), set(), set()
         self.conflicts, self.skipped, self.dirs = set(), set(), set()
-        self.deferred_conflicts = set()
+        self.deferred_conflicts, self.busy = set(), set()
         self.moves = {}
         known = {(row["sha"], row["id"]) for row in base.values()}
         files = set()
@@ -1110,6 +1110,7 @@ class Sync:
                     raise
                 plan.pull.remove(path)
                 plan.skipped.add(path)
+                plan.busy.add(path)
                 if path in plan.conflicts:
                     plan.deferred_conflicts.add(path)
 
@@ -1155,6 +1156,7 @@ class Sync:
                 if path not in plan.reuse.values():  # a completed move already excludes its source
                     plan.remove_here.remove(path)
                 plan.skipped.add(path)
+                plan.busy.add(path)
                 empty_here.difference_update(ancestors(path))
         for path in sorted(empty_here, reverse=True):
             self.checkpoint()
@@ -1169,6 +1171,7 @@ class Sync:
             "deleted_remote": len(removals), "created_local_dirs": len(make_here),
             "created_remote_dirs": len(create), "conflicts": sorted(self.copies),
             "skipped": sorted(plan.skipped), "deferred_conflicts": sorted(plan.deferred_conflicts),
+            **({"busy": sorted(plan.busy)} if plan.busy else {}),
         }
 
     def once(self, api):

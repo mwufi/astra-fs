@@ -45,11 +45,15 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
     var reviewKey: String?
     var sampleHere: [String]?
     var sampleThere: [String]?
+    var busyCount: Int?
 
     static func parse(_ data: Data, key: String? = nil) throws -> Self {
         let state = try JSONDecoder().decode(Self.self, from: data)
         guard validID(state.key), key == nil || key == state.key, validID(state.commit),
               state.conflicts >= 0, state.deferredConflicts >= 0, state.skipped >= state.deferredConflicts else { throw AstraError("Invalid folder status.") }
+        if let busy = state.busyCount, busy < 1 || state.phase != .retrying {
+            throw AstraError("Invalid open file count.")
+        }
         if state.phase == .review {
             guard let here = state.deletesHere, here >= 0, let there = state.deletesThere, there >= 0,
                   here > 0 || there > 0, let review = state.reviewKey, validID(review),
@@ -84,7 +88,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
             if deferredConflicts > 0 { return "Unsent edits" }
             if conflicts > 0 { return "Check conflict copies" }
             return skipped > 0 ? "Synced with limits" : "Up to date"
-        case .retrying: return "Reconnecting folder…"
+        case .retrying: return busyCount == nil ? "Reconnecting folder…" : "Waiting for open files"
         case .stopping: return "Pausing folder…"
         case .review: return "Review deletions"
         default: return "Sync paused"
@@ -99,7 +103,11 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         case .moved: return "The remote folder moved or was removed. Your local files are still on this Mac."
         case .space: return "Free up space on this Mac or choose a smaller folder."
         case .blocked: return "Check your access, disk space and folder contents. Links and conflicting names can stop sync."
-        case .retrying: return "Changes stay on this Mac while Astra FS retries."
+        case .retrying:
+            if let count = busyCount {
+                return "Open files waiting for an update · \(count). Close them in your editor. Astra FS will retry automatically."
+            }
+            return "Changes stay on this Mac while Astra FS retries."
         case .starting: return "Checking for changes on both sides."
         case .stopping: return "Finishing the current sync pass."
         case .syncing: return "Applying changes on both sides."

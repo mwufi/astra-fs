@@ -88,6 +88,8 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
 
     def send(**changes):
         nonlocal last
+        if "busyCount" not in changes:
+            state.pop("busyCount", None)
         state.update(changes)
         if last != state:
             publish(dict(state))
@@ -132,7 +134,9 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             space = os.fstatvfs(folder.root)
             if required and required > space.f_bavail * space.f_frsize:
                 raise Paused("space")
-            if (plan.put or plan.pull or plan.moves or plan.remove_here or plan.remove_there):
+            if not state.get("busyCount") and (
+                plan.put or plan.pull or plan.moves or plan.remove_here or plan.remove_there
+            ):
                 send(phase="syncing", skipped=len(plan.skipped), deferredConflicts=len(plan.deferred_conflicts))
 
         send()
@@ -146,9 +150,12 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     api.read_timeout = 12
                     result = worker.once(api)
                 check_deletions = False
-                send(phase="ready", commit=result["commit"], skipped=len(result["skipped"]),
-                     deferredConflicts=len(result["deferred_conflicts"]),
-                     conflicts=state["conflicts"] + len(result["conflicts"]))
+                busy = set(result.get("busy", ()))
+                send(phase="retrying" if busy else "ready", commit=result["commit"],
+                     skipped=len(result["skipped"]) - len(busy),
+                     deferredConflicts=len(set(result["deferred_conflicts"]) - busy),
+                     conflicts=state["conflicts"] + len(result["conflicts"]),
+                     **({"busyCount": len(busy)} if busy else {}))
                 failures = 0
             except (astra.Conflict, astra.Interrupted):
                 failures = min(failures + 1, 4)
@@ -163,7 +170,9 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 return
             if parent != os.getppid():
                 return
-            if failures or notify_fd is None:
+            # The protected open-file probe itself emits filesystem events.
+            # Avoid a cycle of immediate retries while an editor holds a file.
+            if failures or notify_fd is None or state.get("busyCount"):
                 stop.wait(min(30, interval * 2**failures))
             elif not stopped() and select.select([notify_fd], [], [], interval)[0]:
                 # One byte wakes a complete scan, regardless of how many paths

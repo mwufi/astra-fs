@@ -81,6 +81,8 @@ class Offline(unittest.TestCase):
             expected = {"key", "commit", "skipped", "conflicts", "deferredConflicts", "phase"}
             if phase == "review" and row["phase"] == phase:
                 expected.update({"deletesHere", "deletesThere", "reviewKey", "sampleHere", "sampleThere"})
+            if row["phase"] == "retrying" and row.get("busyCount", 0) > 0:
+                expected.add("busyCount")
             self.assertEqual(set(row), expected)
             self.assertRegex(row["key"], r"^[0-9a-f]{64}$")
             self.assertRegex(row["commit"], r"^[0-9a-f]{64}$")
@@ -91,6 +93,24 @@ class Offline(unittest.TestCase):
                 return row
             self.assertIn(row["phase"], ("starting", "syncing", "retrying"))
         self.fail("Did not reach " + phase)
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Mac replacement")
+    def test_open_files_are_not_reported_as_size_limits_or_complete(self):
+        with self.helper() as proc:
+            self.wait(proc)
+        name = self.folder / "note.txt"
+        (self.lab.a / "note.txt").write_bytes(b"replacement")
+        (self.lab.a / "extra.txt").write_bytes(b"other")
+        pin = self.lab.invoke(self.lab.a)["commit"]
+        with self.helper(commit=pin) as proc:
+            with name.open("rb") as reader:
+                busy = self.wait(proc, "retrying")
+                self.assertEqual((busy["busyCount"], busy["skipped"]), (1, 0))
+                self.assertEqual(reader.read(), b"base")
+                self.assertEqual((self.folder / "extra.txt").read_bytes(), b"other")
+            done = self.wait(proc)
+            self.assertNotIn("busyCount", done)
+            self.assertEqual(name.read_bytes(), b"replacement")
 
     def test_local_edits_survive_relaunch_and_conflicts(self):
         with self.helper() as proc:
