@@ -50,6 +50,10 @@ _CHANGED = "The source changed. Pause writers and scan the folder again."
 _EXISTS = "Choose a new destination. Astra never overwrites an existing folder."
 _LINK = "A link could escape this folder. Select a common parent or remove the external link."
 _PRIVATE = "Keep the folder separate from Astra's store, cache and private settings."
+_HARD_LINK = (
+    "A hard link has another name outside this folder. "
+    "Choose a self-contained folder or make an independent copy of the reviewed files."
+)
 _INVALID = "Invalid folder request. Check the branch, revision and relative workspace path."
 _FAILED = "Folder operation failed. Check storage access and the branch head before retrying."
 _FIELDS = {
@@ -128,6 +132,7 @@ def _signature(info):
     return (
         info.st_dev,
         info.st_ino,
+        info.st_nlink,
         info.st_mode,
         info.st_size,
         info.st_mtime_ns,
@@ -136,7 +141,10 @@ def _signature(info):
 
 
 def _scan(local, path, report=None, *, reviewed=None, packer=None):
-    """Use directory descriptors throughout. A second pass never uploads unreviewed bytes."""
+    """Inventory every name before reading file data, then pin each pass to that inventory."""
+    if report is not None and reviewed is None:
+        reviewed = _scan(local, path)
+    hard_links = Counter()
     rows = {}
     signatures = {}
     names = set()
@@ -154,6 +162,11 @@ def _scan(local, path, report=None, *, reviewed=None, packer=None):
             raise FolderError(_CHANGED)
         if info.st_mode & 0o7000:
             raise FolderError("Special permission bits are unsupported. Choose a different folder.")
+        # Private roots are path-based. A regular file can have names on both sides.
+        if not stat.S_ISDIR(info.st_mode) and info.st_nlink != 1:
+            if not info.st_ino:
+                raise FolderError(_HARD_LINK)
+            hard_links[info.st_dev, info.st_ino, info.st_nlink] += 1
         row = rows[rel] = {"mode": info.st_mode & 0o777, "mtime": info.st_mtime_ns}
         if stat.S_ISDIR(info.st_mode):
             row["kind"] = "dir"
@@ -201,6 +214,8 @@ def _scan(local, path, report=None, *, reviewed=None, packer=None):
 
     with _dir(local) as root:
         visit("", root, os.fstat(root))
+    if any(count != links for (_, _, links), count in hard_links.items()):
+        raise FolderError(_HARD_LINK)
     if reviewed is not None and signatures != reviewed[1]:
         raise FolderError(_CHANGED)
     if report:
@@ -586,9 +601,9 @@ def _guard_r2(store, branch, tag, cancelled, packed, complete, ready):
 def _native_import(binary, store, local, path, branch, previous, tag, expected, progress, cancelled):
     # Metadata only. Keep the desktop's Unicode, permissions, links and device
     # policy. Blood performs both content passes and the final descriptor scan.
+    report = _Progress(progress, "upload")
     reviewed = _scan(local, path)
     result = dict(action="import", path=path, manifest=expected, **_totals(reviewed[0]))
-    report = _Progress(progress, "upload")
     finished = False
     approved = None
 
@@ -642,8 +657,8 @@ def _native_import(binary, store, local, path, branch, previous, tag, expected, 
 
 def _native_verify(binary, store, local, result, progress, cancelled):
     path = result["path"]
-    _scan(local, path)
     report = _Progress(progress, "verify")
+    reviewed = _scan(local, path)
     raw = _native_command(
         binary, store, ["verify-folder", "--", result["commit"], path, str(local)], cancelled
     )
@@ -652,6 +667,7 @@ def _native_verify(binary, store, local, result, progress, cancelled):
         checked.get(key) != result[key] for key in ("path", "files", "directories", "links", "bytes")
     ):
         raise FolderError(_FAILED)
+    _scan(local, path, reviewed=reviewed)
     report.send(files=result["files"], size=result["bytes"], done=True)
     _check_cancelled(cancelled)
 

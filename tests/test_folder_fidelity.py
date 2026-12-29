@@ -8,8 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import warnings
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -97,26 +97,55 @@ class FolderFidelity(unittest.TestCase):
         self.assertTrue(tool.samefile(self.source / ".hidden"))
         self.assertEqual(tool.read_bytes(), b"tool")
 
+    def assert_preflight_rejects(self, plan, reason):
+        before = set((self.root / "store").rglob("*"))
+        approved = dict(base=self.base, manifest=plan["manifest"])
+        for action, fields in (("plan", {}), ("import", approved)):
+            with (
+                self.subTest(action=action, reason=reason),
+                patch.object(folder.astra, "regular") as opened,
+                patch.object(folder, "_native_command") as launched,
+            ):
+                with self.assertRaisesRegex(folder.FolderError, reason) as error:
+                    self.call(action, **fields)
+                opened.assert_not_called()
+                launched.assert_not_called()
+                self.assertNotIn(str(self.root), str(error.exception))
+                self.assertEqual(self.repo.head("main")[0], self.base)
+                self.assertEqual(set((self.root / "store").rglob("*")), before)
+
     def test_private_hard_link_boundary(self):
-        # -W error turns a confirmed private-file disclosure into a failing check.
+        # Even the first ordinary file must wait for a complete inode census.
+        (self.source / "first").write_bytes(b"safe")
+        aliases = [self.source / "last", self.source / "other"]
+        for alias in aliases:
+            alias.write_bytes(b"marker")
+        plan = self.call("plan")
         marker = self.private / "synthetic"
         marker.write_bytes(b"marker")
-        os.link(marker, self.source / "alias")
-        packs = self.root / "store/packs"
-        before = set(packs.rglob("*"))
-        try:
-            saved = self.publish()
-        except folder.FolderError as exc:
-            self.assertRegex(str(exc), r"(?i)hard.?link|private")
-            self.assertEqual(self.repo.head("main")[0], self.base)
-            self.assertEqual(set(packs.rglob("*")), before)
-            return
-        self.assertEqual(self.repo.snapshot(saved["commit"]).read(TREE + "/alias"), b"marker")
-        self.call("verify", revision=saved["commit"])
-        self.call("restore", revision=saved["commit"])
-        self.assertEqual((self.destination / "alias").read_bytes(), b"marker")
-        self.assertTrue(marker.samefile(self.source / "alias"))
-        warnings.warn("A hard link to a file in a private root was published", RuntimeWarning)
+        for alias in aliases:
+            alias.unlink()
+            os.link(marker, alias)
+        self.assert_preflight_rejects(plan, "hard link")
+        self.assertEqual(marker.read_bytes(), b"marker")
+        self.assertTrue(all(marker.samefile(alias) for alias in aliases))
+
+    def test_link_added_at_upload_start_cannot_publish(self):
+        source = self.source / "data"
+        source.write_bytes(b"tested")
+        plan = self.call("plan")
+        marker = self.private / "synthetic"
+        before = set((self.root / "store/packs").rglob("*"))
+
+        def link(event):
+            if event["phase"] == "upload" and not marker.exists():
+                os.link(source, marker)
+
+        with self.assertRaisesRegex(folder.FolderError, "hard link|source changed"):
+            self.call("import", base=self.base, manifest=plan["manifest"], progress=link)
+        self.assertTrue(marker.samefile(source))
+        self.assertEqual(self.repo.head("main")[0], self.base)
+        self.assertEqual(set((self.root / "store/packs").rglob("*")), before)
 
     def test_reject_unsupported_entries_before_upload_even_after_review(self):
         (self.source / ".bin").mkdir()
@@ -124,17 +153,9 @@ class FolderFidelity(unittest.TestCase):
         tool.write_bytes(b"tool")
         plan = self.call("plan")
         item = self.source / ".bin/run"
-        before = set((self.root / "store").rglob("*"))
 
         def reject(reason):
-            approved = dict(base=self.base, manifest=plan["manifest"])
-            for action, fields in (("plan", {}), ("import", approved)):
-                with self.subTest(action=action, reason=reason):
-                    with self.assertRaisesRegex(folder.FolderError, reason) as error:
-                        self.call(action, **fields)
-                    self.assertNotIn(str(self.root), str(error.exception))
-                    self.assertEqual(self.repo.head("main")[0], self.base)
-                    self.assertEqual(set((self.root / "store").rglob("*")), before)
+            self.assert_preflight_rejects(plan, reason)
             item.unlink()
 
         for target in (str(tool), "../../outside", "../pkg/../tool"):
