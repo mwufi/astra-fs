@@ -43,6 +43,8 @@ On Linux, append `--bin ./drift` to any of these three commands for an independe
 
 The restored directory itself is the object store. Point a separate gateway at it with `--store "$recovery"`, a new private state directory, and current [access policies](GATEWAY-AUTH.md). Omit `--init`. Keep the original recovery copy offline. Compare each branch and test representative pinned range reads before allowing writes. Record the elapsed restore time and the last usable recovery point.
 
+If this restored store is later used at an existing gateway address, its branch heads may be older than a Mac or agent working folder. Preserve those folders and their private sync state. Current sync clients pause when a trusted local branch head is missing from the restored branch's first-parent history. A backup manifest proves the captured bytes, not that a restored branch is fresh enough for an already synced client.
+
 This is a logical backup of published history. It excludes detached snapshots, abandoned proposals, in-progress uploads, prior S3 versions of overwritten keys and unreferenced packs. Create an explicit retention branch for a detached commit before freezing writes if it must survive. Keep multiple generations so a branch deletion cannot remove your only recovery point. For full service recovery, including staged transfers, retain a separate quiesced state snapshot and follow the [operations guide](GATEWAY-OPS.md#back-up-and-restore). A new storage location requires new gateway state. Clients must restart unfinished uploads from their original files.
 
 ## Verification and failure handling

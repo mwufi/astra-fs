@@ -32,7 +32,7 @@ struct OfflineSelection: Sendable, Equatable {
 
 struct OfflineStatus: Decodable, Sendable, Equatable {
     enum Phase: String, Decodable, Sendable {
-        case starting, syncing, ready, retrying, stopping, changed, moved, blocked, space, review
+        case starting, syncing, ready, retrying, stopping, changed, moved, blocked, space, review, history
     }
     let key: String
     let commit: String
@@ -64,7 +64,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         return state
     }
 
-    var paused: Bool { [.changed, .moved, .blocked, .space, .review].contains(phase) }
+    var paused: Bool { [.changed, .moved, .blocked, .space, .review, .history].contains(phase) }
 
     var attention: Bool { paused || deferredConflicts > 0 || conflicts > 0 }
 
@@ -111,6 +111,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         case .review:
             return "Files changed while sync was paused. Review what would be removed before resuming."
         case .changed: return "The branch changed before sync started. Refresh and review the folder again."
+        case .history: return "The branch history moved backward or could not be verified. Sync is paused. Keep this folder and its sync state. Restore the newer branch head or start a new working folder."
         case .moved: return "The remote folder moved or was removed. Your local files are still on this Mac."
         case .space: return "Free up space on this Mac or choose a smaller folder."
         case .blocked: return "Check your access, disk space and folder contents. Links and conflicting names can stop sync."

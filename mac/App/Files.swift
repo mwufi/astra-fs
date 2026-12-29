@@ -197,7 +197,7 @@ struct OfflineFolderForm: View {
                             } message: {
                                 Text("This removes \(copy.status.deletesHere ?? 0) items on this Mac and \(copy.status.deletesThere ?? 0) in the workspace. If the list changes, Astra FS will ask again.")
                             }
-                    } else if ![.moved, .stopping].contains(copy.status.phase) {
+                    } else if ![.moved, .stopping, .history].contains(copy.status.phase) {
                         Button(copy.status.paused ? "Review settings…" : "Change settings…") { settings(copy) }
                             .buttonStyle(.link).disabled(model.locked)
                     }

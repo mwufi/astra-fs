@@ -45,8 +45,26 @@ UNCERTAIN = (
     "cannot verify an interrupted upload. Keep this folder and its sync state, "
     "check the branch history and gateway receipts, then retry"
 )
+HISTORY_LIMIT = 4096
+HISTORY_PAGE = 64
+HISTORY_CHANGED = (
+    "branch history moved backward or diverged. Sync is paused; keep the local folder "
+    "and its state, then restore the newer branch or start a new working folder"
+)
+HISTORY_UNPROVEN = (
+    "branch history continuity could not be proved within 4096 commits. Sync is paused; "
+    "keep the local folder and its state for review"
+)
+HISTORY_LEGACY = (
+    "branch history cannot be verified for this existing working folder. Sync is paused; "
+    "keep its files and state, then review a new working folder"
+)
 PRIVATE = re.compile(rb"astra_v1_[a-f0-9]{64}|-----BEGIN [A-Z ]{0,48}PRIVATE KEY-----")
 SENSITIVE_NAME = re.compile(r"(?:^|[._-])(credentials?|secrets?|tokens?)(?:[._-]|$)")
+
+
+class HistoryChanged(astra.Error):
+    """A remote head cannot safely replace the locally trusted branch history."""
 
 
 def ignored(part):
@@ -1051,6 +1069,56 @@ class Sync:
     def remote(self, path):
         return astra.relative(self.args.subtree + "/" + path if self.args.subtree else path)
 
+    def record_head(self):
+        with self.ledger.db:
+            self.ledger.put("trusted_head", astra.commit(self.pin))
+
+    def prove_ancestor(self, trusted, tip):
+        if trusted == tip:
+            return
+        seen, remaining = set(), HISTORY_LIMIT
+        while remaining:
+            page = min(HISTORY_PAGE, remaining)
+            log = self.api.json(f"log?ref={tip}&limit={page}").get("commits")
+            if not isinstance(log, list) or not log or len(log) > page:
+                raise HistoryChanged(HISTORY_UNPROVEN)
+            for row in log:
+                if not isinstance(row, dict) or row.get("id") != tip or tip in seen:
+                    raise HistoryChanged(HISTORY_UNPROVEN)
+                seen.add(tip)
+                parents = row.get("parents")
+                if not isinstance(parents, list) or not 0 <= len(parents) <= 2 or any(
+                    not isinstance(parent, str) or not astra.COMMIT.fullmatch(parent)
+                    for parent in parents
+                ):
+                    raise HistoryChanged(HISTORY_UNPROVEN)
+                remaining -= 1
+                if not parents:
+                    raise HistoryChanged(HISTORY_CHANGED)
+                tip = parents[0]
+                if tip == trusted:
+                    return
+            if len(log) < page:
+                raise HistoryChanged(HISTORY_UNPROVEN)
+        raise HistoryChanged(HISTORY_UNPROVEN)
+
+    def check_history(self):
+        trusted = self.ledger.get("trusted_head")
+        if trusted is None:
+            # Tracked rows from an older app have no durable branch witness.
+            # Equal content cannot prove that a restored ref kept its history.
+            if self.ledger.get("binding") is not None:
+                if (self.ledger.get("local") is not None or self.ledger.rows("U")
+                        or self.ledger.rows("F")):
+                    raise HistoryChanged(HISTORY_LEGACY)
+            self.record_head()
+            return
+        if not isinstance(trusted, str) or not astra.COMMIT.fullmatch(trusted):
+            raise HistoryChanged("invalid trusted branch history in sync state")
+        self.prove_ancestor(trusted, self.pin)
+        if trusted != self.pin:
+            self.record_head()
+
     def apply(self, operations):
         def send(batch):
             self.checkpoint()
@@ -1062,6 +1130,7 @@ class Sync:
                 repeat=False, timeout=1260,
             )
             self.pin = astra.commit(result["commit"])
+            self.record_head()
 
         batch, size = [], 0
         for op in operations:
@@ -1154,16 +1223,29 @@ class Sync:
         children = {}
         for path, pending in self.ledger.rows("U").items():
             base, row = pending["base"], pending["row"]
-            receipt = None
-            if base != self.pin:
-                request = self.payload(path, base, row)
+            request = self.payload(path, base, row)
+            if base == self.pin:
+                # A lost publish acknowledgement may have created a child
+                # which a restored ref no longer points to. Ask staging
+                # before discarding the pending witness.
+                with contextlib.suppress(astra.Conflict):
+                    state = astra.position(
+                        self.api.json("uploads", request), request["size"], pending.get("id")
+                    )
+                    if state["commit"]:
+                        raise HistoryChanged(HISTORY_CHANGED)
+                receipt, historical = None, False
+            else:
                 receipt, historical = self.upload_receipt(request, pending.get("id"), children)
-                if receipt:
-                    published = remote
-                    if receipt != self.pin:
-                        published = remote_files(self.api.tree(receipt), self.args.subtree)[0]
-                    if historical:
-                        self.verify_upload(receipt, request, published.get(path))
+            if pending.get("commit_attempted") and not receipt:
+                raise HistoryChanged(HISTORY_UNPROVEN)
+            if receipt:
+                self.prove_ancestor(receipt, self.pin)
+                published = remote
+                if receipt != self.pin:
+                    published = remote_files(self.api.tree(receipt), self.args.subtree)[0]
+                if historical:
+                    self.verify_upload(receipt, request, published.get(path))
             with self.ledger.db:
                 if receipt:
                     self.remember(path, row, published[path])
@@ -1212,11 +1294,20 @@ class Sync:
                     self.ledger.put("U" + path, {
                         "base": self.pin, "row": row, "id": self.upload_id(payload),
                     })
+
+                def mark_commit_attempt():
+                    with self.ledger.db:
+                        pending = self.ledger.get("U" + path)
+                        require(pending and pending["base"] == self.pin, UNCERTAIN)
+                        self.ledger.put("U" + path, dict(pending, commit_attempted=True))
+
                 self.mutating = True
                 self.pin = astra.transfer(
                     self.api, Source(source, row["stamp"]), payload,
                     lambda path=path, row=row: self.check_upload(path, row),
+                    mark_commit_attempt,
                 )
+                self.record_head()
         # All writes form one conditional chain. One pinned tree is enough to
         # learn every new content_id, even if a peer has since moved the branch.
         self.tree = self.api.tree(self.pin)
@@ -1334,6 +1425,8 @@ class Sync:
             return None
         self.pin = self.tree["commit"]
         remote, guarded_remote, missing = remote_files(self.tree, subtree)
+        self.check_history()
+        self.folder.recover()
         self.recover_uploads(remote)
         base = self.ledger.rows("F")
         local, guarded_local = self.folder.scan(base, self.api.token_stat)
@@ -1462,6 +1555,7 @@ class Sync:
             self.folder.rmdir(path, local[path])
             with self.ledger.db:
                 self.ledger.put("F" + path, None)
+        self.record_head()
         return {
             "branch": branch, "commit": self.pin, "uploaded": len(plan.put),
             "downloaded": len(plan.pull) - len(plan.reuse),
@@ -1487,7 +1581,6 @@ class Sync:
             self.mutating = False
             self.folder.check_root()
             probe = probe and attempt == 0 and self._can_probe()
-            self.folder.recover()
             self.checkpoint()
             try:
                 return self.reconcile(probe=probe)

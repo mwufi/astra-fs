@@ -693,7 +693,7 @@ final class Workspace: ObservableObject {
         let bound = current.status.phase == .ready || SavedWorkingFolder.read(identity)?.key == current.status.key
         switch change {
         case let .settings(value, enabled):
-            guard ![.moved, .review, .stopping].contains(current.status.phase) else { return }
+            guard ![.moved, .review, .stopping, .history].contains(current.status.phase) else { return }
             (limit, resume, approval) = (value, enabled, nil)
         case .confirmDeletions:
             guard copy.status.phase == .review, let review = copy.status.reviewKey, validID(review),

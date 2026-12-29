@@ -134,7 +134,7 @@ class QuietPolling(unittest.TestCase):
 
         scans, calls = self.drive(START, move, phase="moved")
         self.assertEqual(scans, [1, 2, 3])
-        self.assertEqual(calls[-1], ["access", "head", "tree"])
+        self.assertEqual(calls[-1], ["access", "head", "tree", "log"])
         self.assertEqual(self.note.read_bytes(), b"unsent")
 
     def test_revocation_stops_even_a_quiet_poll(self):

@@ -7,9 +7,12 @@ import os
 import platform
 import plistlib
 import select
+import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -20,6 +23,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import test_astra_sync as peer
 from bridges.cloud.staging import BLOCK, Staging
+from reference.driftfs.store import LocalStore
+from scripts import astra_gateway
 
 
 def receive(process, timeout=20):
@@ -91,7 +96,7 @@ class Offline(unittest.TestCase):
             self.assertRegex(row["commit"], r"^[0-9a-f]{64}$")
             if row["phase"] == phase:
                 self.folder = self.home / ".astra-fs/Offline" / row["key"] / "Astra Offline"
-                if phase in ("moved", "changed", "space", "blocked", "review"):
+                if phase in ("moved", "changed", "space", "blocked", "review", "history"):
                     self.assertEqual(proc.wait(timeout=10), 0)
                 return row
             self.assertIn(row["phase"], ("starting", "syncing", "retrying"))
@@ -114,6 +119,82 @@ class Offline(unittest.TestCase):
             done = self.wait(proc)
             self.assertNotIn("busyCount", done)
             self.assertEqual(name.read_bytes(), b"replacement")
+
+    def test_restored_branch_pauses_before_changing_offline_folder(self):
+        old = self.config["commit"]
+        with self.helper() as proc:
+            initial = self.wait(proc)
+        (self.lab.a / "note.txt").write_bytes(b"newer on Mac")
+        (self.lab.a / "extra.txt").write_bytes(b"new file")
+        new = self.lab.invoke(self.lab.a)["commit"]
+        with self.helper(commit=new, resumeKey=initial["key"]) as proc:
+            self.wait(proc)
+        self.assertEqual((self.folder / "note.txt").read_bytes(), b"newer on Mac")
+        store = LocalStore(self.lab.root / "objects")
+        _, tag = store.read_ref("refs/shots")
+        store.cas("refs/shots", tag, old.encode("ascii"))
+        with self.helper(commit=old, resumeKey=initial["key"]) as proc:
+            self.wait(proc, "history")
+        self.assertEqual((self.folder / "note.txt").read_bytes(), b"newer on Mac")
+        self.assertEqual((self.folder / "extra.txt").read_bytes(), b"new file")
+
+    def test_missing_receipt_after_one_lost_upload_ack_pauses(self):
+        self.config["personal"] = True
+        with self.helper() as proc:
+            initial = self.wait(proc)
+        old = self.api.head("shots")
+        backup = self.root / "old-objects"
+        shutil.copytree(self.lab.root / "objects", backup)
+        note = self.folder / "note.txt"
+        note.write_bytes(b"newer after attempted commit")
+        completed, release = threading.Event(), threading.Event()
+        finish = Staging._complete
+
+        def lose_ack(stage, key, commit):
+            finish(stage, key, commit)
+            completed.set()
+            release.wait(10)
+            raise BrokenPipeError("synthetic lost acknowledgement")
+
+        with patch.object(Staging, "_complete", lose_ack), self.helper(
+            commit=old, resumeKey=initial["key"], expected_exit=-9
+        ) as proc:
+            try:
+                self.assertTrue(completed.wait(15))
+            finally:
+                proc.kill()
+                proc.wait(timeout=5)
+                release.set()
+        self.assertNotEqual(self.api.head("shots"), old)
+        state = self.folder.parent / "state"
+        db, = state.glob("*.sqlite3")
+        with sqlite3.connect(db) as ledger:
+            pending, = ledger.execute("SELECT value FROM state WHERE key='Unote.txt'").fetchone()
+        self.assertTrue(json.loads(pending)["commit_attempted"])
+
+        opts = astra_gateway.options([
+            "--reference", "--store", str(backup), "--state", str(self.root / "fresh-stage"),
+            "--auth-file", str(self.lab.root / "clients.json"), "--port", "0",
+        ])
+        with astra_gateway.serve(opts) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+            thread.start()
+            try:
+                with patch.dict(self.config, origin=f"http://127.0.0.1:{server.server_port}"):
+                    with self.helper(commit=old, resumeKey=initial["key"]) as proc:
+                        self.wait(proc, "history")
+                with sqlite3.connect(self.root / "fresh-stage/uploads.db") as stage_db:
+                    self.assertEqual(stage_db.execute(
+                        "SELECT offset, receipt FROM uploads"
+                    ).fetchall(), [(0, None)])
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self.assertEqual(note.read_bytes(), b"newer after attempted commit")
+        with sqlite3.connect(db) as ledger:
+            self.assertIsNotNone(ledger.execute(
+                "SELECT value FROM state WHERE key='Unote.txt'"
+            ).fetchone())
 
     @unittest.skipUnless(sys.platform == "darwin", "Mac working folder")
     def test_partial_commit_revision_is_reported_while_render_retries(self):

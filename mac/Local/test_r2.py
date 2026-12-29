@@ -330,6 +330,41 @@ class Packaged(unittest.TestCase):
             self.assertGreater(len(rows), 1)
         return rows[-1][field]
 
+    def test_restored_moto_branch_cannot_replace_newer_local_file(self):
+        folder = self.root / "working"
+        state = self.root / "working-state"
+        with self.gateway(initialize=True) as (port, cli):
+            env = dict(
+                self.env,
+                ASTRA_URL=f"http://127.0.0.1:{port}",
+                ASTRA_TOKEN_FILE=str(self.home / "access/agent.token"),
+            )
+
+            def once(expected=0):
+                result = subprocess.run(
+                    [sys.executable, "-ISB", self.package / "scripts/astra_sync.py", str(folder),
+                     "--once", "--subtree", "notes", "--state-dir", str(state)],
+                    env=env, cwd=self.root, capture_output=True, timeout=40,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                return result
+
+            once()
+            (folder / "scene.txt").write_bytes(b"old")
+            once()
+            old = cli("head").decode().strip()
+            (folder / "scene.txt").write_bytes(b"newer")
+            once()
+            self.assertNotEqual(cli("head").decode().strip(), old)
+            self.s3.put_object(
+                Bucket=self.config["bucket"],
+                Key=self.config["prefix"] + "/refs/main",
+                Body=old.encode("ascii"),
+            )
+            self.assertIn(b"branch history", once(expected=1).stderr)
+            self.assertEqual((folder / "scene.txt").read_bytes(), b"newer")
+            self.assertEqual(cli("head").decode().strip(), old)
+
     def test_packaged_first_pull_batches_only_with_blood(self):
         source = self.root / "source"
         source.mkdir()

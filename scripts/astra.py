@@ -550,7 +550,7 @@ def position(reply, size, upload=None, *, metadata=None):
     return reply
 
 
-def transfer(api, source, payload, check_source):
+def transfer(api, source, payload, check_source, before_commit=None):
     size = payload["size"]
 
     def acknowledged(reply, expected=None):
@@ -568,6 +568,7 @@ def transfer(api, source, payload, check_source):
     print(f"upload {upload} at byte {state['offset']} of {size}", file=sys.stderr, flush=True)
     path = "uploads/" + upload
     failures = 0
+    prepared = False
     while state["commit"] is None:
         offset = state["offset"]
         try:
@@ -587,6 +588,10 @@ def transfer(api, source, payload, check_source):
                     require(state["commit"] is None, "unexpected publication on move block")
             else:
                 check_source()
+                if not prepared:
+                    if before_commit is not None:
+                        before_commit()
+                    prepared = True
                 reply = api.json(path + "/commit", {}, repeat=False, timeout=1260)
                 state = acknowledged(reply, upload)
                 require(state["commit"] is not None, "missing publication acknowledgement")

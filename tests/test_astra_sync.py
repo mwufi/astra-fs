@@ -1,6 +1,7 @@
 """Two POSIX work folders, two CLI processes and an isolated reference or Blood gateway."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts import astra, astra_auth, astra_gateway, astra_sync
+from reference.driftfs.store import LocalStore
 
 
 class SyncTest(unittest.TestCase):
@@ -118,6 +120,187 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(list(self.a.iterdir()), [])
         self.assertEqual(self.paths(), {"work"})
         self.assertEqual(self.api.head("main"), self.main)
+
+    def test_restored_older_branch_keeps_newer_unchanged_local_bytes(self):
+        self.seed()
+        old = self.api.head("shots")
+        (self.a / "note.txt").write_bytes(b"newer version")
+        (self.a / "new-file.txt").write_bytes(b"must remain")
+        new = self.invoke(self.a)["commit"]
+        self.assertNotEqual(new, old)
+        self.invoke(self.b)
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"newer version")
+        store = LocalStore(self.root / "objects")
+        with self.session(self.b) as (sync, api):
+            self.assertEqual(sync.once(api)["commit"], new)
+            _, tag = store.read_ref("refs/shots")
+            store.cas("refs/shots", tag, old.encode("ascii"))
+            with self.assertRaisesRegex(astra_sync.HistoryChanged, "branch history"):
+                sync.once(api)
+        message = self.invoke(self.b, status=1)
+        self.assertIn(b"branch history", message)
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"newer version")
+        self.assertEqual((self.b / "new-file.txt").read_bytes(), b"must remain")
+        self.assertEqual(self.api.head("shots"), old)
+
+    def test_restored_branch_after_acknowledged_upload_keeps_newer_baseline(self):
+        self.seed()
+        old = self.api.head("shots")
+        (self.a / "note.txt").write_bytes(b"acked upload")
+        code = """
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+from scripts import astra_sync
+publish = astra_sync.Sync.publish
+def crash(self, *args):
+    publish(self, *args)
+    os._exit(67)
+astra_sync.Sync.publish = crash
+sys.exit(astra_sync.main())
+"""
+        self.invoke(self.a, status=67, target=["-c", code, ROOT])
+        newer = self.api.head("shots")
+        self.assertNotEqual(newer, old)
+        with self.session(self.a) as (sync, _):
+            self.assertEqual(sync.ledger.get("trusted_head"), newer)
+            self.assertEqual(sync.ledger.get("Fnote.txt")["sha"],
+                             hashlib.sha256(b"acked upload").hexdigest())
+            self.assertIsNone(sync.ledger.get("Unote.txt"))
+        store = LocalStore(self.root / "objects")
+        _, tag = store.read_ref("refs/shots")
+        store.cas("refs/shots", tag, old.encode("ascii"))
+        self.assertIn(b"branch history", self.invoke(self.a, status=1))
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"acked upload")
+
+    def test_restored_branch_with_lost_upload_ack_keeps_pending_witness(self):
+        self.seed()
+        old = self.api.head("shots")
+        (self.a / "note.txt").write_bytes(b"published without acknowledgement")
+        transfer = astra.transfer
+
+        def lose_ack(*args):
+            transfer(*args)
+            raise SystemExit(67)
+
+        with (
+            self.session(self.a) as (sync, api),
+            patch.object(astra, "transfer", side_effect=lose_ack),
+            self.assertRaises(SystemExit),
+        ):
+            sync.once(api)
+        self.assertNotEqual(self.api.head("shots"), old)
+        store = LocalStore(self.root / "objects")
+        _, tag = store.read_ref("refs/shots")
+        store.cas("refs/shots", tag, old.encode("ascii"))
+        with self.session(self.a) as (sync, api):
+            self.assertIsNotNone(sync.ledger.get("Unote.txt"))
+            with self.assertRaisesRegex(astra_sync.HistoryChanged, "branch history"):
+                sync.once(api)
+            self.assertIsNotNone(sync.ledger.get("Unote.txt"))
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"published without acknowledgement")
+
+    def test_restored_branch_stops_before_recovering_local_install(self):
+        self.seed()
+        old = self.api.head("shots")
+        (self.b / "note.txt").write_bytes(b"remote newer")
+        self.invoke(self.b)
+        self.interrupt_operation("rename", "old")
+        stage, = self.a.glob(".astra-sync-*")
+        self.assertEqual((stage / "old").read_bytes(), b"base")
+        store = LocalStore(self.root / "objects")
+        _, tag = store.read_ref("refs/shots")
+        store.cas("refs/shots", tag, old.encode("ascii"))
+        self.assertIn(b"branch history", self.invoke(self.a, status=1))
+        self.assertEqual((stage / "old").read_bytes(), b"base")
+        self.assertTrue(stage.exists())
+
+    def test_forward_head_after_staged_install_preserves_new_local_edit(self):
+        self.seed()
+        (self.b / "note.txt").write_bytes(b"remote first")
+        self.invoke(self.b)
+        self.interrupt_operation("rename", "old")
+        (self.a / "note.txt").write_bytes(b"late local edit")
+        (self.b / "note.txt").write_bytes(b"remote second")
+        head = self.invoke(self.b)["commit"]
+        result = self.invoke(self.a)
+        self.assertNotEqual(result["commit"], head)
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"remote second")
+        self.assertEqual((self.a / result["conflicts"][0]).read_bytes(), b"late local edit")
+
+    def test_legacy_tracked_ledger_requires_review_before_sync(self):
+        self.seed()
+        with self.session(self.a) as (sync, _):
+            with sync.ledger.db:
+                sync.ledger.put("trusted_head", None)
+        self.assertIn(b"branch history", self.invoke(self.a, status=1))
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"base")
+
+    def test_identical_remote_bytes_do_not_hide_branch_rewind(self):
+        self.seed()
+        old = self.api.head("shots")
+        created = self.api.json("apply", {
+            "branch": "shots", "base": old, "message": "temporary folder",
+            "ops": [{"op": "mkdir", "path": "work/temporary"}],
+        })["commit"]
+        new = self.api.json("apply", {
+            "branch": "shots", "base": created, "message": "remove temporary folder",
+            "ops": [{"op": "delete", "path": "work/temporary"}],
+        })["commit"]
+        self.assertEqual(self.invoke(self.b)["commit"], new)
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"base")
+        store = LocalStore(self.root / "objects")
+        _, tag = store.read_ref("refs/shots")
+        store.cas("refs/shots", tag, old.encode("ascii"))
+        self.assertIn(b"branch history", self.invoke(self.b, status=1))
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"base")
+
+    def test_history_proof_pages_forward_commits_and_ignores_merge_side_parent(self):
+        chain = [f"{number:064x}" for number in range(1, 131)]
+        side = "f" * 64
+        rows = {pin: {"id": pin, "parents": [chain[index - 1]] if index else []}
+                for index, pin in enumerate(chain)}
+        rows[chain[100]]["parents"].append(side)
+
+        class HistoryAPI:
+            def json(self, route):
+                query = dict(pair.split("=", 1) for pair in route.partition("?")[2].split("&"))
+                tip, limit, page = query["ref"], int(query["limit"]), []
+                for _ in range(limit):
+                    row = rows[tip]
+                    page.append(row)
+                    if not row["parents"]:
+                        break
+                    tip = row["parents"][0]
+                return {"commits": page}
+
+        sync = object.__new__(astra_sync.Sync)
+        sync.api = HistoryAPI()
+        sync.prove_ancestor(chain[0], chain[-1])
+        with self.assertRaisesRegex(astra_sync.HistoryChanged, "branch history"):
+            sync.prove_ancestor(side, chain[-1])
+        with patch.object(astra_sync, "HISTORY_LIMIT", 2), self.assertRaisesRegex(
+            astra_sync.HistoryChanged, "within 4096"
+        ):
+            sync.prove_ancestor(chain[0], chain[-1])
+
+    def test_failed_final_upload_attempt_keeps_pending_source_for_review(self):
+        self.seed()
+        old = self.api.head("shots")
+        (self.a / "note.txt").write_bytes(b"final commit rejected")
+        with self.session(self.a) as (sync, api):
+            original = api.json
+
+            def reject_final(target, *args, **kwargs):
+                if target.startswith("uploads/") and target.endswith("/commit"):
+                    raise astra.Conflict("synthetic failed final commit")
+                return original(target, *args, **kwargs)
+
+            with patch.object(api, "json", side_effect=reject_final):
+                with self.assertRaisesRegex(astra_sync.HistoryChanged, "continuity"):
+                    sync.once(api)
+            self.assertTrue(sync.ledger.get("Unote.txt")["commit_attempted"])
+        self.assertEqual(self.api.head("shots"), old)
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"final commit rejected")
 
     def test_divergent_writes_keep_both_and_identical_edits_converge(self):
         self.seed()

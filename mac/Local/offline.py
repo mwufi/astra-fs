@@ -207,6 +207,9 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     return
                 send(phase=str(exc))
                 return
+            except sync.HistoryChanged:
+                send(phase="history")
+                return
             except (astra.Error, OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
                 send(phase="space" if getattr(exc, "errno", None) == errno.ENOSPC else "blocked")
                 return
