@@ -18,7 +18,7 @@ Use the folder importer for an existing, quiet directory such as `node_modules`.
 | Verify | Compares the local directory to that exact commit and downloads each selected pack from the origin to check its contents, chunks and frames. | Confirm the same manifest. Keep the original if verification fails. |
 | Restore | Downloads the selected folder from a pinned commit, reads the files back and creates links last. Publishes a new local folder with an exclusive rename. | Open the restored files and test the project from a clean directory. |
 
-Verification and restoration each read all selected packs. They can include other data packed alongside selected files. These checks are separate from ordinary on-demand reads. Neither operation needs the branch to stay at the imported commit. Restoring requires enough free local space for the folder.
+The Mac folder tools read each selected pack in full during verification and again during restoration. A pack can include other data stored alongside selected files. The [standalone Blood verifier](VERIFY-FOLDER.md) reads just the union of selected byte ranges, combining adjacent or overlapping spans within each pack. These checks are separate from ordinary on-demand reads. Neither operation needs the branch to stay at the imported commit. Restoring requires enough free local space for the folder.
 
 If the source or branch changes, recheck the current workspace and plan again. A network failure during publication can leave the outcome unknown. Check the branch head and destination before retrying. A failed or cancelled transfer can leave unreferenced immutable objects. Cancellation checks run up to the start of publication. An in-flight conditional write can still finish.
 
@@ -95,3 +95,29 @@ uv run --isolated --with 'boto3==1.45.8' --with 'moto[server]==5.2.7' \
 ```
 
 With Node and npm available, the suite packs a local scoped dependency, installs it offline without lifecycle scripts, restores the resulting `node_modules` and invokes both its executable and `require()`. With `DRIFT_BIN` set to a current native Blood binary, the suite also verifies the imported history and checks out the package through the native engine.
+
+## Native Linux interoperability
+
+[The native lab](../tests/native_folder_lab.py) builds 200 synthetic scoped package tarballs, each with 50 distinct 4 KiB files. npm installs them offline with lifecycle scripts disabled. The installed folder includes npm's hidden lockfile and a generated 1 MiB asset for testing frame verification. The lab checks raw link targets and file modes independently, loads every package with Node and runs a restored `.bin` executable. It checks branch conflicts and existing destinations and deliberately corrupts a pack inside each disposable store to ensure both readers reject it.
+
+Run from a checkout on Linux with Blood, Python 3.10+, Node and npm installed. The lab uses temporary directories, an isolated npm cache and fresh local stores. It does not mount a drive or use bucket credentials.
+
+```sh
+BLOOD_CPU=generic blood build --release -o drift
+python3 -IB tests/native_folder_lab.py ./drift --runs 3
+```
+
+At revision `71baa86f`, a shared x86-64 Boat guest ran Blood 0.0.25, Python 3.12.3, Node 24.22.1 and npm 11.19.1. The npm tree contained **10,002 files, 403 directories, 200 symlinks and 42,069,465 logical bytes**. A second Linux installation and a separate Apple Silicon installation with npm 11.6.2 reproduced the same directory digest (`690a1d14…`) and manifest (`99033f36…`). Each timed operation ran three times. The application cache was cold, and the kernel page cache was left alone.
+
+| Operation on guest-local storage | Median | Range |
+| --- | ---: | ---: |
+| Python plan | 0.248 s | 0.246–0.311 s |
+| Python import into an existing branch | 0.712 s | 0.677–0.726 s |
+| Blood verify both commits after Python import | 0.065 s | 0.064–0.073 s |
+| Blood checkout of that complete workspace | 0.206 s | 0.205–0.211 s |
+| Blood push of the complete source tree | 0.242 s | 0.241–0.267 s |
+| Blood verify both commits after push | 0.072 s | 0.066–0.078 s |
+| Python verify of the Blood-captured folder against local npm files | 0.698 s | 0.607–0.822 s |
+| Python readback, fsync and restore of that folder | 5.867 s | 2.596–8.429 s |
+
+The Python importer wrote 11 packs, 41 pages, one commit and one conditional ref update. Its verifier and restorer each read 11 packs. The full-tree `push` includes the surrounding workspace, while the Python import adds one reviewed subtree. The Python restore also reads back and syncs each file before publishing the recovered folder. These steps do different work. Timings exclude package generation, npm installation, deliberate failure cases and Node smoke checks.
