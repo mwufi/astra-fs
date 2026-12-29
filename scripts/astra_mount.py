@@ -21,6 +21,7 @@ import sqlite3
 import stat
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
@@ -36,6 +37,7 @@ from drive import Sync, journal_folder
 from filesystem import ROOT as ROOT_INO
 from filesystem import fail, local_name
 from journal import PAGE, private_folder
+from linux_handles import Unlinked
 
 
 @dataclass
@@ -53,6 +55,10 @@ def locked(method):
                 return method(self, *args, **kwargs)
             except UnicodeError:
                 fail(errno.EILSEQ)
+            except astra.Interrupted:
+                fail(errno.ENETDOWN)
+            except (astra.Error, sqlite3.Error):
+                fail(errno.EIO)
     return call
 
 
@@ -67,6 +73,14 @@ class Operations:
         self.ready = ready
         self.ids = itertools.count(1)
         self.handles = {}
+        self.opens = Counter()
+        self.unlinked = Unlinked(fs)
+
+    def close(self):
+        with self.fs.lock:
+            self.handles.clear()
+            self.opens.clear()
+            self.unlinked.close()
 
     def init(self, path):
         if self.ready:
@@ -77,7 +91,7 @@ class Operations:
             opened = self.handles.get(fh)
             if opened is None:
                 fail(errno.EBADF)
-            if opened.ino not in self.fs.nodes:
+            if opened.ino not in self.fs.nodes and opened.ino not in self.unlinked:
                 fail(errno.ESTALE)
             return opened.ino
         if not path or not path.startswith("/"):
@@ -99,12 +113,21 @@ class Operations:
     def _handle(self, ino, flags):
         fh = next(self.ids)
         self.handles[fh] = Handle(ino, flags)
+        self.opens[ino] += 1
         return fh
+
+    def _backend(self, ino):
+        return self.unlinked if ino in self.unlinked else self.fs
+
+    def _retain(self, ino):
+        if ino is not None and self.opens[ino] and self.fs.nodes[ino].kind == "file":
+            return self.unlinked.retain(ino)
+        return contextlib.nullcontext()
 
     @locked
     def getattr(self, path, fh=None):
         ino = self._lookup(path, fh)
-        row = self.fs.getattr(ino)
+        row = self._backend(ino).getattr(ino)
         directory = row["kind"] == "dir"
         mode = row["mode"] | (stat.S_IFDIR if directory else stat.S_IFREG)
         # Permit mkdir for the exact grant root. Every mutation still
@@ -115,7 +138,8 @@ class Operations:
         size, ns = row["size"], row["mtime"]
         return {
             "st_ino": ino, "st_mode": mode, "st_uid": os.getuid(), "st_gid": os.getgid(),
-            "st_nlink": 2 if directory else 1, "st_size": size, "st_blksize": PAGE,
+            "st_nlink": 2 if directory else int(ino not in self.unlinked),
+            "st_size": size, "st_blksize": PAGE,
             "st_blocks": (size + 511) // 512, "st_atime": ns, "st_mtime": ns, "st_ctime": ns,
         }
 
@@ -153,6 +177,8 @@ class Operations:
 
     @locked
     def create(self, path, mode, flags=os.O_RDWR):
+        if flags & os.O_TRUNC and flags & os.O_ACCMODE == os.O_RDONLY:
+            fail(errno.EBADF)
         ino = self.fs.create(*self._parent(path), mode, exclusive=True)
         return self._handle(ino, flags)
 
@@ -161,7 +187,7 @@ class Operations:
         ino = self._lookup(path, fh)
         if self.handles[fh].flags & os.O_ACCMODE == os.O_WRONLY:
             fail(errno.EBADF)
-        return self.fs.read(ino, offset, size)
+        return self._backend(ino).read(ino, offset, size)
 
     @locked
     def write(self, path, data, offset, fh, *, append=None):
@@ -171,22 +197,24 @@ class Operations:
             fail(errno.EBADF)
         if append is None:
             append = bool(handle.flags & os.O_APPEND)
+        backend = self._backend(ino)
         if append:
-            offset = self.fs.getattr(ino)["size"]
+            offset = backend.getattr(ino)["size"]
         sync = bool(handle.flags & (os.O_SYNC | os.O_DSYNC))
-        return self.fs.write(ino, offset, data, sync=sync)
+        return backend.write(ino, offset, data, sync=sync)
 
     @locked
     def truncate(self, path, length, fh=None):
         ino = self._lookup(path, fh)
         if fh and self.handles[fh].flags & os.O_ACCMODE == os.O_RDONLY:
             fail(errno.EBADF)
-        self.fs.setattr(ino, size=length)
+        self._backend(ino).setattr(ino, size=length)
         return 0
 
     @locked
     def chmod(self, path, mode, fh=None):
-        self.fs.setattr(self._lookup(path, fh), mode=mode)
+        ino = self._lookup(path, fh)
+        self._backend(ino).setattr(ino, mode=mode)
         return 0
 
     @locked
@@ -194,12 +222,14 @@ class Operations:
         mtime = times[1] if times else time.time_ns()
         if not -(1 << 63) <= mtime < (1 << 63):
             fail(errno.EOVERFLOW)
-        self.fs.setattr(self._lookup(path, fh), mtime=mtime)
+        ino = self._lookup(path, fh)
+        self._backend(ino).setattr(ino, mtime=mtime)
         return 0
 
     @locked
     def fsync(self, path, datasync, fh):
-        self.fs.fsync(self._lookup(path, fh))
+        ino = self._lookup(path, fh)
+        self._backend(ino).fsync(ino)
         return 0
 
     fsyncdir = fsync
@@ -211,7 +241,10 @@ class Operations:
         handle = self.handles.get(fh)
         if handle is None:
             fail(errno.EBADF)
-        self.fs.drain(handle.ino)
+        if handle.ino in self.unlinked:
+            self.unlinked.fsync(handle.ino)
+        else:
+            self.fs.drain(handle.ino)
         return 0
 
     @locked
@@ -219,7 +252,15 @@ class Operations:
         handle = self.handles.pop(fh, None)
         if handle is None:
             fail(errno.EBADF)
-        self.fs.drain(handle.ino)
+        ino = handle.ino
+        self.opens[ino] -= 1
+        if not self.opens[ino]:
+            del self.opens[ino]
+            if ino in self.unlinked:
+                self.unlinked.release(ino)
+                return 0
+        if ino not in self.unlinked:
+            self.fs.drain(ino)
         return 0
 
     releasedir = release
@@ -231,7 +272,9 @@ class Operations:
 
     @locked
     def unlink(self, path):
-        self.fs.remove(*self._parent(path))
+        target = self._parent(path)
+        with self._retain(self.fs.lookup(*target)):
+            self.fs.remove(*target)
         return 0
 
     @locked
@@ -244,14 +287,15 @@ class Operations:
         if flags not in (0, 1):  # Linux RENAME_NOREPLACE
             fail(errno.EOPNOTSUPP)
         source, dest = self._parent(old), self._parent(new)
-        if flags:
-            try:
-                self.fs.lookup(*dest)
-            except FileNotFoundError:
-                pass
-            else:
-                fail(errno.EEXIST)
-        self.fs.rename(*source, *dest)
+        ino = self.fs.lookup(*source)
+        try:
+            target = self.fs.lookup(*dest)
+        except FileNotFoundError:
+            target = None
+        if flags and target is not None:
+            fail(errno.EEXIST)
+        with self._retain(target if target != ino else None):
+            self.fs.rename(*source, *dest)
         return 0
 
 
@@ -307,6 +351,8 @@ def serve(ops, point):
             fh = fip.contents.fh if fip else None
             return ops.utimens(os.fsdecode(path) if path else None, times, fh)
 
+    # libfuse's automatic .fuse_hidden renames would publish orphan data.
+    # Keep hard_remove and route pathless callbacks by their original handles.
     Linux(
         ops, str(point), fsname="astra", foreground=True, nothreads=True,
         use_ino=True, hard_remove=True, default_permissions=True, ro=not ops.fs.writable,
@@ -409,7 +455,8 @@ def run(args):
         try:
             astra.require(fs.writable or args.read_only, "no write grant, use --read-only")
             validate()
-            serve(Operations(fs, ready), point)
+            with contextlib.closing(Operations(fs, ready)) as ops:
+                serve(ops, point)
         finally:
             try:
                 # Commit locally even if the publisher is stuck in a request.
