@@ -82,6 +82,33 @@ class OfflineResume(unittest.TestCase):
         self.assertEqual((folder / "note.txt").read_bytes(), b"base")
         self.assertEqual(self.lab.paths(), set())
 
+    def test_moving_into_dot_cache_requires_remote_delete_review_on_resume(self):
+        initial = self.resume()
+        root = self.mac.folder
+        note = root / "note.txt"
+        hidden = root / ".cache/note.txt"
+        hidden.parent.mkdir()
+        note.rename(hidden)
+        (root / ".gitignore").write_bytes(b"build/\n")
+        (root / "build").mkdir()
+        (root / "build/render").write_bytes(b"frame")
+
+        review = self.resume("review", resumeKey=initial["key"])
+        self.assertEqual((review["sampleThere"], review["deletesThere"]), (["note.txt"], 1))
+        self.assertEqual(self.lab.api.head("shots"), initial["commit"])
+        self.assertEqual(hidden.read_bytes(), b"base")
+
+        # Restoring the name cancels the deletion. The visible build output
+        # still syncs even though the project lists it in .gitignore.
+        hidden.rename(note)
+        self.resume(resumeKey=initial["key"])
+        self.assertEqual(
+            self.lab.paths(), {"work", "work/note.txt", "work/build", "work/build/render"}
+        )
+        self.lab.invoke(self.lab.b)
+        self.assertEqual((self.lab.b / "note.txt").read_bytes(), b"base")
+        self.assertEqual((self.lab.b / "build/render").read_bytes(), b"frame")
+
     def test_peer_moves_while_stopped_preserve_ignored_files_and_selected_root(self):
         cuts = self.lab.a / "cuts"
         cuts.mkdir()
