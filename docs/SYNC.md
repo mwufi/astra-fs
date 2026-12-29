@@ -70,6 +70,8 @@ Before removing or replacing a clean local file, the client reads the displaced 
 
 If an older client stopped after installing a replacement and left an unverified `old` file behind, the new client may request manual recovery. Preserve both files as described below. An abrupt process exit test covers the journal handoff. Power loss and edits through an already unlinked handle remain separate risks.
 
-Interrupted uploads resume from the gateway's acknowledged offset while the receipt, token and exact upload inputs remain valid. Downloads restart from the pinned source on a fresh comparison. The client uses a private temporary `.astra-sync-*` folder next to each destination during replacement or removal. After an interruption, rerun the same command before touching those folders. If the client reports a retained `old` file, stop other writers and preserve that file and the current visible version before manual recovery. Never clear the database to resolve a conflict.
+If an upload was interrupted, [check what reached the branch](SYNC-RECOVERY.md) before retrying. Each file publishes separately. An unfinished transfer can resume from the last acknowledged offset while the gateway retains the staged bytes and the token and upload inputs remain unchanged.
+
+Downloads restart from the pinned source on a fresh comparison. Leave private `.astra-sync-*` folders in place so the client can recover interrupted replacements and removals. If the client reports a retained `old` file, stop other writers and preserve that file and the current visible version before manual recovery. Never clear the database to resolve a conflict.
 
 The gateway supplies the full metadata tree for a comparison. Very large namespaces are subject to the gateway's response limit. In the source checkout, run `python3 -IB tests/test_astra_sync.py` against a disposable loopback gateway. Set `DRIFT_BIN` to exercise the native Linux reader and writer.

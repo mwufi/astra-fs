@@ -82,13 +82,14 @@ def build(lab, *, agent=False):
         name = f"astra-fs-{version[1]}-agent"
         include = (
             "LICENSE", "scripts/astra.py", "scripts/astra_video.py", "scripts/astra_sync.py",
-            "docs/AGENT-KIT.md", "docs/SYNC.md",
+            "docs/AGENT-KIT.md", "docs/SYNC.md", "docs/SYNC-RECOVERY.md",
         )
         if not all(path in files for path in include):
             raise ValueError("missing client or agent kit guide")
         files = {path: files[path] for path in include}
         files["README.md"] = files.pop("docs/AGENT-KIT.md")
         files["SYNC.md"] = files.pop("docs/SYNC.md")
+        files["SYNC-RECOVERY.md"] = files.pop("docs/SYNC-RECOVERY.md")
     else:
         name = f"astra-fs-{version[1]}-linux-x86_64"
         files["drift"] = binary, 0o755

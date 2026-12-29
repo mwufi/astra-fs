@@ -1,6 +1,6 @@
 # Recover a working folder after an interrupted upload
 
-Use this guide for **Work locally** in the full Mac app or [CLI folder sync](SYNC.md). The mounted Finder drive has a [separate journal](LIVE-MOUNT.md).
+Use this guide for **Work locally** in the full Mac app or [CLI folder sync](SYNC.md). The mounted Finder drive uses a separate journal. For drive recovery, see `docs/LIVE-MOUNT.md` in the full source checkout.
 
 **Pause sync and close editors first.** After sync stops, back up the folder and its entire private state directory together, including hidden staging folders and SQLite companion files. Leave the originals in place. Never clear state, cancel uncertain uploads or use `--import-existing` to bypass recovery.
 
@@ -9,7 +9,7 @@ Each file publishes separately. Check each path with collaborators. If a peer de
 ## Why recovery can stop
 
 - **Missing receipt.** When the branch advances, sync checks for a saved upload result. The standard gateway expires idle uploads and receipts after 24 hours. A saved result can work even without history support.
-- **Missing history.** For unresolved uploads, sync checks the latest 64 first-parent commits. The upload itself takes one slot, leaving room for 63 later commits. A custom gateway missing `GET /v1/log`, a history gap or a missing original revision can block recovery. Earlier files may already be confirmed. Ask the operator to check receipts and restore [history and snapshot reads](GATEWAY.md).
+- **Missing history.** For unresolved uploads, sync checks the latest 64 first-parent commits. The upload itself takes one slot, leaving room for 63 later commits. A custom gateway missing `GET /v1/log`, a history gap or a missing original revision can block recovery. Earlier files may already be confirmed. Ask the operator to check receipts and restore access to history and the original snapshots.
 - **Download limit.** Verification can read an entire multi-chunk file from its original revision, even after deletion. Sync hashes ranges of up to 8 MiB. The limit applies to the whole file. Raising it can download other deferred files too. Check space and transfer costs first.
 
 ## Mac desktop

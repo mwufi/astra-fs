@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 import sys
 import tarfile
 import tempfile
@@ -12,6 +13,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import package_linux as pack
+
+GUIDES = {
+    "README.md": "docs/AGENT-KIT.md",
+    "SYNC.md": "docs/SYNC.md",
+    "SYNC-RECOVERY.md": "docs/SYNC-RECOVERY.md",
+}
 
 
 def source_archive(extra=None):
@@ -24,9 +31,9 @@ def source_archive(extra=None):
         "scripts/astra.py": b"client",
         "scripts/astra_video.py": b"publisher",
         "scripts/astra_sync.py": b"sync",
-        "docs/SYNC.md": b"sync guide",
-        "docs/AGENT-KIT.md": b"guide",
     }
+    for path in GUIDES.values():
+        files[path] = (pack.ROOT / path).read_bytes()
     if extra:
         files[extra] = b"unexpected"
     with tarfile.open(fileobj=data, mode="w") as tar:
@@ -70,7 +77,7 @@ class Package(unittest.TestCase):
         with patch.object(pack, "git", side_effect=[self.archive, b"1000000000"]):
             return pack.build(self.lab, **options)
 
-    def test_agent_kit_only_contains_pinned_client_and_guide(self):
+    def test_agent_kit_only_contains_pinned_client_and_guides(self):
         name, data = self.package(agent=True)
         self.assertEqual(name, "astra-fs-1.2.3-agent.tar.gz")
         self.assertEqual((name, data), self.package(agent=True))
@@ -79,15 +86,23 @@ class Package(unittest.TestCase):
             expected = {
                 "LICENSE",
                 "REVISION",
-                "README.md",
+                *GUIDES,
                 "SHA256SUMS",
                 "scripts/astra.py",
                 "scripts/astra_video.py",
                 "scripts/astra_sync.py",
-                "SYNC.md",
             }
             self.assertEqual(set(tar.getnames()), {root + path for path in expected})
-            self.assertEqual(tar.extractfile(root + "README.md").read(), b"guide")
+            self.assert_checksums(tar, root)
+            for filename, source in GUIDES.items():
+                with self.subTest(guide=filename):
+                    content = tar.extractfile(root + filename).read()
+                    self.assertEqual(content, (pack.ROOT / source).read_bytes())
+                    links = re.findall(r"\]\(([^)]*)\)", content.decode())
+                    expected_link = "SYNC.md" if filename == "SYNC-RECOVERY.md" else "SYNC-RECOVERY.md"
+                    self.assertIn(expected_link, links)
+                    for target in links:
+                        self.assertIn(target, GUIDES)
             self.assertEqual(tar.extractfile(root + "REVISION").read(), b"a" * 40 + b"\n")
             self.assertEqual(tar.extractfile(root + "scripts/astra.py").read(), b"client")
             self.assertEqual(tar.extractfile(root + "scripts/astra_video.py").read(), b"publisher")
@@ -106,13 +121,17 @@ class Package(unittest.TestCase):
             guide = tar.extractfile(root + "QUICKSTART.md").read()
             self.assertIn(b"https://github.com/mwufi/astra-fs/blob/main/docs/RESULTS.md", guide)
             self.assertIn(self.data["revision"].encode(), guide)
-            lines = tar.extractfile(root + "SHA256SUMS").read().decode().splitlines()
-            self.assertEqual(len(lines), len(tar.getnames()) - 1)
-            for line in lines:
-                sha, path = line.split("  ", 1)
-                self.assertEqual(
-                    hashlib.sha256(tar.extractfile(root + path).read()).hexdigest(), sha
-                )
+            self.assert_checksums(tar, root)
+
+    def assert_checksums(self, tar, root):
+        manifest = root + "SHA256SUMS"
+        lines = tar.extractfile(manifest).read().decode().splitlines()
+        expected = []
+        for name in sorted(tar.getnames()):
+            if name != manifest:
+                sha = hashlib.sha256(tar.extractfile(name).read()).hexdigest()
+                expected.append(f"{sha}  {name.removeprefix(root)}")
+        self.assertEqual(lines, expected)
 
     def test_rejects_failed_or_mismatched_build(self):
         for field, value in (

@@ -22,7 +22,9 @@ If the branch is new and the operator explicitly granted permission to create it
 
 ## Share a live folder
 
-Use a dedicated directory for ordinary files you want to edit on both machines. The first run creates the working directory and records a baseline. Remove `--once` to keep syncing. The example skips downloads above 32 MiB. Use the range reader for those files. Deletions of tracked files propagate both ways. See the [sync guide](SYNC.md) for conflicts, recovery and ignored names.
+Use a dedicated directory for ordinary files you want to edit on both machines. The first run creates the working directory and records a baseline. Remove `--once` to keep syncing. The example skips downloads above 32 MiB. Use the range reader for those files. Deletions of tracked files propagate both ways. See the [sync guide](SYNC.md) for conflicts and ignored names.
+
+If sync stops mid-upload, keep the folder and its private state intact. Follow the [recovery guide](SYNC-RECOVERY.md) before retrying.
 
 ```sh
 python3 -IB scripts/astra_sync.py job-videos --branch "$ASTRA_BRANCH" --subtree videos \
