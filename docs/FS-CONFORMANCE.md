@@ -67,6 +67,23 @@ The direct case also builds a 4,091-byte relative file path by inode, avoiding t
 1. Run the full native control and the default direct suite on the same host. Review every gap, including known differences, before claiming application compatibility.
 2. Run `--case random` with a recorded seed and 1 to 10,000 steps. The default is 128 steps with seed 2728. The generator uses a fixed list of paths, the native tree and a private random number generator. It mixes positional reads and writes, append, truncate, exclusive creation, rename, removal, chmod, fsync, reopen and publication. Counts exclude setup and the final verification.
 3. Replay a failure using the same seed and the reported step number as `--steps`. A shorter run always ends with a final verification. Check whether the first discrepancy occurred during an edit, recovery or publication. Reduce the prefix to a fixed case before changing the implementation.
-4. For kernel-specific release claims, run the optional path suite on an isolated test volume and retain that report separately. A retained drive inode only approximates an open descriptor. The class exposes no open or release callback, and a kernel client can implement additional lifetime behavior. For links the suite exercises the native reference first and probes the [in-process NFSv3 dispatcher](../mac/Drive/nfs.py) because the class has no link operations.
+4. For kernel-specific release claims, run the optional path suite on an isolated test volume and retain that report separately. A retained drive inode only approximates an open descriptor. The class exposes no open or release callback, and a kernel client can implement additional lifetime behavior. For links the suite exercises the native reference first, then sends RPCs to the [in-process NFSv3 dispatcher](../mac/Drive/nfs.py).
 
 A direct `fsync` protects a local journal edit. Publication drains a bounded queue with `synchronize(force=True)`, checks for conflicts and reopens the branch with a fresh journal and empty caches. Orderly reopen does not simulate a crash or power loss. Append is sequential. These checks do not establish concurrent append atomicity, distributed locking, memory mapping, Finder sidecar persistence or full POSIX certification. See the [drive recovery and contention tests](TEST-LAB.md) for separate coverage.
+
+## Independent NFSv3 symlink gate
+
+Run the [NFS probes](../tests/fs_conformance/nfs_links.py) separately. They use a generated native tree and a disposable local store. No kernel mount is required. The default command uses the reference gateway. The second selects a trusted Linux Blood executable for the gateway's native reads and publications.
+
+```sh
+python3 -IB tests/fs_conformance/nfs_links.py
+python3 -IB tests/fs_conformance/nfs_links.py --bin ./drift
+```
+
+The test client encodes NFSv3 requests and decodes replies independently of the server. It tests these behaviors through complete in-process RPC calls.
+
+- Existing and dangling links are seeded before gateway startup. LOOKUP, GETATTR and READLINK must preserve the link type, UTF-8 byte length and relative target. READLINK on a regular file returns NFS3ERR_INVAL. FSINFO advertises FSF3_SYMLINK.
+- The client resolves the returned target from the containing directory, then sends WRITE and COMMIT to the file handle it found. The edited file and a same-named file at the root must match the native fixture after local recovery and cold publication.
+- SYMLINK must create a safe relative link, reject duplicate creation and preserve its target across publication. Empty, absolute, parent-traversing, NUL-containing and invalid UTF-8 targets must be rejected with no new path, queued edit or branch change. A read-only export must reject creation.
+
+This is a forward-looking gate. Unsupported operations fail here even when the general suite classifies them as gaps. On the pre-symlink revision, the regular-file write and read-only controls pass. The other six test methods fail because imported links are hidden, NFSv3 procedures 5 and 10 return 10004 and the FSINFO capability is absent. Run individual methods by appending their names, for example `LinkTests.test_client_write_through`.

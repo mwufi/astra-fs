@@ -272,11 +272,23 @@ def links(t, symbolic):
     t.step = "symlink" if symbolic else "hardlink"
     for fs in (t.oracle, t.target):
         if isinstance(fs, Drive):
-            status = fs.link_status(symbolic)
+            from nfs_links import Client, opaque
+
+            client = Client(fs)
+            doc = opaque(client.lookup(client.root, b"doc"))
+            directory = opaque(client.root) + opaque(b"alias")
+            if symbolic:
+                status = client.symlink(client.root, b"alias", b"doc", (0, 10004))
+                if not status:
+                    client.call(12, directory)
+                    t.verify()
+                    return
+                client.call(5, doc, (10004,))
+            else:
+                client.call(15, doc + directory, (10004,))
             t.verify()
-            check(status == 10004, f"review changed NFS {t.step} status {status}")
             operation = "SYMLINK and READLINK" if symbolic else "LINK"
-            raise Gap(f"NFSv3 {operation} unsupported (10004), no FileSystem callback")
+            raise Gap(f"NFSv3 {operation} unsupported (10004)")
         doc, alias = fs.root / "doc", fs.root / "alias"
         if symbolic:
             alias.symlink_to("doc")

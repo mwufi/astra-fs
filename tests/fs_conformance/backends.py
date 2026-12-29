@@ -172,26 +172,6 @@ class Drive:
             check(attrs["kind"] in ("dir", "file"), f"unexpected type at {name!r}")
             yield name, attrs["kind"] == "dir", attrs["mode"], attrs["size"]
 
-    def link_status(self, symbolic):
-        # FileSystem has no link callbacks. Submit real NFSv3 procedure bodies
-        # to the shipping in-process dispatcher without creating a volume.
-        from nfs import _Protocol, _XDR, _opaque, _u
-
-        methods = ("symlink", "readlink") if symbolic else ("link",)
-        for method in methods:
-            check(not hasattr(self.fs, method), f"exercise new FileSystem.{method} callback directly")
-        protocol = _Protocol(self.fs, True, self.home)
-        target = _opaque(protocol.handle(self.lookup("doc")))
-        destination = _opaque(protocol.handle(1)) + _opaque(b"alias")
-        if symbolic:
-            attrs = _u(0, 0, 0, 0, 0, 0)
-            reply = protocol._dispatch(10, _XDR(destination + attrs + _opaque(b"doc")))
-            readlink = protocol._dispatch(5, _XDR(target))
-            check(_XDR(readlink).u() == 10004, "review changed NFS READLINK support")
-        else:
-            reply = protocol._dispatch(15, _XDR(target + destination))
-        return _XDR(reply).u()
-
 
 @contextlib.contextmanager
 def pair(path):
