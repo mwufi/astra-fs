@@ -1,0 +1,53 @@
+namespace drift
+
+test "cache trim and publication keep the original directory and its lock after a rename" {
+    provide {std.sys.Host,std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-cache")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("namespace")?
+        let moved = tmp.join("moved")?
+        let other = tmp.join("other")?
+        std.sys.Fs.create_dir_mode(path,448)?
+        std.sys.Fs.create_dir_mode(other,448)?
+        let old = digest("old")
+        let next = digest("new")
+        std.sys.Fs.write_atomic(at_path(path,old),"old")?
+        std.sys.Fs.write_atomic(at_path(other,old),"old")?
+        let (dir,contended) = open_cache(path,true)?
+        defer std.os.DirFd.close_quiet(move dir)
+        assert !contended
+        std.sys.Fs.rename(path,moved)?
+        std.sys.Fs.symlink(other,path)?
+        assert cached(path,old,3).is_none()
+        let room = CacheAllowance {}
+        install_locked(dir,contended,next,"new",.Some(3),mut room)?
+        assert !std.sys.Fs.exists(at_path(moved,old))?
+        assert std.bytes.eq(cache_read(dir,next,3)?,"new")
+        assert (cache_info(dir,next)?.mode.to_u64() & 511) == 384
+        assert std.sys.Fs.read_text(at_path(other,old))? == "old"
+        assert !std.sys.Fs.exists(at_path(other,next))?
+        let second = std.sys.Fs.open(moved,.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move second)
+        let conflict = try std.sys.Fs.lock(second,.ExclusiveNonBlocking)
+        assert conflict is .Err(std.sys.IoError {kind:.WouldBlock,..})
+    }
+}
+
+test "failed cache rename removes only the exclusive staging file" {
+    provide {std.sys.Host,std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-cache")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("objects")?
+        std.sys.Fs.create_dir_mode(path,448)?
+        let id = digest("payload")
+        std.sys.Fs.create_dir_mode(at_path(path,id),448)?
+        let unrelated = at_path(path,".old.blood-tmp-1-2")
+        std.sys.Fs.write_atomic(unrelated,"keep")?
+        let (dir,_) = open_cache(path,true)?
+        defer std.os.DirFd.close_quiet(move dir)
+        assert (try publish_cached(dir,id,"payload")).is_err()
+        assert cache_info(dir,id)?.kind is .Dir
+        assert std.sys.Fs.read_text(unrelated)? == "keep"
+        assert dir.list_dir()?.len() == 2
+    }
+}

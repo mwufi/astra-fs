@@ -10,7 +10,7 @@ priv struct Reachable {
 // Every distinct descriptor is checked once. Every snapshot's spans and
 // frame hashes are checked even when several revisions share a pack.
 priv fn walk(mut s:Session, move todo:Vec<str>, boundary:str) -> Reachable
-    needs {std.sys.Fs,std.sys.Process}
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let live = Reachable {commits:Set.new(),pages:Set.new(),packs:Set.new()}
     while !todo.is_empty() {
@@ -29,7 +29,7 @@ priv fn walk(mut s:Session, move todo:Vec<str>, boundary:str) -> Reachable
 }
 
 pub fn Session.verify_history(mut s:Session, id:str)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let live = walk(mut s,[id.clone()],"")?
     output("{\"verified\":\"$id\",\"commits\":${live.commits.len()},\"pack_bytes\":${live.bytes}}")?
@@ -58,7 +58,7 @@ priv struct Audit {
 }
 
 pub fn Session.audit(mut s:Session,pins:[str],inventory:bool)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let names = store.branches(mut s.client)?
     let heads:Vec<BranchHead> = []
@@ -95,7 +95,7 @@ pub fn Session.audit(mut s:Session,pins:[str],inventory:bool)
 // Publish the exact tested commit. A first-parent continuation lets existing
 // change cursors resume without losing or replaying earlier releases.
 pub fn Session.promote(mut s:Session, branch:str, base:str, id:str, dry:bool) -> str
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     format.check_id(id)?
     format.check_id(base)?

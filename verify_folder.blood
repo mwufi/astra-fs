@@ -138,7 +138,7 @@ priv fn check_folder_disk(tree:Tree, local:str, mut stamps:Map<str,std.sys.Stat>
 // Request the exact union of selected spans in each pack. Coalesce touching
 // extents and duplicate references. Validate every selected chunk and frame.
 priv fn Session.check_folder_packs(mut s:Session, rows:[format.Entry], mut result:FolderVerification)
-    needs {std.sys.Fs,std.sys.Process} fails {format.Invalid,store.Problem,std.sys.IoError} {
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     for group in group_ranges(rows,[])? {
         let first = group.parts[0]
         let total = rows[first.row].chunks[first.chunk].total

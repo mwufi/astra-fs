@@ -187,7 +187,7 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.
 // Audit, prefetch and dedup use this read-only path without a Libc capability.
 // Restores require the pinned directory and inode identities from checkout.
 pub fn Session.transfer(mut s:Session, rows:[format.Entry], root:str, only:[str]) -> u64
-    needs {std.sys.Fs,std.sys.Process} fails {std.sys.IoError,format.Invalid,store.Problem} {
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {std.sys.IoError,format.Invalid,store.Problem} {
     if !root.is_empty() { fail bad("use checkout for a destination") }
     let total:u64 = 0
     for g in group_ranges(rows,only)? {
@@ -369,7 +369,7 @@ priv fn RangeReader.emit(mut r:RangeReader, bytes:[u8]) needs {std.sys.Stdio}
 
 priv fn Session.read_unit(mut s:Session, mut r:RangeReader, pack:str, id:str,
                           offset:u64, size:u64, lo:u64, hi:u64)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let data = if r.buffered && take_block(mut r.blocks,id,size) is .Some(hit) {
         move hit
@@ -381,14 +381,14 @@ priv fn Session.read_unit(mut s:Session, mut r:RangeReader, pack:str, id:str,
 }
 
 pub fn Session.cat(mut s: Session, entry: format.Entry, offset:u64, length:u64) -> u64
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let r = RangeReader {buffered:false,reply:std.bytes.Bytes.new()}
     s.read_range(entry,offset,length,mut r)?
 }
 
 pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, length:u64, mut r:RangeReader) -> u64
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     if entry.kind != "file" { fail bad("expected a regular file") }
     if offset >= entry.size || length == 0 { return 0 }

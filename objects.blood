@@ -65,7 +65,7 @@ pub fn Session.put(mut s: Session, kind: str, id: str, bytes: [u8]) needs { std.
 }
 
 // The private cache holds only immutable, verified bytes. It never holds a branch.
-pub fn Session.lookup_bytes(mut s:Session, id:str, length:u64) -> Option<Vec<u8>> needs {std.sys.Fs} {
+pub fn Session.lookup_bytes(mut s:Session, id:str, length:u64) -> Option<Vec<u8>> needs {std.sys.Fs,std.os.Libc} {
     if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
         if !s.cache_ready && !s.budget.is_none() {
             // Trim even if this command only reads existing cache entries.
@@ -80,7 +80,7 @@ pub fn Session.lookup_bytes(mut s:Session, id:str, length:u64) -> Option<Vec<u8>
     .None
 }
 
-pub fn Session.remember(mut s:Session, id:str, bytes:[u8]) needs {std.sys.Fs} {
+pub fn Session.remember(mut s:Session, id:str, bytes:[u8]) needs {std.sys.Fs,std.os.Libc} {
     if !s.cache.is_empty() && (s.budget ?? std.u64.MAX) > 0 {
         // Caching is an optimization. A full cache disk cannot invalidate
         // an already verified read or a successful origin write.
@@ -88,7 +88,7 @@ pub fn Session.remember(mut s:Session, id:str, bytes:[u8]) needs {std.sys.Fs} {
     }
 }
 
-pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
+pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(id)?
     if s.lookup_bytes(id,length) is .Some(saved) { return saved }
@@ -106,17 +106,17 @@ pub fn Session.fetch(mut s: Session, key: str, id: str, offset: u64, length: u64
     bytes
 }
 
-pub fn Session.blob(mut s: Session, kind: str, id: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process }
+pub fn Session.blob(mut s: Session, kind: str, id: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     s.fetch(obj_key(kind, id)?, id, 0, 0)?
 }
 
-pub fn Session.commit(mut s: Session, id: str) -> format.Commit needs { std.sys.Fs, std.sys.Process }
+pub fn Session.commit(mut s: Session, id: str) -> format.Commit needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.decode_commit(s.blob("commits", id)?)?
 }
 
-pub fn Session.load_page(mut s: Session, c: format.Commit, i: u64) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process }
+pub fn Session.load_page(mut s: Session, c: format.Commit, i: u64) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let bytes = s.blob("pages", c.pages[i].id)?
     let rows = format.decode_page(bytes)?
@@ -146,7 +146,7 @@ priv fn validate_tree(rows: [format.Entry]) fails { format.Invalid } {
     }
 }
 
-pub fn Session.tree(mut s: Session, c: format.Commit) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process }
+pub fn Session.tree(mut s: Session, c: format.Commit) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let rows: Vec<format.Entry> = []
     for i in 0..c.pages.len() { rows.append_move(s.load_page(c, i)?) }
@@ -172,7 +172,7 @@ priv fn page_for_key(c: format.Commit, path: str) -> u64 fails {format.Invalid} 
 }
 
 pub fn Session.selected_tree(mut s: Session, c: format.Commit, only: [str]) -> Vec<format.Entry>
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let targets: Set<str> = Set.new()
     let pages: Set<u64> = Set.new()

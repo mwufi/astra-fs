@@ -13,7 +13,7 @@ priv struct Feed {
 // The tip is resolved once. A branch's first parent is its previous head,
 // including after a merge or a revert. Never guess when a cursor is unrelated.
 pub fn Session.changes(mut s: Session, tip:str, since:str, count:u64)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     if count == 0 { fail bad("changes needs a positive page size") }
     let path:Vec<str> = []

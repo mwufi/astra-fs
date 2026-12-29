@@ -274,7 +274,7 @@ priv struct PatchResult {
 // at most once. A missing directory or a link cannot name a writable file.
 priv fn Session.patch_parents(mut s: Session, c: format.Commit, page: u64,
                               rows: [format.Entry], path: str)
-    needs {std.sys.Fs, std.sys.Process} fails {std.sys.IoError, format.Invalid, store.Problem} {
+    needs {std.sys.Fs, std.sys.Process, std.os.Libc} fails {std.sys.IoError, format.Invalid, store.Problem} {
     let parent = path.clone()
     let current = page
     let earlier: Vec<format.Entry> = []
@@ -292,7 +292,7 @@ priv fn Session.patch_parents(mut s: Session, c: format.Commit, page: u64,
 }
 
 pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, manifest: str, message: str) -> str
-    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio}
+    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
     format.check_id(base)?
     format.check_path(path)?

@@ -9,7 +9,7 @@ priv struct Mirrored {
 }
 
 priv fn copy_tree(mut source:Session, mut target:Session, c:format.Commit, mut copied:Mirrored)
-    needs {std.sys.Fs,std.sys.Process}
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc}
     fails {format.Invalid,store.Problem,std.sys.IoError} {
     let rows = source.tree(c)?
     for g in group_ranges(rows,[])? {
@@ -32,7 +32,7 @@ priv fn copy_tree(mut source:Session, mut target:Session, c:format.Commit, mut c
 }
 
 pub fn Session.mirror(mut s:Session, id:str, destination:str, branch:str, base:str)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Stdio,std.os.Libc}
     fails {format.Invalid,store.Problem,std.sys.IoError} {
     let root = store_root(destination)?
     if overlaps(s.root,root) { fail bad("mirror requires separate stores") }

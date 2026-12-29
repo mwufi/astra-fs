@@ -8,22 +8,81 @@ priv fn cache_file(st:std.sys.Stat) -> bool {
     st.kind is .File && st.nlink == 1 && st.len > 0 && st.len <= MAX_CACHED_OBJECT
 }
 
-priv fn cache_read(dir:str, id:str, length:u64) -> Vec<u8> needs {std.sys.Fs} fails {std.sys.IoError} {
-    let path = std.path.join(dir,id)
-    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+priv fn cache_leaf(id:str) -> bool {
+    id.len() == 64 && std.enc.is_lower_hex(id)
+}
+
+// Transfer ownership of the same native descriptor after verifying its type.
+// A path replacement cannot redirect any child operation or move the lock.
+priv fn open_cache(cache:str, mutate:bool) -> (std.os.DirFd,bool) from {}
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    let fd = std.sys.Fs.open(cache,.ReadNonBlockNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .Dir) || (st.mode.to_u64() & 63) != 0 || st.file_id().is_none() ||
+       std.sys.Fs.native_fd(fd).is_none() || (mutate && !std.sys.Fs.allow_native_child_mutations(fd)) {
+        fail std.sys.io(.Invalid,"private cache")
+    }
+    let contended = false
+    if mutate {
+        std.sys.Fs.lock(fd,.ExclusiveNonBlocking) catch {
+            std.sys.IoError {kind:.WouldBlock,..} => {
+                contended = true
+                std.sys.Fs.lock(fd,.Exclusive)?
+            },
+            _ => ?
+        }
+    }
+    (std.os.DirFd.from_raw(std.os.into_raw(move fd)),contended)
+}
+
+priv fn cache_info(dir:std.os.DirFd, id:str) -> std.sys.Stat
+    needs {std.os.Libc} fails {std.sys.IoError} {
+    let st = dir.fstatat(id,std.os.AT_SYMLINK_NOFOLLOW) catch { e => fail std.sys.io_of(e.code,id) }
+    std.sys.stat_meta(st)
+}
+
+// On a case-insensitive volume a lowercase digest lookup can find an
+// unrelated uppercase name. Only repairs need to scan for exact spelling.
+// Use a separate cursor so budget accounting still sees every object.
+priv fn can_install(dir:std.os.DirFd, id:str) -> bool
+    needs {std.os.Libc} fails {std.sys.IoError} {
+    let old = cache_info(dir,id) catch {
+        std.sys.IoError {kind:.NotFound,..} => return true,
+        _ => ?
+    }
+    // A zero-length regular file can be repaired after a truncation.
+    if !(old.kind is .File) || old.nlink != 1 || old.len > MAX_CACHED_OBJECT { return false }
+    let scan = dir.open_dir_at_nofollow(".") catch { e => fail std.sys.io_of(e.code,id) }
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    while cursor.read_chunk(scan,mut buf,32_768) catch { e => fail std.sys.io_of(e.code,id) } {
+        if cursor.chunk_has_name(buf,id) { return true }
+    }
+    false
+}
+
+priv fn cache_read(dir:std.os.DirFd, id:str, length:u64) -> Vec<u8>
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(id,flags,0) catch { e => fail std.sys.io_of(e.code,id) }
     defer std.sys.Fs.close_quiet(move fd)
     let info = std.sys.Fs.stat_fd(fd)?
     if !cache_file(info) || (length != 0 && info.len != length) {
-        fail std.sys.io(.Invalid,path)
+        fail std.sys.io(.Invalid,id)
     }
-    std.sys.Fs.read_exact_at(fd,0,info.len)?
+    let bytes = std.sys.Fs.read_exact_at(fd,0,info.len)?
+    if digest(bytes) != id { fail std.sys.io(.Invalid,id) }
+    bytes
 }
 
 // A concurrent unlink, a corrupt entry or a cache I/O error is a miss.
-// Nothing read from the cache is trusted until its digest matches.
-priv fn cached(dir:str, id:str, length:u64) -> Option<Vec<u8>> needs {std.sys.Fs} {
+priv fn cached(cache:str, id:str, length:u64) -> Option<Vec<u8>> needs {std.sys.Fs,std.os.Libc} {
+    if !cache_leaf(id) { return .None }
+    let .Ok((dir,_)) = try open_cache(cache,false) else { return .None }
+    defer std.os.DirFd.close_quiet(move dir)
     let .Ok(bytes) = try cache_read(dir,id,length) else { return .None }
-    if digest(bytes) != id { return .None }
     .Some(move bytes)
 }
 
@@ -48,37 +107,17 @@ priv struct CacheUsage {
     protected: u64 = 0
 }
 
-// Anchor all mutations beneath the open, locked directory, even if its
-// pathname is subsequently renamed or replaced. Fail closed without procfs.
-priv fn pinned_cache(fd:std.os.Fd) -> (str,bool) needs {std.sys.Fs} fails {std.sys.IoError} {
-    let st = std.sys.Fs.stat_fd(fd)?
-    let dir = "/proc/self/fd/${fd.borrow().raw_fd()}/."
-    if !(st.kind is .Dir) || (st.mode.to_u64() & 63) != 0 || st.file_id().is_none() ||
-       std.sys.Fs.lstat(dir)?.file_id() != st.file_id() {
-        fail std.sys.io(.Invalid,"private cache")
-    }
-    let contended = false
-    std.sys.Fs.lock(fd,.ExclusiveNonBlocking) catch {
-        std.sys.IoError {kind:.WouldBlock,..} => {
-            contended = true
-            std.sys.Fs.lock(fd,.Exclusive)?
-        },
-        _ => ?
-    }
-    (dir,contended)
-}
-
 // Caller holds the directory lock. Exclude the replacement target from
 // admission accounting. Never unlink an unverified object, even with limit 0.
-priv fn measure_cache(dir:str, limit:Option<u64>, replacing:str) -> CacheUsage
-    needs {std.sys.Fs} fails {std.sys.IoError} {
+priv fn measure_cache(dir:std.os.DirFd, limit:Option<u64>, replacing:str) -> CacheUsage
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
     let files:Vec<CacheEntry> = []
     let total = CacheUsage {}
-    let listing = std.sys.Fs.list_lossless(dir)?
-    for item in listing.entries {
+    let listing = dir.list_dir() catch { e => fail std.sys.io_of(e.code,"private cache") }
+    for item in listing {
         let id = item.name
-        if id.len() != 64 || !std.enc.is_lower_hex(id) || id == replacing { continue }
-        let info = std.sys.Fs.lstat(std.path.join(dir,id)) catch {
+        if !cache_leaf(id) || id == replacing { continue }
+        let info = cache_info(dir,id) catch {
             std.sys.IoError {kind:.NotFound,..} => continue,
             _ => ?
         }
@@ -101,12 +140,11 @@ priv fn measure_cache(dir:str, limit:Option<u64>, replacing:str) -> CacheUsage
     }
     for file in files {
         if total.bytes <= goal { break }
-        let path = std.path.join(dir,file.id)
-        if cached(dir,file.id,file.info.len).is_none() || std.sys.Fs.lstat(path)? != file.info {
+        if (try cache_read(dir,file.id,file.info.len)).is_err() || cache_info(dir,file.id)? != file.info {
             total.protected += 1
             continue
         }
-        std.sys.Fs.remove(path)?
+        dir.unlink_at(file.id,0) catch { e => fail std.sys.io_of(e.code,file.id) }
         total.bytes -= file.info.len
         total.objects -= 1
         total.evicted += 1
@@ -116,15 +154,14 @@ priv fn measure_cache(dir:str, limit:Option<u64>, replacing:str) -> CacheUsage
 }
 
 priv fn trim_cache(cache:str, limit:Option<u64>) -> CacheUsage
-    needs {std.sys.Fs} fails {std.sys.IoError} {
-    let fd = std.sys.Fs.open(cache,.ReadNonBlockNoFollow)?
-    defer std.sys.Fs.close_quiet(move fd)
-    let (dir,_) = pinned_cache(fd)?
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    let (dir,_) = open_cache(cache,true)?
+    defer std.os.DirFd.close_quiet(move dir)
     measure_cache(dir,limit,"")?
 }
 
 priv fn cache_report(cache:str, limit:Option<u64>)
-    needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,format.Invalid} {
+    needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {std.sys.IoError,format.Invalid} {
     if cache.is_empty() { fail bad("cache requires --cache or DRIFT_CACHE") }
     let t = trim_cache(cache,limit)?
     let cap = if limit is .Some(n) { "$n" } else { "null" }
@@ -132,24 +169,46 @@ priv fn cache_report(cache:str, limit:Option<u64>)
     output("{\"objects\":${t.objects},\"bytes\":${t.bytes},\"evicted\":${t.evicted},\"evicted_bytes\":${t.evicted_bytes},\"protected\":${t.protected},\"limit\":$cap,\"within_limit\":$ok}")?
 }
 
-priv fn cache_install(cache:str, id:str, bytes:[u8], budget:Option<u64>, mut room:CacheAllowance)
-    needs {std.sys.Fs} fails {std.sys.IoError} {
-    if bytes.len() > (budget ?? std.u64.MAX) { return }
-    let fd = std.sys.Fs.open(cache,.ReadNonBlockNoFollow)?
-    defer std.sys.Fs.close_quiet(move fd)
-    let (dir,contended) = pinned_cache(fd)?
-    let path = std.path.join(dir,id)
-    // A file truncated to zero is a repairable cache miss. Never replace
-    // symlinks, hard links, special files, or out-of-format oversized files.
-    let install = try {
-        let old = std.sys.Fs.lstat(path)?
-        old.kind is .File && old.nlink == 1 && old.len <= MAX_CACHED_OBJECT
-    } catch {
-        std.sys.IoError {kind:.NotFound,..} => true,
-        _ => ?
+// Match AtomicFile's exclusive sibling creation, retry count, and close
+// before rename. Only a temporary name we successfully created is removed.
+priv fn publish_cached(dir:std.os.DirFd, id:str, bytes:[u8])
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    let (pid,seed) = std.sys.Fs.temp_seed(id)
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC |
+                std.os.O_NONBLOCK | std.os.o_nofollow()
+    for i in 0..64 {
+        let tmp = std.os.temp_name("",id,pid,std.u64.wrapping_add(seed,i))
+        let fd = dir.open_at_bytes(tmp,flags,384) catch {
+            std.os.Errno {code} if code == std.os.EEXIST => continue,
+            e => fail std.sys.io_of(e.code,id)
+        }
+        errdefer { let _ = try dir.unlink_at(tmp,0) }
+        std.sys.Fs.write_all(fd,bytes) catch {
+            e => {
+                std.sys.Fs.close_quiet(move fd)
+                fail e
+            }
+        }
+        std.sys.Fs.close(move fd)?
+        dir.rename_at_bytes(tmp,dir,id) catch { e => fail std.sys.io_of(e.code,id) }
+        return
     }
-    if !install { return }
-    let before = std.sys.Fs.stat_fd(fd)?
+    fail std.sys.io(.Exists,id)
+}
+
+priv fn cache_install(cache:str, id:str, bytes:[u8], budget:Option<u64>, mut room:CacheAllowance)
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    if bytes.len() > (budget ?? std.u64.MAX) { return }
+    if !cache_leaf(id) { fail std.sys.io(.Invalid,"cache digest") }
+    let (dir,contended) = open_cache(cache,true)?
+    defer std.os.DirFd.close_quiet(move dir)
+    install_locked(dir,contended,id,bytes,budget,mut room)?
+}
+
+priv fn install_locked(dir:std.os.DirFd, contended:bool, id:str, bytes:[u8], budget:Option<u64>,
+                       mut room:CacheAllowance) needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    if !can_install(dir,id)? { return }
+    let before = cache_info(dir,".")?
     if budget is .Some(cap) {
         if contended || room.stamp != .Some(before) || room.remaining < bytes.len() {
             room.stamp = .None
@@ -160,16 +219,9 @@ priv fn cache_install(cache:str, id:str, bytes:[u8], budget:Option<u64>, mut roo
         }
         room.remaining -= bytes.len()
     }
-    let staged = std.sys.AtomicFile.create(path,384)?
-    staged.write_all(bytes) catch {
-        e => {
-            std.sys.AtomicFile.abort(move staged)
-            fail e
-        }
-    }
-    std.sys.AtomicFile.commit(move staged)?
+    publish_cached(dir,id,bytes)?
     if !budget.is_none() {
-        let after = std.sys.Fs.stat_fd(fd)?
+        let after = cache_info(dir,".")?
         // Coarse or backward timestamps cannot support the fast path.
         if after.changed.ns > before.changed.ns && after.modified.ns > before.modified.ns {
             room.stamp = .Some(after)

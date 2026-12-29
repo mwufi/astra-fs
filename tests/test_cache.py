@@ -4,6 +4,8 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import resource
+import signal
 import struct
 import subprocess
 import tempfile
@@ -196,6 +198,42 @@ class CacheTests(unittest.TestCase):
             obj.truncate(1 << 33)
         self.cli("index", self.base)
         self.assertEqual(commit.stat().st_size, 1 << 33)
+
+    def test_repair_preserves_foreign_spelling_and_counts_other_objects(self):
+        self.cli("prefetch", self.base, "--metadata")
+        data = self.files["h000"]
+        foreign = self.ns / digest(data).upper()
+        foreign.write_bytes(b"leave")
+        self.assertEqual(self.cli("cat", self.base, "h000"), data)
+        self.assertEqual(foreign.read_bytes(), b"leave")
+        foreign.unlink()
+        entry = self.ns / digest(data)
+        entry.write_bytes(b"")
+        env = dict(self.env, DRIFT_CACHE_BYTES=str(len(data)))
+        self.assertEqual(self.cli("cat", self.base, "h000", env=env), data)
+        self.assertEqual(entry.read_bytes(), data)
+        self.assertEqual(self.usage()["bytes"], len(data))
+
+    def test_partial_staging_write_keeps_old_entry_and_recovers(self):
+        self.cli("prefetch", self.base, "--metadata")
+        data = self.files["h001"]
+        entry = self.ns / digest(data)
+        entry.write_bytes(b"?" * len(data))
+        before = set(self.ns.iterdir())
+
+        def limit_child():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (256, 256))
+
+        result = subprocess.run(
+            [BINARY, "cat", self.base, "h001"],
+            env=self.env, preexec_fn=limit_child, capture_output=True, timeout=10, check=True,
+        )
+        self.assertEqual(result.stdout, data)
+        self.assertEqual(entry.read_bytes(), b"?" * len(data))
+        self.assertEqual(set(self.ns.iterdir()), before)
+        self.assertEqual(self.cli("cat", self.base, "h001"), data)
+        self.assertEqual(entry.read_bytes(), data)
 
     def test_racing_readers_and_trimmers(self):
         env = dict(self.env, DRIFT_CACHE_BYTES="20000")

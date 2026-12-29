@@ -58,7 +58,7 @@ pub fn Packer.add(mut p: Packer, mut s: Session, bytes: [u8]) -> format.Locator 
     loc
 }
 
-pub fn Packer.finish(mut p: Packer, mut s: Session, mut rows: Vec<format.Entry>) needs { std.sys.Fs, std.sys.Process }
+pub fn Packer.finish(mut p: Packer, mut s: Session, mut rows: Vec<format.Entry>) needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     // Reusing a parent locator must never acknowledge fresh input whose
     // matching bytes have disappeared. Group spans so we read each pack once.
@@ -167,7 +167,7 @@ priv fn inventory(root: str, mut files:Map<str,std.sys.Stat>) -> Vec<format.Entr
     order(rows)
 }
 
-pub fn Session.start(mut s: Session, branch: str, base: str) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process }
+pub fn Session.start(mut s: Session, branch: str, base: str) -> Vec<format.Entry> needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     if s.head(branch)? != base { fail store.Problem {reason: "conflict"} }
     if base.is_empty() { return [] }
@@ -237,7 +237,7 @@ priv fn check_writable(rows:[format.Entry]) fails {format.Invalid} {
 }
 
 pub fn Session.save(mut s: Session, branch: str, base: str, second: str,
-    message:str, rows:[format.Entry]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    message:str, rows:[format.Entry]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     check_writable(rows)?
     let known: Set<str> = Set.new()
@@ -249,7 +249,7 @@ pub fn Session.save(mut s: Session, branch: str, base: str, second: str,
     s.publish(branch, base, second, message, move pages)?
 }
 
-pub fn Session.push_tree(mut s: Session, branch: str, base: str, source: str, message: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+pub fn Session.push_tree(mut s: Session, branch: str, base: str, source: str, message: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let root = std.sys.Fs.resolve(source)?
     if !s.root.starts_with("s3://") {
@@ -280,7 +280,7 @@ priv fn overlaps(a: str, b: str) -> bool {
 }
 
 // Single-file replacement only opens the containing metadata page.
-pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, source:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, source:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(base)?
     if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
@@ -305,7 +305,7 @@ pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, sourc
     s.publish(branch,base,"","replace $path",move pages)?
 }
 
-pub fn Session.seal(mut s:Session, branch:str, spool:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+pub fn Session.seal(mut s:Session, branch:str, spool:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let dir = std.sys.Fs.lstat(spool)?
     if !(dir.kind is .Dir) || (dir.mode.to_u64() & 63) != 0 { fail bad("expected a private spool") }

@@ -19,7 +19,7 @@ test "reader limits both tiny tails and multi-frame chunks and refreshes a hit" 
 }
 
 test "a verified frame and a patch locator share bytes only at the same digest and length" {
-    provide {std.sys.Host} {
+    provide {std.sys.Host,std.os.Libc} {
         let tmp = std.r#test.TempDir.with_prefix("drift-reader")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let root = tmp.join("objects")?

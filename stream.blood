@@ -16,7 +16,7 @@ priv fn announce(id:str, rows:[format.Entry]) needs {std.sys.Stdio}
 }
 
 pub fn Session.serve(mut s: Session, id:str, prefetch:bool)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let commit = s.commit(id)?
     let rows = s.tree(commit)?

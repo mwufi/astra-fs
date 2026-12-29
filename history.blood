@@ -69,7 +69,7 @@ priv fn combine(base:Tree, left:Tree, right:Tree) -> Composition {
     result
 }
 
-pub fn Session.read_tree(mut s:Session, id:str) -> Tree needs { std.sys.Fs, std.sys.Process }
+pub fn Session.read_tree(mut s:Session, id:str) -> Tree needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let c = s.commit(id)?
     Tree.new(s.tree(c)?)
@@ -81,7 +81,7 @@ priv struct Change {
     path:str
 }
 
-pub fn Session.diff(mut s:Session, first:str, other:str, json:bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+pub fn Session.diff(mut s:Session, first:str, other:str, json:bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let second = s.resolve(other)?
     let a = s.read_tree(first)?
@@ -103,7 +103,7 @@ priv fn diff_entries(a:Tree, b:Tree) -> Vec<Change> {
 
 // Find the unique maximal common ancestor, also for prior merges. Refuse
 // criss-cross histories with more than one possible merge base.
-pub fn Session.ancestors(mut s:Session, tip:str, mut graph:Map<str,Vec<str>>) -> Set<str> needs { std.sys.Fs, std.sys.Process }
+pub fn Session.ancestors(mut s:Session, tip:str, mut graph:Map<str,Vec<str>>) -> Set<str> needs { std.sys.Fs, std.sys.Process, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     let seen:Set<str> = Set.new()
     let todo:Vec<str> = [tip.clone()]
@@ -145,7 +145,7 @@ priv fn within_scope(path:str, allowed:[str]) -> bool {
     false
 }
 
-pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool, allowed:[str]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool, allowed:[str]) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(base)?
     let plan = MergePlan {base:base.clone(),incoming:""}
@@ -197,7 +197,7 @@ pub fn Session.merge(mut s:Session, branch:str, base:str, other:str, dry:bool, a
 }
 
 priv fn Session.review(mut s:Session, old:Tree,left_tree:Tree,right_tree:Tree,allowed:[str],mut plan:MergePlan,dry:bool)
-    -> Vec<format.Entry> needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    -> Vec<format.Entry> needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     // Review the complete proposal relative to its merge base. Do not
     // silently omit changes while recording the full incoming ancestry.
@@ -243,7 +243,7 @@ priv fn Session.review(mut s:Session, old:Tree,left_tree:Tree,right_tree:Tree,al
 // A fan-out starts at one pinned commit. Each candidate must be one direct
 // child so the common ancestor is known without scanning history per merge.
 pub fn Session.integrate(mut s:Session, branch:str, base:str, file:str, dry:bool) -> str
-    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Random,std.sys.Stdio}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Clock,std.sys.Random,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     let items = format.decode_integration(std.sys.Fs.read_regular_bounded_nofollow(file,1_048_576)?)?
     let plan = MergePlan {base:base.clone(),ancestor:base.clone(),incoming:""}

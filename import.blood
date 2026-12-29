@@ -10,7 +10,7 @@ priv struct ImportWindow {
 }
 
 priv fn Session.import_window(mut s: Session, c: format.Commit, path: str)
-    -> ImportWindow needs {std.sys.Fs, std.sys.Process, std.sys.Clock}
+    -> ImportWindow needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
     let first: u64 = 0
     let rows = s.load_page(c, first)?

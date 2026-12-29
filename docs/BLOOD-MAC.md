@@ -96,6 +96,19 @@ a 4,095-byte symlink target. A direct symlink creation on the same volume
 accepted 1,023 bytes and failed with `ENAMETOOLONG` at 1,024. A 4,095-byte
 input path with 64 components worked on both platforms.
 
+## Portable disk cache
+
+The [cache](CACHE.md) keeps the directory lock and uses the open descriptor
+for verification, eviction, staging and atomic rename. The cache port on
+`2bc65c5` passed all 44 native Blood tests, 11 cache CLI tests and eight
+portable checkout tests on macOS 27.3.1 arm64 and Linux. On both platforms,
+after prefetching a single-file snapshot and moving the store aside, a pinned
+`cat` returned the original bytes with three cache hits and zero GETs.
+`cache --limit 0` then removed all three objects.
+
+The Mac probe's cache and deep checkout checks passed. The branch case
+check still reported aliasing on the tested volume.
+
 ## Initial filesystem results at `b22cbd2`
 
 These measurements predate the batch edit fix. All 24 original Blood tests passed.
@@ -104,7 +117,7 @@ These measurements predate the batch edit fix. All 24 original Blood tests passe
 | --- | --- | --- |
 | Branch case | After creating `main`, `head MAIN` returned its ID on this case-insensitive volume. | [Local refs](../store/store.blood) map branch names directly to filenames. Names differing only by case cannot be independent here. |
 | Batch edits | A valid [`apply`](../apply.blood) replacement failed opening `/proc/self/fd/3/ops.json`. The head stayed unchanged. | Both manifest and source traversal require Linux procfs. The demo uses `replace`, which works independently. |
-| Disk cache | `prefetch` succeeded. A pinned `cat` returned the correct bytes with three origin GETs and zero cache hits. `cache` failed at `/proc/self/fd/3/.`. | [Cache admission and trimming](../cache.blood) pin the directory via procfs. [Admission errors](../objects.blood) disable caching for that session. Leave disk caching off. |
+| Disk cache | `prefetch` succeeded. A pinned `cat` returned the correct bytes with three origin GETs and zero cache hits. `cache` failed at `/proc/self/fd/3/.`. | The original cache depended on procfs. The [portable cache](#portable-disk-cache) resolves this limitation. |
 | Deep checkout | Four 225-byte components fit under a short source prefix. A longer destination produced `File name too long` and left no checkout. | `getconf PATH_MAX /private/tmp` reported 1024. [Checkout](../read.blood) splits only above 4095 bytes and then uses procfs. Count the destination prefix too. |
 
 Separate local runs with Python 3.12.8 and `DRIFT_BIN` pointing to the native
