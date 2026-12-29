@@ -104,7 +104,7 @@ def synthetic(binary, home, sources, delay):
         packer = Packer({}, repo.io.put)
         base = repo.snapshot()
         entries = base.entries.copy()
-        for name, source in zip(FILES, sources):
+        for name, source in (sources.items() if isinstance(sources, dict) else zip(FILES, sources)):
             chunks = [packer.add(source[i:i + 4 * MIB]) for i in range(0, len(source), 4 * MIB)]
             entries[name] = dict(kind="file", mode=0o600, mtime=0, size=len(source), chunks=chunks)
         packer.flush()
@@ -124,7 +124,7 @@ def synthetic(binary, home, sources, delay):
 
 
 @contextlib.contextmanager
-def drive(fs):
+def mounted_path(fs):
     # A failed eject must never turn automatic temporary directory removal
     # into a traversal of a mounted volume.
     root = Path(tempfile.mkdtemp(prefix="astra-editor-drive-", dir="/private/tmp"))
@@ -133,6 +133,17 @@ def drive(fs):
     volume = nfs.Volume(fs, writable=True)
     try:
         volume.mount(point)
+        yield point
+    finally:
+        volume.close()
+        if nfs._mountinfo(point) is None:
+            point.rmdir()
+            root.rmdir()
+
+
+@contextlib.contextmanager
+def drive(fs):
+    with mounted_path(fs) as point:
         with contextlib.ExitStack() as stack:
             readers = []
             for name in FILES:
@@ -140,11 +151,6 @@ def drive(fs):
                 stack.callback(os.close, fd)
                 readers.append(lambda start, count, fd=fd: os.pread(fd, count, start))
             yield readers
-    finally:
-        volume.close()
-        if nfs._mountinfo(point) is None:
-            point.rmdir()
-            root.rmdir()
 
 
 def interleaved_reads(trace, readers, sources):
