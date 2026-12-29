@@ -1,5 +1,6 @@
-"""Exercise pinned Linux reads over a stub HTTP connection, without a mount."""
+"""Pinned reads without FUSE. Set DRIFT_BIN to include the native loopback gateway."""
 
+from contextlib import closing
 import hashlib
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "tests")]
 import astra_mount as live
 import labs_monorepo
 from bridges.cloud.origin import content_id
@@ -107,6 +108,71 @@ class Preload(unittest.TestCase):
         self.assertEqual(pages.cache, {})
         with self.assertRaises(TypeError):
             fs.pages.files[".gitignore"] = b"changed"
+
+    @unittest.skipUnless(os.getenv("DRIFT_BIN"), "requires native DRIFT_BIN")
+    def test_native_gateway_preload_survives_branch_movement(self):
+        from test_gateway_small import SmallGateway
+
+        binary = Path(os.environ["DRIFT_BIN"]).resolve(strict=True)
+        lab = SmallGateway()
+        self.addCleanup(lab.doCleanups)
+        lab.setUp()
+        source = lab.root / "source"
+        files = {"work/" + name: data for name, data in labs_monorepo.fixture().items()}
+        for name, data in files.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        (source / "work/link").symlink_to(".gitignore")
+        large = bytes(16384) + b"!"
+        (source / "work/large").write_bytes(large)
+
+        def publish(base):
+            return labs_monorepo.run(labs_monorepo.environment(lab.root), binary, "--store",
+                                     lab.root / "store", "push", source, "--base", base).strip()
+
+        def reader(pin, folder):
+            url = f"http://127.0.0.1:{lab.server.server_port}"
+            api = live.PreloadGateway(url, lab.root / "tokens/viewer.token")
+            return closing(live.FileSystem(api, pin, lab.root / folder, writable=False))
+
+        pin = publish(lab.base.id)
+        with lab.serve(enabled=False), reader(pin, "disabled") as fs:
+            with self.assertRaisesRegex(live.astra.Error, "batch-small"):
+                fs.api.preload(fs)
+            self.assertNotIn("small_batches", fs.api.json("meter"))
+
+        with lab.serve(enabled=True), reader(pin, "old") as fs:
+            # Move main between tree discovery and POST. Neither the batch nor
+            # a subsequent ordinary range may resolve against the new head.
+            (source / "work/.gitignore").write_bytes(b"obj/\n")
+            (source / "work/large").unlink()
+            changed = publish(pin)
+            self.assertEqual(fs.api.head("main"), changed)
+            pages = fs.pages
+            fs.api.preload(fs)
+            total = sum(map(len, files.values()))
+            meter = fs.api.json("meter")
+            self.assertEqual((meter["small_batches"], meter["small_files"], meter["file_bytes"]),
+                             (1, len(files), total))
+            self.assertEqual(meter["ranges"], 0)
+            self.assertEqual(fs.status()["received"], total)
+            self.assertEqual(fs.readlink(fs.paths["work/link"]), ".gitignore")
+            for name, data in files.items():
+                self.assertEqual(fs.read(fs.paths[name], 0, live.PAGE), data)
+                self.assertEqual(fs.read(fs.paths[name], 1, 2), data[1:3])
+            self.assertEqual(pages.cache, {})
+            self.assertEqual(fs.api.json("meter"), meter)
+            for _ in range(2):
+                self.assertEqual(fs.read(fs.paths["work/large"], 16384, 1), b"!")
+            meter = fs.api.json("meter")
+            self.assertEqual((meter["ranges"], meter["file_bytes"]), (1, total + len(large)))
+            self.assertEqual(fs.status()["received"], meter["file_bytes"])
+            with reader(changed, "new") as peer:
+                peer.api.preload(peer)
+                self.assertEqual(peer.read(peer.paths["work/.gitignore"], 0, 5), b"obj/\n")
+                self.assertEqual(fs.read(fs.paths["work/.gitignore"], 0, 5), b"out/\n")
+                self.assertEqual(peer.api.json("meter")["small_batches"], 2)
 
     def test_only_exact_pin_and_eligible_files_bypass_pages(self):
         files = {"one": b"012345", "empty": b"", "big": bytes(16385), "._ignored": b"omit"}
