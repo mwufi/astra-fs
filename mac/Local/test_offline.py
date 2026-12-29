@@ -127,7 +127,7 @@ class Offline(unittest.TestCase):
         staged.write_bytes(b"small edit")
         staged.replace(note)
         previous = Staging.append
-        changed = False
+        changed = 0
 
         with render.open("xb", buffering=0) as writer:
             writer.seek(size - 4)
@@ -137,9 +137,9 @@ class Offline(unittest.TestCase):
             def change_after_first_block(store, actor, key, offset, payload, digest):
                 nonlocal changed
                 reply = previous(store, actor, key, offset, payload, digest)
-                if not changed and len(payload) == BLOCK:
-                    changed = True
-                    os.pwrite(writer.fileno(), b"x", size - 1)
+                if len(payload) == BLOCK and offset == 0:
+                    changed += 1
+                    os.pwrite(writer.fileno(), bytes([changed]), size - 1)
                     os.fsync(writer.fileno())
                 return reply
 
@@ -147,7 +147,7 @@ class Offline(unittest.TestCase):
                 commit=base
             ) as proc:
                 retry = self.wait(proc, "retrying")
-                self.assertTrue(changed)
+                self.assertGreaterEqual(changed, 4)
                 self.assertNotEqual(retry["commit"], base)
                 self.assertEqual(retry["commit"], self.api.head("shots"))
                 result = io.BytesIO()
