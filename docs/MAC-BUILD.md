@@ -2,6 +2,8 @@
 
 Astra FS 0.6.0 targets macOS 14 and later. The full build includes the desktop app, a private local workspace with a sample movie and a live Finder drive. Cloud storage requires a [separate gateway](GATEWAY.md) and a workspace credential.
 
+To test the standalone `drift` engine on Apple Silicon, see the [native Blood build and filesystem checks](BLOOD-MAC.md). The desktop installer does not include this CLI.
+
 ## Build a local installer
 
 Use a trusted checkout on a Mac with Xcode selected, the macOS SDK and a Swift 6 toolchain. The GUI uses Swift 5 language mode. The Finder helper uses Swift 6.
