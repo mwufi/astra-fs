@@ -1,0 +1,46 @@
+{
+  "arch": "arm64",
+  "macos": "27.3.1",
+  "drift": "Astra FS 0.7.0 (drift, storage v1)",
+  "binary_sha256": "c37b15a0c49712ac7304112205c8786e6e26334a11265e28e27ec817616ec4fb",
+  "paths": [
+    "kit/beacon.blend",
+    "sets/headland.blend",
+    "shots/inlet.blend"
+  ],
+  "omitted": "sets/offshore.blend",
+  "omitted_bytes": 738463,
+  "stale_exit": 3,
+  "blender": "5.3.0",
+  "main": {
+    "pin": "bd522a25bf481c243c4bd0a6f54198d6f054e630a98390769a41212c781e4219",
+    "full": {
+      "get_bytes": 1062768,
+      "gets": 3
+    },
+    "sparse": {
+      "get_bytes": 324305,
+      "gets": 4
+    },
+    "saved_bytes": 738463,
+    "selected_file_bytes": 323344,
+    "matched_pixels": 49152,
+    "rgb_sha256": "62c60f783633d109a9fca03645d78f8e5d7d48074c44fd5572f87c1b3801458f"
+  },
+  "tower": {
+    "pin": "343c9549a805913352e3d0b2f48d92f674609223bd80e9a70120f1c1ee263717",
+    "full": {
+      "get_bytes": 1164810,
+      "gets": 4
+    },
+    "sparse": {
+      "get_bytes": 324940,
+      "gets": 5
+    },
+    "saved_bytes": 839870,
+    "selected_file_bytes": 323892,
+    "matched_pixels": 49152,
+    "rgb_sha256": "1b07b59f456997c91425ed69a9be7bd3a479d618e1ad0a3e9d8ec787029bada7"
+  },
+  "changed_pixels": 6364
+}
