@@ -158,7 +158,7 @@ class FileSystem:
         self.closed = False
         self.changed = threading.Event()
         self.delay = delay
-        self.pages = Pages(api)
+        self.pages = Pages(api, small_ranges=access.get("small_ranges") is True)
         self.upload_pages = Pages(self.remote, 8 << 20)
         self.writing = None
         self.conflicts = 0

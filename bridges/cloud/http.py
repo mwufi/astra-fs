@@ -299,6 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                         "expires": actor.expires_at,
                         "max_upload": stages.max_file,
                         "patch_max": PATCH_MAX,
+                        "small_ranges": True,
                     }
                 )
             if route == "/v1/branches" and not params:

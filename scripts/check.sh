@@ -16,6 +16,7 @@ python3 tests/compat.py
 python3 tests/test_agents.py
 python3 tests/test_astra_auth.py
 python3 tests/test_astra_gateway.py
+python3 -IB tests/test_gateway_ranges.py
 python3 -IB tests/test_patch_edges.py
 python3 -IB tests/test_patch_native.py
 python3 -IB tests/test_patch_ranges.py

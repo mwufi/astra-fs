@@ -139,35 +139,83 @@ def _page_ranges(db, edit):
 class Pages:
     """A bounded read-through cache for immutable ranges. One caller per instance."""
 
-    def __init__(self, api, budget=32 << 20):
+    @dataclass(frozen=True)
+    class _Probe:
+        start: int
+        data: bytes
+
+    def __init__(self, api, budget=32 << 20, *, small_ranges=False):
         self.api = api
         self.limit = max(1, budget // PAGE)
         self.cache = OrderedDict()
         self.received = 0
+        self.small_ranges = small_ranges
+        self._dense = None
 
     def cached(self, pin, path, start):
-        return self.cache.get((pin, path, start))
+        # Patch generation requires a complete page starting at this offset.
+        page = self.cache.get((pin, path, start))
+        return page if isinstance(page, bytes) else None
+
+    def _fetch(self, pin, path, size, start, end):
+        out = io.BytesIO()
+        self.api.read(pin, path, out, size, start, end - start)
+        data = out.getvalue()
+        if len(data) != end - start or not data:
+            raise OSError(errno.EIO, "Incomplete pinned range")
+        self.received += len(data)
+        return data
 
     def part(self, pin, path, size, start, end):
+        if not 0 <= start <= end <= size:
+            raise OSError(errno.EINVAL, "Invalid pinned range")
+        # A scattered seek gets one small verified range. A second miss in
+        # the page promotes it. Keep the first page for scans from byte zero.
+        # Full-page hits favor a full next miss. A probe takes one LRU slot.
+        if self.small_ranges and size > PAGE and start and 0 < end - start <= PAGE // 8:
+            first = start - start % PAGE
+            if end <= first + PAGE:
+                key = pin, path, first
+                page = self.cache.get(key)
+                if page is None:
+                    dense, self._dense = self._dense, None
+                    if dense != (pin, path):
+                        data = self._fetch(pin, path, size, start, end)
+                        self.cache[key] = self._Probe(start, data)
+                        if len(self.cache) > self.limit:
+                            self.cache.popitem(last=False)
+                        return data
+                elif isinstance(page, bytes):
+                    self._dense = pin, path
+                    self.cache.move_to_end(key)
+                    return page[start - first : end - first]
+                elif page.start <= start and end <= page.start + len(page.data):
+                    self.cache.move_to_end(key)
+                    return page.data[start - page.start : end - page.start]
+                else:
+                    self._dense = pin, path
+
         result = bytearray()
         while start < end:
             first = start - start % PAGE
             key = pin, path, first
-            if key not in self.cache:
+            if self.cached(pin, path, first) is None:
                 # Coalesce adjacent holes only within the actual demand.
-                limit = min(size, first + 8 * PAGE, ((end + PAGE - 1) // PAGE) * PAGE)
+                limit = min(size, first + min(8, self.limit) * PAGE,
+                            ((end + PAGE - 1) // PAGE) * PAGE)
                 for p in range(first + PAGE, limit, PAGE):
-                    if (pin, path, p) in self.cache:
+                    if self.cached(pin, path, p) is not None:
                         limit = p
                         break
-                out = io.BytesIO()
-                self.api.read(pin, path, out, size, first, limit - first)
-                data = out.getvalue()
-                if len(data) != limit - first or not data:
-                    raise OSError(errno.EIO, "Incomplete pinned range")
-                self.received += len(data)
+                # Complete a sequential prefix without retransmitting it.
+                # For a probe in the middle, prefer one contiguous request.
+                prior = self.cache.get(key)
+                data = prior.data if isinstance(prior, self._Probe) and prior.start == first else b""
+                if first + len(data) < limit:
+                    data += self._fetch(pin, path, size, first + len(data), limit)
                 for pos in range(first, limit, PAGE):
                     self.cache[pin, path, pos] = data[pos - first : pos - first + PAGE]
+                    self.cache.move_to_end((pin, path, pos))
             page = self.cache[key]
             self.cache.move_to_end(key)
             while len(self.cache) > self.limit:
