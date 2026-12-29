@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">Synchronous publication on Boat</title>
+<desc id="caption">Median and p95 latency in milliseconds from one write through publication and syncfs. Includes a separate replay of Astra gateway calls.</desc>
+<rect width="1152" height="800" rx="20" fill="#fbfbfd"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" fill="#1a2030" font-size="33" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">One write, one publication, one disk barrier</text>
+<text x="1114" y="48" fill="#4a5063" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">Lower is faster</text>
+<text x="36" y="83" fill="#50566d" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Milliseconds per operation   /   32 writes per size   /   one Boat VM   /   local object stores</text>
+<path d="M36 102H1116" stroke="#d6d9e3"/>
+<text x="36" y="137" fill="#1a2030" font-size="16" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Engine</text>
+<text x="314" y="137" fill="#1a2030" font-size="16" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Median time to completion</text>
+<text x="752" y="137" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Median</text>
+<text x="850" y="137" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">p95</text>
+<text x="992" y="137" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Local fsync</text>
+<text x="1110" y="137" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Publish</text>
+<text x="36" y="170" fill="#525873" font-size="16" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB</text>
+<text x="36" y="204" fill="#687893" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra before</text>
+<text x="179" y="204" fill="#687893" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">25aa1a1</text>
+<rect x="314" y="187" width="276.86" height="17" rx="3" fill="#687893"/>
+<text x="752" y="204" fill="#687893" font-size="19" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">28.72</text>
+<text x="850" y="204" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">37.69</text>
+<text x="992" y="204" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">2.069</text>
+<text x="1110" y="204" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">24.409</text>
+<text x="36" y="243" fill="#5432b8" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra after</text>
+<text x="179" y="243" fill="#5432b8" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">54f042e</text>
+<rect x="314" y="226" width="226.44" height="17" rx="3" fill="#5432b8"/>
+<text x="752" y="243" fill="#5432b8" font-size="19" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">23.49</text>
+<text x="850" y="243" fill="#5432b8" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">61.30</text>
+<text x="992" y="243" fill="#5432b8" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">1.921</text>
+<text x="1110" y="243" fill="#5432b8" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">20.061</text>
+<text x="36" y="282" fill="#006e61" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD</text>
+<text x="179" y="282" fill="#006e61" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">a73bbe5</text>
+<rect x="314" y="265" width="23.76" height="17" rx="3" fill="#006e61"/>
+<text x="752" y="282" fill="#006e61" font-size="19" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">2.46</text>
+<text x="850" y="282" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">3.09</text>
+<text x="992" y="282" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">–</text>
+<text x="1110" y="282" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">–</text>
+<text x="36" y="329" fill="#525873" font-size="16" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB</text>
+<text x="36" y="363" fill="#687893" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra before</text>
+<text x="179" y="363" fill="#687893" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">25aa1a1</text>
+<rect x="314" y="346" width="238.03" height="17" rx="3" fill="#687893"/>
+<text x="752" y="363" fill="#687893" font-size="19" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">24.70</text>
+<text x="850" y="363" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">35.53</text>
+<text x="992" y="363" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">1.980</text>
+<text x="1110" y="363" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">21.281</text>
+<text x="36" y="402" fill="#5432b8" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra after</text>
+<text x="179" y="402" fill="#5432b8" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">54f042e</text>
+<rect x="314" y="385" width="334.00" height="17" rx="3" fill="#5432b8"/>
+<text x="752" y="402" fill="#5432b8" font-size="19" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">34.65</text>
+<text x="850" y="402" fill="#5432b8" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">54.74</text>
+<text x="992" y="402" fill="#5432b8" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">2.618</text>
+<text x="1110" y="402" fill="#5432b8" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">29.076</text>
+<text x="36" y="441" fill="#006e61" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD</text>
+<text x="179" y="441" fill="#006e61" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">a73bbe5</text>
+<rect x="314" y="424" width="25.96" height="17" rx="3" fill="#006e61"/>
+<text x="752" y="441" fill="#006e61" font-size="19" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">2.69</text>
+<text x="850" y="441" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">47.79</text>
+<text x="992" y="441" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">–</text>
+<text x="1110" y="441" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">–</text>
+<text x="36" y="497" fill="#434962" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra’s local fsync and publisher are parts of the full time. Each column is summarized independently.</text>
+<path d="M36 521H1116" stroke="#d6d9e3"/>
+<text x="36" y="560" fill="#1a2030" font-size="24" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">Inside a 4 KiB publication</text>
+<text x="1110" y="560" fill="#50566d" font-size="16" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">Separate Astra replay  ·  median ms</text>
+<text x="428" y="602" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Head lookup</text>
+<text x="654" y="602" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Patch request</text>
+<text x="880" y="602" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Inside gateway patch</text>
+<text x="1106" y="602" fill="#1a2030" font-size="16" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Tree reload</text>
+<text x="36" y="641" fill="#687893" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra before</text>
+<text x="428" y="641" fill="#687893" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">1.073</text>
+<text x="654" y="641" fill="#687893" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">15.013</text>
+<text x="880" y="641" fill="#687893" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">13.896</text>
+<text x="1106" y="641" fill="#687893" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">5.381</text>
+<text x="36" y="679" fill="#5432b8" font-size="18" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra after</text>
+<text x="428" y="679" fill="#5432b8" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">1.075</text>
+<text x="654" y="679" fill="#5432b8" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">13.051</text>
+<text x="880" y="679" fill="#5432b8" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">11.896</text>
+<text x="1106" y="679" fill="#5432b8" font-size="18" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">5.089</text>
+<path d="M36 712H1116" stroke="#d6d9e3"/>
+<text x="36" y="744" fill="#434962" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Gateway work is included in the patch request. LSVD flushes a block image without a branch or file tree.</text>
+<text x="36" y="772" fill="#434962" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Each write was read back. A fresh process verified the full 64 MiB image after the last publication.</text>
+</g></svg>

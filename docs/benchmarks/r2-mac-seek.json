@@ -1,0 +1,41 @@
+{
+  "test": "Private Cloudflare R2, direct Blood publisher on Linux Boat, native Apple Silicon Blood gateway with AVFoundation playback",
+  "source_binary_commit": "dac16fa",
+  "reader_binary_commit": "2dbb974",
+  "media": "Tide",
+  "upload_seconds": 577.365,
+  "open_pack_bytes": 0,
+  "open_meta_bytes": 755094,
+  "size": 2154238612,
+  "sample": 145.84,
+  "keyframe_offset": 2151863691,
+  "r2": {
+    "cache_hits": 10,
+    "get_requests": 17,
+    "list_requests": 0,
+    "metadata_bytes": 755094,
+    "metadata_requests": 5,
+    "pack_bytes": 1572864,
+    "pack_requests": 12,
+    "range_requests": 12,
+    "received_bytes": 2327958
+  },
+  "player_received": 1441792,
+  "helper_file_bytes": 1441792,
+  "ranges": 3,
+  "whole_files": 0,
+  "wall_seconds": 2.089,
+  "ok": true,
+  "verified_frame": [
+    {
+      "name": "late",
+      "frame": 3646,
+      "max_rgb_error": 2
+    }
+  ],
+  "separate_cloud_recovery": {
+    "verified_bytes": 2154238612,
+    "source_matches_restore": true,
+    "elapsed": 564.319
+  }
+}

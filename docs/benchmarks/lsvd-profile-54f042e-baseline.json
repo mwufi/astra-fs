@@ -1,0 +1,108 @@
+{
+  "first_4096": {
+    "exclusive_ns": {
+      "other": 41575165,
+      "client_http": 699730510
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_4096": {
+    "exclusive_ns": {
+      "other": 776613
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "first_16384": {
+    "exclusive_ns": {
+      "other": 44706068,
+      "client_http": 662584914
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_16384": {
+    "exclusive_ns": {
+      "other": 1024387
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096": {
+    "exclusive_ns": {
+      "other": 891815
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096_flush": {
+    "exclusive_ns": {
+      "other": 15504284,
+      "journal_write": 6412165,
+      "transaction_exit": 15762241,
+      "publisher_http": 106366936
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 128,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  },
+  "spread_16384": {
+    "exclusive_ns": {
+      "other": 1515674,
+      "journal_write": 3187873,
+      "transaction_exit": 11175704
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 64,
+      "transaction_exit": 1
+    }
+  },
+  "spread_16384_flush": {
+    "exclusive_ns": {
+      "other": 47060282,
+      "journal_write": 3951807,
+      "transaction_exit": 15497267,
+      "publisher_http": 191553761
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 63,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  },
+  "hot_4096": {
+    "exclusive_ns": {
+      "other": 4607466
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "hot_4096_flush": {
+    "exclusive_ns": {
+      "other": 2663333,
+      "journal_write": 186243,
+      "transaction_exit": 18388163,
+      "publisher_http": 54645484
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 1,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  }
+}

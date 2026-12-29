@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">Astra FS and LSVD on Boat</title>
+<desc id="caption">Median time in milliseconds per batch of 128 calls on a logarithmic scale. Each row has the exact times for both Astra revisions and LSVD.</desc>
+<rect width="1152" height="800" rx="20" fill="#fbfbfd"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" fill="#1a2030" font-size="33" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra FS and LSVD on Boat</text>
+<text x="1114" y="48" fill="#4a5063" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">Lower is faster</text>
+<text x="36" y="82" fill="#50566d" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Median milliseconds per 128 calls   /   6 rounds   /   one request at a time   /   64 MiB image</text>
+<path d="M36 102H1116" stroke="#d6d9e3"/>
+<text x="36" y="138" fill="#1a2030" font-size="16" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Workload</text>
+<text x="284" y="128" fill="#596079" font-size="15" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Batch time in ms · logarithmic scale</text>
+<rect x="709.5" y="120.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="131" fill="#687893" font-size="15" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Astra before</text>
+<text x="818" y="152" fill="#687893" font-size="14" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">25aa1a1</text>
+<circle cx="847" cy="125" r="5.5" fill="#5432b8"/>
+<text x="951" y="131" fill="#5432b8" font-size="15" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">Astra after</text>
+<text x="951" y="152" fill="#5432b8" font-size="14" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">54f042e</text>
+<path d="M1022 119 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="131" fill="#006e61" font-size="15" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">LSVD</text>
+<text x="1084" y="152" fill="#006e61" font-size="14" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">a73bbe5</text>
+<path d="M286.0 164V701" stroke="#d6d9e3" stroke-dasharray="3 6"/>
+<text x="286.0" y="152" fill="#596079" font-size="14" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">1</text>
+<path d="M410.33 164V701" stroke="#d6d9e3" stroke-dasharray="3 6"/>
+<text x="410.33" y="152" fill="#596079" font-size="14" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">10</text>
+<path d="M534.67 164V701" stroke="#d6d9e3" stroke-dasharray="3 6"/>
+<text x="534.67" y="152" fill="#596079" font-size="14" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">100</text>
+<path d="M659.0 164V701" stroke="#d6d9e3" stroke-dasharray="3 6"/>
+<text x="659.0" y="152" fill="#596079" font-size="14" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">1000</text>
+<text x="36" y="193" fill="#525873" font-size="14" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">READS</text>
+<text x="36" y="227" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">First pass · 4 KiB</text>
+<path d="M278 221H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="605.69" y="208.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="227" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">405.00</text>
+<circle cx="594.94" cy="221" r="5.5" fill="#5432b8"/>
+<text x="951" y="227" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">305.35</text>
+<path d="M446.9 223 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="227" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">19.68</text>
+<text x="36" y="267" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Repeat · 4 KiB</text>
+<path d="M278 261H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="378.44" y="248.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="267" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">6.02</text>
+<circle cx="356.52" cy="261" r="5.5" fill="#5432b8"/>
+<text x="951" y="267" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">3.69</text>
+<path d="M420.11 263 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="267" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">11.99</text>
+<text x="36" y="307" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">First pass · 16 KiB</text>
+<path d="M278 301H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="591.08" y="288.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="307" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">309.00</text>
+<circle cx="588.55" cy="301" r="5.5" fill="#5432b8"/>
+<text x="951" y="307" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">271.24</text>
+<path d="M444.51 303 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="307" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">18.83</text>
+<text x="36" y="347" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Repeat · 16 KiB</text>
+<path d="M278 341H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="465.29" y="328.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="347" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">30.08</text>
+<circle cx="428.98" cy="341" r="5.5" fill="#5432b8"/>
+<text x="951" y="347" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">14.13</text>
+<path d="M426.91 343 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="347" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">13.59</text>
+<text x="36" y="399" fill="#525873" font-size="14" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">WRITE CALLS</text>
+<text x="36" y="433" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Spread · 4 KiB</text>
+<path d="M278 427H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="421.77" y="414.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="433" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">13.43</text>
+<circle cx="373.25" cy="427" r="5.5" fill="#5432b8"/>
+<text x="951" y="433" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">5.03</text>
+<path d="M442.69 429 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="433" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">18.21</text>
+<text x="36" y="473" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Spread · 16 KiB</text>
+<path d="M278 467H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="484.14" y="454.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="473" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">42.64</text>
+<circle cx="464.16" cy="467" r="5.5" fill="#5432b8"/>
+<text x="951" y="473" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">27.10</text>
+<path d="M448.33 469 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="473" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">20.21</text>
+<text x="36" y="513" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">One block · 4 KiB</text>
+<path d="M278 507H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="433.25" y="494.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="513" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">16.61</text>
+<circle cx="422.99" cy="507" r="5.5" fill="#5432b8"/>
+<text x="951" y="513" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">12.64</text>
+<path d="M437.54 509 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="513" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">16.55</text>
+<text x="36" y="565" fill="#525873" font-size="14" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">WRITES WITH PUBLICATION</text>
+<text x="36" y="599" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Spread · 4 KiB</text>
+<path d="M278 593H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="562.18" y="580.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="599" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">180.91</text>
+<circle cx="539.24" cy="593" r="5.5" fill="#5432b8"/>
+<text x="951" y="599" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">108.85</text>
+<path d="M459.43 595 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="599" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">24.83</text>
+<text x="36" y="639" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Spread · 16 KiB</text>
+<path d="M278 633H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="577.74" y="620.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="639" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">241.35</text>
+<circle cx="563.97" cy="633" r="5.5" fill="#5432b8"/>
+<text x="951" y="639" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">172.08</text>
+<path d="M498.46 635 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="639" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">51.15</text>
+<text x="36" y="679" fill="#1a2030" font-size="18" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">One block · 4 KiB</text>
+<path d="M278 673H668" stroke="#e3e5ef" stroke-width="1.5"/>
+<rect x="517.75" y="660.5" width="9" height="9" rx="1" fill="#687893"/>
+<text x="818" y="679" fill="#687893" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">79.46</text>
+<circle cx="495.7" cy="673" r="5.5" fill="#5432b8"/>
+<text x="951" y="679" fill="#5432b8" font-size="18" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">48.59</text>
+<path d="M460.02 675 l6 6 -6 6 -6 -6Z" fill="#006e61"/>
+<text x="1084" y="679" fill="#006e61" font-size="18" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">25.10</text>
+<path d="M36 721H1116" stroke="#d6d9e3"/>
+<text x="36" y="750" fill="#434962" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Acknowledged writes can remain in memory. Publication includes the batch, flush and guest syncfs.</text>
+<text x="36" y="774" fill="#434962" font-size="16" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Each barrier was checked from a fresh reader outside the timer. Each comparison used one local guest disk.</text>
+</g></svg>
