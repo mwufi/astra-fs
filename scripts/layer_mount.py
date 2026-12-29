@@ -56,7 +56,7 @@ class Operations:
 
     use_ns = True
 
-    def __init__(self, client, files, readonly=False):
+    def __init__(self, client, files, readonly=False, *, pipeline_stat=False):
         self.client = client
         self.readonly = readonly
         self.names = {}
@@ -69,8 +69,16 @@ class Operations:
         self._users = Counter()
         self._pending = set()
         self._generation = 0
-        for ident, info in sorted(files.items()):
-            if call(client.size, ident) != info.st_size:
+        ordered = sorted(files)
+        sizes = None
+        if pipeline_stat and len(ordered) > 1:
+            sizes = call(client.sizes, ordered)
+            if not isinstance(sizes, list) or len(sizes) != len(ordered):
+                fail(errno.EIO)
+        for index, ident in enumerate(ordered):
+            info = files[ident]
+            size = sizes[index] if sizes is not None else call(client.size, ident)
+            if size != info.st_size:
                 fail(errno.EIO)
             self.names["/volume" if ident == 1 else f"/file-{ident}"] = ident
             self.sizes[ident] = info.st_size
@@ -277,7 +285,8 @@ def run(args):
         if info.st_uid != os.getuid() or info.st_mode & 0o022 or mounted(point) or os.listdir(fd):
             raise ValueError("use an empty, owned mountpoint without group or public write access")
         with Layer(binary, root, readonly=args.read_only) as client:
-            ops = Operations(client, files, args.read_only)
+            ops = Operations(client, files, args.read_only,
+                             pipeline_stat=getattr(args, "pipeline_stat", False))
             if not os.path.samestat(info, point.lstat()) or os.listdir(fd):
                 fail(errno.ESTALE)
             mfusepy.FUSE(ops, str(point), fsname="astra-layer", foreground=True, nothreads=not grouped,
@@ -294,6 +303,8 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--mountpoint", type=Path, required=True)
     parser.add_argument("--read-only", action="store_true")
+    parser.add_argument("--pipeline-stat", action="store_true",
+                        help="pipeline file checks during initial registration")
     parser.add_argument("--group-sync", action="store_true",
                         help="use threaded callbacks and share concurrent native barriers")
     prior = os.umask(0o077)

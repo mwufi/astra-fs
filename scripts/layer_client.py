@@ -1,6 +1,7 @@
-"""Single-flight client for the local Astra layer v1 pipe protocol."""
+"""Serialized client for the local Astra layer v1 pipe protocol."""
 
 import errno
+import itertools
 import os
 import select
 import struct
@@ -10,6 +11,11 @@ import time
 
 REQUEST = struct.Struct("<4sIQQ")
 REPLY = struct.Struct("<IQ")
+FILE_SIZE = struct.Struct("<Q")
+MAX_IDENT = 1_000_000
+# Even if the child writes every reply before we read, both directions fit
+# within one atomic pipe write. An error frame is shorter than a success.
+STAT_WINDOW = min(128, getattr(select, "PIPE_BUF", 512) // max(REQUEST.size, REPLY.size + FILE_SIZE.size))
 MAX_IO = 4 << 20
 TIMEOUT = 60
 
@@ -59,8 +65,27 @@ class Layer:
         p.stdin.close()
         p.stdout.close()
 
+    def _reply(self, op, size, deadline):
+        header = bytearray(REPLY.size)
+        _transfer(self.process.stdout, header, True, deadline)
+        status, length = REPLY.unpack(header)
+        if status:
+            if length or status > 4095:
+                raise OSError(errno.EIO, "invalid layer error frame")
+            raise OSError(status, f"layer {op.decode()} failed")
+        if op == b"READ":
+            valid = length <= size
+        else:
+            valid = length == (FILE_SIZE.size if op == b"STAT" else 0)
+        if not valid:
+            raise OSError(errno.EIO, "invalid layer reply length")
+        payload = bytearray(length)
+        if length:
+            _transfer(self.process.stdout, payload, True, deadline)
+        return bytes(payload)
+
     def _call(self, op, ident=0, offset=0, size=0, data=b""):
-        if op not in (b"SYNC", b"STOP") and not (isinstance(ident, int) and 1 <= ident <= 1_000_000):
+        if op not in (b"SYNC", b"STOP") and not (isinstance(ident, int) and 1 <= ident <= MAX_IDENT):
             raise OSError(errno.EINVAL, "invalid layer inode")
         if not (isinstance(offset, int) and 0 <= offset < 1 << 64 and
                 isinstance(size, int) and 0 <= size <= MAX_IO):
@@ -74,28 +99,13 @@ class Layer:
                 deadline = time.monotonic() + TIMEOUT
                 _transfer(self.process.stdin, REQUEST.pack(op, ident, offset, size) + data,
                           False, deadline)
-                header = bytearray(REPLY.size)
-                _transfer(self.process.stdout, header, True, deadline)
-                status, length = REPLY.unpack(header)
-                if status:
-                    if length or status > 4095:
-                        raise OSError(errno.EIO, "invalid layer error frame")
-                    raise OSError(status, f"layer {op.decode()} failed")
-                if op == b"READ":
-                    valid = length <= size
-                else:
-                    valid = length == (8 if op == b"STAT" else 0)
-                if not valid:
-                    raise OSError(errno.EIO, "invalid layer reply length")
-                payload = bytearray(length)
-                if length:
-                    _transfer(self.process.stdout, payload, True, deadline)
+                payload = self._reply(op, size, deadline)
                 if op == b"STOP":
                     self.process.stdin.close()
                     if self.process.wait(timeout=TIMEOUT) or self.process.stdout.read(1):
                         raise OSError(errno.EIO, "unclean layer shutdown")
                     self._dispose()
-                return bytes(payload)
+                return payload
             except subprocess.TimeoutExpired as exc:
                 self._dispose()
                 raise TimeoutError(errno.ETIMEDOUT, "layer did not stop") from exc
@@ -116,7 +126,32 @@ class Layer:
         return len(body)
 
     def size(self, ident):
-        return struct.unpack("<Q", self._call(b"STAT", ident))[0]
+        return FILE_SIZE.unpack(self._call(b"STAT", ident))[0]
+
+    def sizes(self, idents):
+        """Pin sizes in request order using only STAT frames and one I/O deadline."""
+        ids = tuple(itertools.islice(idents, MAX_IDENT + 1))
+        if len(ids) > MAX_IDENT or any(not isinstance(i, int) or not 1 <= i <= MAX_IDENT for i in ids):
+            raise OSError(errno.EINVAL, "invalid layer inode list")
+        if len(ids) == 1:
+            return [self.size(ids[0])]
+        with self._lock:
+            if self._closed:
+                raise OSError(errno.EBADF, "closed layer client")
+            result = []
+            try:
+                deadline = time.monotonic() + TIMEOUT
+                for first in range(0, len(ids), STAT_WINDOW):
+                    group = ids[first:first + STAT_WINDOW]
+                    packet = b"".join(REQUEST.pack(b"STAT", ident, 0, 0) for ident in group)
+                    _transfer(self.process.stdin, packet, False, deadline)
+                    for _ in group:
+                        result.append(FILE_SIZE.unpack(self._reply(b"STAT", 0, deadline))[0])
+            except BaseException:
+                # Some pipelined replies may remain unread. Never reuse the stream.
+                self._dispose()
+                raise
+            return result
 
     def sync(self):
         self._call(b"SYNC")

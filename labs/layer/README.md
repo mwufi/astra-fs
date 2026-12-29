@@ -2,6 +2,8 @@
 
 This opt-in Blood package overlays byte ranges on immutable local files. The daemon uses only its own WAL, an initialization marker and the base directory. The root package and its v1 store are unchanged. Use disposable, trusted, durably provisioned roots with a single cooperating writer and stable paths.
 
+See [pipelined registration](registration.md) for the opt-in startup path and its multi-file measurements.
+
 ## Protocol v1
 
 Run `astra-layer ROOT` for the writer or `astra-layer ROOT --read-only` for a snapshot taken at open. Place immutable regular files in `ROOT/base/` under decimal IDs 1 to 1,000,000. The directory and file names must remain stable. File sizes stay fixed. There is no discovery handshake.
