@@ -353,7 +353,24 @@ class Offline(unittest.TestCase):
              "-target", f"{platform.machine()}-apple-macosx14.0", *sources, HERE / "OfflineChecks.swift",
              "-o", app], check=True, timeout=120,
         )
-        with self.process([app, self.api.origin, self.home]) as proc:
+        previous = Staging.append
+        render_writes = 0
+
+        def change_render_after_first_block(store, actor, key, offset, payload, digest):
+            nonlocal render_writes
+            reply = previous(store, actor, key, offset, payload, digest)
+            if offset == 0 and len(payload) == BLOCK:
+                files = list(self.home.glob(".astra-fs/Offline/*/Astra Offline/partial-render.mov"))
+                if len(files) == 1:
+                    render_writes += 1
+                    with files[0].open("r+b", buffering=0) as writer:
+                        os.pwrite(writer.fileno(), bytes([render_writes]), (33 << 20) - 1)
+                        os.fsync(writer.fileno())
+            return reply
+
+        with patch.object(Staging, "append", change_render_after_first_block), self.process(
+            [app, self.api.origin, self.home]
+        ) as proc:
             report = receive(proc, 55)
             self.assertTrue(report["resumed"])
             samples = report["save_to_commit_ms"]
@@ -363,6 +380,7 @@ class Offline(unittest.TestCase):
             print("save to confirmed commit (ms)", samples, flush=True)
             self.assertLess(sorted(samples)[2], 2000)
             self.assertEqual(proc.wait(timeout=15), 0)
+        self.assertGreater(render_writes, 0)
         after = self.api.json("meter")
         self.assertEqual(after["file_bytes"] - before["file_bytes"], 4)
         self.lab.invoke(self.lab.a)

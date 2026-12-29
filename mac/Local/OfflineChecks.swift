@@ -59,6 +59,60 @@ struct OfflineChecks {
         return next
     }
 
+    // A small save can commit before a later render fails in the same pass.
+    // The browser must follow that revision while the render is still local.
+    @MainActor
+    private static func checkPartialRefresh(_ workspace: Workspace, directory: URL,
+                                            key: String, base: String) async throws -> String {
+        let current = ContinuousClock.now + .seconds(10)
+        while workspace.tree?.commit != base && ContinuousClock.now < current {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard workspace.tree?.commit == base, await workspace.pauseOffline(), workspace.offline == nil else {
+            throw AstraError("Could not prepare the partial upload check.")
+        }
+        let progress = directory.appendingPathComponent("partial-progress.txt")
+        let render = directory.appendingPathComponent("partial-render.mov")
+        try Data("saved".utf8).write(to: progress, options: .atomic)
+        guard FileManager.default.createFile(atPath: render.path, contents: nil) else {
+            throw AstraError("Could not create the synthetic render.")
+        }
+        let writer = try FileHandle(forWritingTo: render)
+        try writer.seek(toOffset: (33 << 20) - 4)
+        try writer.write(contentsOf: Data("tail".utf8))
+        try writer.synchronize()
+        try writer.close()
+        let choice = OfflineSelection(branch: "shots", subtree: "work", commit: base, fileLimit: 32 << 20)
+        await workspace.startOffline(choice, resume: true, resumeKey: key)
+        let deadline = ContinuousClock.now + .seconds(15)
+        var partial: String?
+        while ContinuousClock.now < deadline {
+            if let error = workspace.error { throw AstraError(error) }
+            if let state = workspace.offline?.status, state.phase == .retrying, state.commit != base {
+                partial = state.commit
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard let partial else { throw AstraError("Render retry did not report the small edit.") }
+        let refreshed = ContinuousClock.now + .seconds(10)
+        while workspace.tree?.commit != partial && ContinuousClock.now < refreshed {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard workspace.tree?.commit == partial,
+              workspace.entries.contains(where: { $0.path == "work/partial-progress.txt" }),
+              !workspace.entries.contains(where: { $0.path == "work/partial-render.mov" }),
+              FileManager.default.fileExists(atPath: render.path) else {
+            throw AstraError("Browser waited for the render instead of following the committed small edit.")
+        }
+        try FileManager.default.removeItem(at: render)
+        let settled = try await ready(workspace)
+        guard settled.status.commit == partial else {
+            throw AstraError("Removing the unpublished render changed the branch.")
+        }
+        return partial
+    }
+
     @MainActor
     static func run(_ workspace: Workspace) async throws {
         let args = CommandLine.arguments
@@ -136,6 +190,8 @@ struct OfflineChecks {
             samples.append(Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000))
             pin = result.status.commit
         }
+        pin = try await checkPartialRefresh(workspace, directory: directory,
+                                            key: second.status.key, base: pin)
         pin = try await checkBusyRefresh(workspace, directory: directory)
         // Returning from a pinned version in Videos should resume the bound grant
         // without enabling fresh sync setup in this library.
