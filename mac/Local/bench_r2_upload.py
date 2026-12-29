@@ -167,7 +167,7 @@ def main():
         parser.error("expected a positive pack count and nonnegative latency")
     with tempfile.TemporaryDirectory() as tmp:
         result = measure(
-            args.binary.resolve(strict=True), Path(tmp), args.packs, args.delay_ms, args.pack_puts
+            args.binary.resolve(strict=True), Path(tmp).resolve(strict=True), args.packs, args.delay_ms, args.pack_puts
         )
     print(json.dumps(result))
 

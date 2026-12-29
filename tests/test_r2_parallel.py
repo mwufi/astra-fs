@@ -100,7 +100,7 @@ class ConcurrentTransfer(unittest.TestCase):
     def exercise(self, fault=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tmp.name).resolve(strict=True)
         sdk = SharedSDK(root, fault)
         repo = Repo(sdk.disk)
         seed = root / "seed"
@@ -176,7 +176,7 @@ class ConcurrentTransfer(unittest.TestCase):
 
     def test_desktop_cancel_after_first_accepted_pack_before_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve(strict=True)
             sdk = DesktopSDK(root)
             repo = Repo(sdk.store)
             source = fixture(root, 3)

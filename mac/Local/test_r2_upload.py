@@ -21,7 +21,7 @@ PRIVATE = "private-test-token"
 class Window(unittest.TestCase):
     def test_explicit_bounded_opt_in(self):
         with tempfile.TemporaryDirectory() as tmp:
-            sdk = DelayedSDK(Path(tmp))
+            sdk = DelayedSDK(Path(tmp).resolve(strict=True))
             for value in (0, -1, 5, "4", True, 1.5):
                 with self.assertRaises(ValueError), r2_native.transport(sdk.store, pack_puts=value):
                     self.fail("invalid upload window accepted")
@@ -34,7 +34,7 @@ class NativeUploads(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve(strict=True)
         self.sdk = DelayedSDK(root)
         self.source = fixture(root, 7)
         self.cmd = [

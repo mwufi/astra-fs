@@ -266,9 +266,9 @@ def main():
         print(json.dumps(measure(args)), flush=True)
         return
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve(strict=True)
         fixture(root, args.packs, args.size)
-        run = [sys.executable, "-IB", __file__, *sys.argv[1:], "--root", tmp]
+        run = [sys.executable, "-IB", __file__, *sys.argv[1:], "--root", str(root)]
         cases = ["cold"] * args.rounds + [
             "selected", "cached", "warm", "corrupt", "short", "timeout", "disconnect", "terminate"
         ]
