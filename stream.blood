@@ -15,12 +15,6 @@ priv fn announce(id:str, rows:[format.Entry]) needs {std.sys.Stdio}
     std.sys.Stdio.write_out_no_sigpipe(index)?
 }
 
-pub fn Session.serve(mut s: Session, id:str, prefetch:bool)
-    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
-    fails {std.sys.IoError,format.Invalid,store.Problem} {
-    serve_reader(mut s,id,prefetch,false)?
-}
-
 priv fn serve_reader(mut s:Session, id:str, prefetch:bool, batch_small:bool)
     needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
