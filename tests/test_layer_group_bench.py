@@ -12,9 +12,11 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "labs/layer"))
 import bench_group_mount as bench
+import bench_group_chart as chart
 from layer_group import GroupLayer
 
 BINARY = os.getenv("ASTRA_LAYER_BIN")
@@ -64,6 +66,18 @@ class Controller(unittest.TestCase):
         self.assertEqual(single["active"], 428)
         self.assertEqual(single["batches"], 4)
         self.assertEqual(bench.distribution(range(1, 101)), dict(median=50.5, p95=95))
+
+    def test_chart_counts_and_refuses_incomplete_images(self):
+        data = simulated()
+        data.update(system=dict(platform="linux"), scripts=bench.programs(), worker=bench.sha(b"test"))
+        root = ElementTree.fromstring(chart.render(data))
+        labels = [e.text for e in root.iter("{http://www.w3.org/2000/svg}text")]
+        self.assertEqual(labels.count("2/2"), 6)
+        self.assertEqual(labels.count("Same file"), 3)
+        self.assertEqual(labels.count("One each"), 3)
+        data["rows"][0]["observer"].clear()
+        with self.assertRaisesRegex(ValueError, "stale observer"):
+            chart.render(data)
 
     def test_bad_receipts_and_missing_samples(self):
         baseline = simulated()

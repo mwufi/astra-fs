@@ -38,3 +38,13 @@ Raw samples are per-writer triples of monotonic nanoseconds relative to a trial 
 Active time sums round windows within a trial. It excludes startup, gaps between bursts, verification and close. The report compares trial medians and gives the median paired grouped-minus-single active time, with a count of lower grouped times. Negative paired differences favor grouping. A smaller active time can coexist with larger individual tails. Compare p95s and writer gaps before drawing conclusions about fairness. The WAL counts only dirty batches. Multiple ordinary fsync calls can share writes already staged before the first barrier, and clean requests add no records. These counts cannot establish how many SYNC requests or device flushes were issued.
 
 The mount uses [FUSE direct I/O](https://docs.kernel.org/filesystems/fuse/fuse-io.html), bypassing the mounted file page cache. The kernel can serialize operations before callbacks run. For example, Linux 6.12 holds [the inode lock across the file fsync request](https://github.com/torvalds/linux/blob/v6.12/fs/fuse/file.c#L540-L584) and normally uses [exclusive locking for direct writes](https://github.com/torvalds/linux/blob/v6.12/fs/fuse/file.c#L1248-L1303). Different inodes permit more overlap. The mount still shares one Python client, one native worker and one log. CPU scheduling, Python thread dispatch, FUSE queueing and storage latency can skew arrivals and change which calls share a barrier. The report records the actual guest kernel. Do not assume callback-level results transfer to the mount.
+
+## Plot an existing result
+
+The [offline SVG renderer](bench_group_chart.py) verifies the JSON before plotting. From the same source checkout, choose a new output filename.
+
+```sh
+python3 -IB labs/layer/bench_group_chart.py "$TMPDIR/group.json" "$TMPDIR/group.svg"
+```
+
+The bars compare median active times on a common scale. The final column counts pairs with shorter grouped active time and shows the median signed paired difference. Caller latency and the p95 of completion skew can move differently from the bars.
