@@ -1,42 +1,56 @@
-# Optional history cost per five synced writes
+# Optional history and fingerprint caching on Apple Silicon
 
-**One final pin added eight object requests. Pinning every write added 30.** All three policies published identical APACK01 bytes at each write size. Ordinary publication used 15 requests with zero history access.
+**With history off, the cache cut the five-export median from 182.6 to 70.6 ms for 4 KiB writes and from 183.4 to 63.4 ms for 16 KiB writes.** Both cached totals include the first durable fill. That first export cost more. Later exports took 4.7–5.5 ms with reuse across all policies. The APACK01 bytes and object counts matched across cache modes.
 
-| Host | Write | Pins | WRIT + SYNC | Export | Mirror.publish | Pin | Total | Per operation |
-| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mac arm64 | 4 KiB | off | 21.2 | 188.1 | 38.7 | 0.0 | 255.6 | 48.5 |
-| Mac arm64 | 4 KiB | every | 23.7 | 181.6 | 34.1 | 45.3 | 282.8 | 56.5 |
-| Mac arm64 | 4 KiB | end | 22.5 | 182.0 | 34.7 | 11.9 | 253.3 | 48.2 |
-| Mac arm64 | 16 KiB | off | 22.0 | 181.7 | 36.4 | 0.0 | 240.9 | 48.3 |
-| Mac arm64 | 16 KiB | every | 21.8 | 188.5 | 40.7 | 56.7 | 302.7 | 60.3 |
-| Mac arm64 | 16 KiB | end | 23.0 | 179.7 | 32.4 | 10.3 | 244.0 | 48.5 |
-| Linux x64 | 4 KiB | off | 14.3 | 223.2 | 94.7 | 0.0 | 338.3 | 68.5 |
-| Linux x64 | 4 KiB | every | 13.2 | 218.1 | 87.2 | 150.5 | 468.8 | 97.8 |
-| Linux x64 | 4 KiB | end | 13.1 | 213.0 | 87.2 | 46.4 | 359.4 | 62.5 |
-| Linux x64 | 16 KiB | off | 23.3 | 227.2 | 92.9 | 0.0 | 343.8 | 67.5 |
-| Linux x64 | 16 KiB | every | 12.1 | 220.0 | 76.0 | 151.6 | 455.6 | 91.5 |
-| Linux x64 | 16 KiB | end | 13.8 | 228.7 | 97.7 | 44.4 | 395.7 | 68.6 |
+## Five synced writes per trial
 
-Times are milliseconds. Each phase and total is the median of three five-write trials. The last column is the median of all 15 individual operations, so it can miss the single final pin. Totals include validation. Independent medians need not sum. Scheduling varied, especially on the shared Linux VM. Use the timed pin column to isolate history cost. [Trial totals and per-sequence pin medians](history-cost.jsonl) include both hosts.
+All timings are wall milliseconds. Each cell is the median of three trial sums, except the first and later export columns. Those report the median of three first exports and twelve subsequent exports respectively. Phase medians need not sum to the total. [Trial totals, pin latency by sequence and stage counts](history-cost.jsonl) show the variation.
 
-**Every export recomputes the fingerprint over the full 64 MiB base under the root**, including the untouched 32 MiB file. Export also starts a process and validates the full WAL. These costs apply with history off. Each pin reads the head, reads and verifies the entire chain, conditionally creates a 32-byte name and reads it back. Five successive pins fetch 15 packs in total. One final pin fetches five.
+| Write | Pins | Fingerprint | WRIT + SYNC | First export | Later export | All exports | Validate | Publish | Pin | Total |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 KiB | off | full | 22.0 | 36.6 | 36.3 | 182.6 | 0.5 | 39.0 | 0.0 | 244.3 |
+| 4 KiB | off | cached | 20.3 | 45.5 | 5.5 | 70.6 | 0.4 | 43.7 | 0.0 | 136.9 |
+| 4 KiB | every | full | 22.2 | 36.7 | 37.0 | 185.6 | 0.5 | 35.9 | 50.5 | 288.9 |
+| 4 KiB | every | cached | 19.8 | 46.2 | 5.2 | 66.7 | 0.4 | 37.3 | 52.6 | 171.8 |
+| 4 KiB | end | full | 24.1 | 37.2 | 37.1 | 185.8 | 0.5 | 42.2 | 12.7 | 263.7 |
+| 4 KiB | end | cached | 21.7 | 46.4 | 5.2 | 66.3 | 0.5 | 39.4 | 9.7 | 150.2 |
+| 16 KiB | off | full | 19.9 | 35.9 | 36.5 | 183.4 | 0.5 | 36.7 | 0.0 | 238.6 |
+| 16 KiB | off | cached | 20.5 | 44.5 | 4.8 | 63.4 | 0.4 | 30.5 | 0.0 | 116.1 |
+| 16 KiB | every | full | 23.0 | 35.5 | 36.1 | 182.8 | 0.6 | 32.3 | 38.3 | 274.1 |
+| 16 KiB | every | cached | 22.8 | 45.5 | 5.1 | 65.6 | 0.5 | 35.2 | 42.0 | 169.4 |
+| 16 KiB | end | full | 25.5 | 36.5 | 36.0 | 179.5 | 0.6 | 32.6 | 12.2 | 250.3 |
+| 16 KiB | end | cached | 20.4 | 43.0 | 4.7 | 61.7 | 0.4 | 29.4 | 8.8 | 121.7 |
 
-| Phase per trial | GET | PUT | 4 KiB GET / PUT bytes | 16 KiB GET / PUT bytes |
+Each new writer started with a 40-byte ALOG/02 WAL. By default every export hashes the entire 64 MiB base, including an untouched 32 MiB file. Each cached trial started empty. The first export wrote and synced a 104-byte record. The next four checked the inventory and reused it. The benchmark checks the record digest, inode and change time. Both modes start a process and validate the whole WAL on every export. Cache reuse assumes [trusted private storage and immutable files](../../labs/layer_sync/pack.md#reusing-a-base-fingerprint).
+
+## Work per trial
+
+Local byte totals describe logical inputs and outputs. Base hash volume follows from the validated record generations and exporter code. Physical disk traffic and OS cache behavior were unmeasured.
+
+| Stage | Operations | 4 KiB writes | 16 KiB writes |
+| --- | --- | ---: | ---: |
+| Write and sync | 5 writes, 5 barriers | 20,480 payload bytes | 81,920 payload bytes |
+| WAL growth | 5 batches | 21,200 bytes | 82,640 bytes |
+| WAL snapshots | 5 exports | 63,800 bytes | 248,120 bytes |
+| Base hashing, full / cached | 5 / 1 scans of file contents | 320 / 64 MiB | 320 / 64 MiB |
+| Pack output and validation | 5 packs, 5 checks | 21,000 bytes | 82,440 bytes |
+
+| Object phase | Calls | GET / PUT | 4 KiB GET / PUT bytes | 16 KiB GET / PUT bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Publication for all policies | 5 | 10 | 21,000 / 21,160 | 82,440 / 82,600 |
-| Extra with history off | 0 | 0 | 0 / 0 | 0 / 0 |
-| Extra after every sync | 25 | 5 | 63,320 / 160 | 247,640 / 160 |
-| Extra at end | 7 | 1 | 21,064 / 32 | 82,504 / 32 |
+| Publish in every policy | 5 | 5 / 10 | 21,000 / 21,160 | 82,440 / 82,600 |
+| Extra with pins off | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Extra after every sync | 5 | 25 / 5 | 63,320 / 160 | 247,640 / 160 |
+| Extra once at end | 1 | 7 / 1 | 21,064 / 32 | 82,504 / 32 |
 
-The loopback Moto meter counts object bodies at the HTTP boundary. The trial excludes setup, initial empty-head GET, reader verification and the separate race. In that check a conditional pin PUT paused at the server while a second revision published. Both the existing and in-flight pins still resolved to revision one, reassignment failed and the reader verified revision two at the live head.
+Each pin reads the head and full chain, conditionally creates a name and verifies it by reading it back. Five pins fetch 15 packs. One final pin fetches five. In a separate race, a pin PUT paused at the server while a newer revision published. The existing pin and the in-flight pin both retained the original edits, reassignment failed and a fresh reader verified the newer head.
 
 ## Reproduce
 
-Use this benchmark with the engine at `ff9e879`, Blood 0.0.25 generic release builds, Python 3.12, Moto server 5.2.7 and boto3 1.45.8. Each trial uses a fresh ALOG/02 writer, mirror prefix and fixed synthetic writes. The policy order rotates. OS caches stay enabled. This measures the native layer and exporter with local Python transport and excludes GUI, mounts and WAN service latency.
+Use the benchmark with `ff9e879` plus trusted publisher `b759f17`, native layer `3ead35c` and `f0863e5`, and exporter `8b54e79`. The writer supplies a trusted base fingerprint and verified file sizes to `Mirror`. This run used macOS arm64, Blood 0.0.25, Python 3.12.8, Moto server 5.2.7 and boto3 1.45.8. The synthetic loopback test rotates policy order and alternates cached and uncached runs. Only object bodies count at the HTTP boundary. Setup, the initial empty-head GET, verification by a separate reader and the race are outside the measured phases. Results exclude GUI, mount and WAN latency.
 
 ```sh
 export BLOOD_CPU=generic BLOOD_DAEMON=0 BLOOD_TOOLCHAIN=local
 (cd labs/layer && blood build --release -o astra-layer)
 (cd labs/layer_sync && blood build --release -o astra-pack)
-python3 -IB tests/bench_history.py labs/layer/astra-layer labs/layer_sync/astra-pack
+python3 -IB tests/bench_history.py labs/layer/astra-layer labs/layer_sync/astra-pack --compare-cache
 ```
