@@ -24,7 +24,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def bundle(home):
+def bundle(home, *, benchmark=False):
     contents = home / "Test.app/Contents"
     subprocess.run(["bash", MAC / "Local/package.sh", contents / "Resources/Workspace"],
                    check=True, timeout=20)
@@ -34,11 +34,12 @@ def bundle(home):
         "CFBundleIdentifier": "dev.astrafs.synthetic.working." + uuid.uuid4().hex,
         "CFBundleExecutable": "Working", "LSBackgroundOnly": True,
     }))
+    test = "BenchDesktop.swift" if benchmark else "WorkingFolderChecks.swift"
     sources = [MAC / "App" / f"{name}.swift" for name in
                ("Helpers", "Offline", "Workspace", "WorkspaceAPI", "R2Account", "FolderClient")]
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-warnings-as-errors",
                     "-parse-as-library", "-target", f"{platform.machine()}-apple-macosx14.0",
-                    *sources, MAC / "Local/WorkingFolderChecks.swift", "-o", executable],
+                    *sources, MAC / "Local" / test, "-o", executable],
                    check=True, timeout=120)
     return executable
 

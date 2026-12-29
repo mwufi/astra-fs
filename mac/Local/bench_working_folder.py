@@ -1,7 +1,8 @@
 """Time ordinary file operations while the Mac's real folder helper runs.
 
 DRIFT_BIN=/path/to/drift python3 -IB mac/Local/bench_working_folder.py [--mount]
-Uses generated files, loopback and Moto. The optional NFS arm needs macOS.
+Uses generated files, loopback and Moto. Add --desktop-stall to keep a real
+Swift desktop sync session open while holding a publication at the store.
 """
 
 import argparse
@@ -13,12 +14,15 @@ import math
 import os
 from pathlib import Path
 import queue
+import select
 import statistics
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "Drive")]
@@ -120,7 +124,64 @@ def working(fs, home):
         check(not thread.is_alive(), "sync helper did not exit")
 
 
-def run(binary, pairs, count, mount, size=4096):
+@contextlib.contextmanager
+def desktop(fs, home, app):
+    env = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(home), LANG="en_US.UTF-8",
+               PATH=os.defpath)
+    with subprocess.Popen([app, fs.api.origin], env=env, cwd=home, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, bufsize=0) as process:
+        def ready(after=None):
+            check(select.select([process.stdout], [], [], 90)[0], "desktop timed out")
+            data = process.stdout.readline()
+            check(data, "desktop terminated")
+            row = json.loads(data)
+            check(row["commit"] != after, "unexpected duplicate revision")
+            return row
+
+        try:
+            process.stdin.write((fs.api.token + "\n").encode())
+            process.stdin.close()
+            yield ready
+        finally:
+            (home / "stop-bench").touch()
+            try:
+                status = process.wait(timeout=20)
+                if sys.exc_info()[0] is None:
+                    check(status == 0, "desktop exit")
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
+
+
+@contextlib.contextmanager
+def stall(work, result):
+    """Hold an actual conditional branch write until all paired saves finish."""
+    from reference.driftfs.store import S3Store
+
+    entered, release = threading.Event(), threading.Event()
+    cas = S3Store.cas
+
+    def held(store, key, expected, data):
+        if not entered.is_set() and key == "refs/main":
+            entered.set()
+            check(release.wait(10), "read workload did not complete during stalled publication")
+        return cas(store, key, expected, data)
+
+    with patch.object(S3Store, "cas", held):
+        try:
+            start = time.monotonic_ns()
+            save(work, digest("before-stall", 4096))
+            check(entered.wait(12), "missing branch update")
+            result["save_to_blocked_publish_ms"] = ms(start)
+            start = time.monotonic_ns()
+            yield
+            result["blocked_ms"] = ms(start)
+            check(result["blocked_ms"] < 10000, "publication gate timed out")
+        finally:
+            release.set()
+
+
+def run(binary, pairs, count, mount, size=4096, *, desktop_stall=False):
     sources = fixture(count, size)
     with tempfile.TemporaryDirectory(prefix="astra-local-pair-", dir="/private/tmp") as folder:
         home = Path(folder)
@@ -130,6 +191,9 @@ def run(binary, pairs, count, mount, size=4096):
         for name, value in sources.items():
             if name != "large.bin":
                 (plain / name).write_bytes(value)
+        if desktop_stall:
+            import boat_working
+            app = boat_working.bundle(home, benchmark=True)
         with synthetic(binary, home, sources, 0) as (fs, trace):
             out = dict(files=count, file_size=size, pairs=pairs, rounds=[])
             if mount:
@@ -139,7 +203,8 @@ def run(binary, pairs, count, mount, size=4096):
             before = fs.api.json("meter")
             reads = len(trace.events)
             start = time.monotonic_ns()
-            with working(fs, home) as ready:
+            session = desktop(fs, home, app) if desktop_stall else working(fs, home)
+            with session as ready:
                 first = ready()
                 out["initial_sync_ms"] = ms(start)
                 after = fs.api.json("meter")
@@ -155,16 +220,17 @@ def run(binary, pairs, count, mount, size=4096):
                     read(path, sources)
                 value = None
                 last_save = None
-                for number in range(pairs):
-                    order = list(paths) if number % 2 == 0 else list(reversed(paths))
-                    result = {}
-                    value = digest(f"save-{number}", 4096)
-                    for arm in order:
-                        result[arm] = metrics = read(paths[arm], sources)
-                        metrics["save_ms"] = save(paths[arm], value)
-                        if arm == "synced":
-                            last_save = time.monotonic_ns()
-                    out["rounds"].append(result)
+                with stall(work, out) if desktop_stall else contextlib.nullcontext():
+                    for number in range(pairs):
+                        order = list(paths) if number % 2 == 0 else list(reversed(paths))
+                        result = {}
+                        value = digest(f"save-{number}", 4096)
+                        for arm in order:
+                            result[arm] = metrics = read(paths[arm], sources)
+                            metrics["save_ms"] = save(paths[arm], value)
+                            if arm == "synced":
+                                last_save = time.monotonic_ns()
+                        out["rounds"].append(result)
                 # Wait for the final edit even if a poll observed an earlier save.
                 pin = first["commit"]
                 while True:
@@ -203,10 +269,12 @@ if __name__ == "__main__":
     parser.add_argument("--files", type=int, default=512)
     parser.add_argument("--size", type=int, default=4096, help="bytes per small file, up to 16 KiB")
     parser.add_argument("--mount", action="store_true")
+    parser.add_argument("--desktop-stall", action="store_true")
     args = parser.parse_args()
     if not sys.platform == "darwin" or not (1 <= args.pairs <= 100 and 1 <= args.files <= 2048):
         parser.error("requires macOS, 1–100 pairs and 1–2048 input files")
     if not 1 <= args.size <= 16 << 10:
         parser.error("small files must be between 1 byte and 16 KiB")
     binary = Path(os.environ["DRIFT_BIN"]).resolve(strict=True)
-    print(json.dumps(run(binary, args.pairs, args.files, args.mount, args.size), indent=2))
+    print(json.dumps(run(binary, args.pairs, args.files, args.mount, args.size,
+                         desktop_stall=args.desktop_stall), indent=2))
