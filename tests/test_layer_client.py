@@ -255,17 +255,27 @@ class Native(unittest.TestCase):
                     c.sync()
 
     def test_damaged_tail_rejected_without_repair(self):
+        wal = self.root / "layer.wal"
         with Layer(BINARY, self.root) as c:
             c.write(1, 0, b"stable")
             c.sync()
+            boundary = wal.stat().st_size
             c.write(2, 0, b"more")
-        wal = self.root / "layer.wal"
-        truncated = wal.read_bytes()[:-1]
-        wal.write_bytes(truncated)
-        for readonly in (True, False):
-            with self.assertRaises(OSError), Layer(BINARY, self.root, readonly=readonly) as c:
-                c.size(1)
-            self.assertEqual(wal.read_bytes(), truncated)
+            c.sync()
+            self.crash(c)
+        with Layer(BINARY, self.root, readonly=True) as c:
+            self.assertEqual(c.read(2, 0, 4), b"more")
+        raw = wal.read_bytes()
+        # Losing a whole committed batch can leave a valid earlier prefix.
+        # Both that case and a torn final record must fail closed.
+        for cut in (len(raw) - 1, boundary):
+            for readonly in (True, False):
+                with self.subTest(cut=cut, readonly=readonly):
+                    wal.write_bytes(raw[:cut])
+                    with Layer(BINARY, self.root, readonly=readonly) as c:
+                        with self.assertRaises(OSError):
+                            c.size(1)
+                    self.assertEqual(wal.read_bytes(), raw[:cut])
 
 
 if __name__ == "__main__":
