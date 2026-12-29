@@ -222,6 +222,89 @@ class DeleteReview(unittest.TestCase):
         self.lab.invoke(self.lab.a)
         self.check_review(second, comment, ["note.txt", "zeta"])
 
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder metadata")
+    def test_same_inode_metadata_changes_each_require_fresh_approval(self):
+        (self.lab.a / "note.txt").unlink()
+        self.lab.invoke(self.lab.a)
+        review = self.resume("review")
+        original = self.note.stat()
+        tag = "com.apple.metadata:_kMDItemUserTags"
+        label = plistlib.dumps(["paused\n6"], fmt=plistlib.FMT_BINARY)
+
+        def recheck(old):
+            self.assertTrue(os.path.samestat(self.note.stat(), original))
+            self.assertEqual(self.note.read_bytes(), b"base")
+            new = self.resume("review", approvedDeletes=old["reviewKey"])
+            self.assertEqual(new["commit"], old["commit"])
+            self.assertEqual(new["sampleHere"], ["note.txt"])
+            self.assertNotEqual(new["reviewKey"], old["reviewKey"])
+            return new
+
+        self.lab.put_xattr(self.note, tag, label)
+        review = recheck(review)
+        key, comment = self.tag(self.note)
+        review = recheck(review)
+        self.note.chmod(0o400)
+        review = recheck(review)
+        self.assertEqual(self.lab.read_xattr(self.note, tag), label)
+        self.assertEqual(self.lab.read_xattr(self.note, key), comment)
+        self.assertEqual(self.note.stat().st_mode & 0o777, 0o400)
+        self.resume("ready", approvedDeletes=review["reviewKey"])
+        self.assertFalse(self.note.exists())
+
+    def test_abbreviated_long_paths_with_identical_names_have_distinct_approvals(self):
+        name = "映" * 60 + ".mov"
+        paths = [Path(side, "a" * 175, "b" * 175, name) for side in ("left", "right")]
+        for path in paths:
+            self.assertGreater(len(os.fsencode(path)), 512)
+            peer = self.lab.a / path
+            peer.parent.mkdir(parents=True)
+            peer.write_bytes(b"same")
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        left, right = [self.mac.folder / path for path in paths]
+        left.unlink()
+        old = self.resume("review")
+        self.assertEqual(old["sampleThere"], ["…/" + name])
+        left.write_bytes(b"same")
+        right.unlink()
+        new = self.resume("review", approvedDeletes=old["reviewKey"])
+        self.assertEqual(new["sampleThere"], old["sampleThere"])
+        self.assertEqual(new["commit"], old["commit"])
+        self.assertNotEqual(new["reviewKey"], old["reviewKey"])
+        self.resume("ready", approvedDeletes=new["reviewKey"])
+        self.assertIn("work/" + str(paths[0]), self.lab.paths())
+        self.assertNotIn("work/" + str(paths[1]), self.lab.paths())
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_ambiguous_move_and_conflict_keep_comment_with_edited_copy(self):
+        for name in ("duplicate", "edited.txt"):
+            (self.lab.a / name).write_bytes(b"base")
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        edited = self.note.with_name("edited.txt")
+        edited.write_bytes(b"local edit")
+        key, comment = self.tag(edited)
+        (self.lab.a / "note.txt").rename(self.lab.a / "moved")
+        (self.lab.a / "duplicate").unlink()
+        (self.lab.a / "edited.txt").write_bytes(b"peer edit")
+        self.lab.invoke(self.lab.a)
+        review = self.resume("review")
+        self.assertEqual(review["sampleHere"], ["duplicate", "note.txt"])
+        self.assertEqual(edited.read_bytes(), b"local edit")
+        self.assertFalse(edited.with_name("moved").exists())
+        result = self.resume("ready", approvedDeletes=review["reviewKey"])
+        self.assertEqual(result["conflicts"], 1)
+        copy, = self.mac.folder.glob("*conflict*")
+        self.assertEqual(self.lab.read_xattr(copy, key), comment)
+        self.assertIsNone(self.lab.read_xattr(edited, key))
+        self.assertIsNone(self.lab.read_xattr(edited.with_name("moved"), key))
+        self.lab.invoke(self.lab.b)
+        for folder in (self.mac.folder, self.lab.b):
+            self.assertEqual((folder / copy.name).read_bytes(), b"local edit")
+            self.assertEqual((folder / "edited.txt").read_bytes(), b"peer edit")
+            self.assertEqual((folder / "moved").read_bytes(), b"base")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
