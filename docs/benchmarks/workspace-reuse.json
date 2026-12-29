@@ -1,0 +1,333 @@
+{
+  "workload": "tests/bench_reuse_frames.py with a 128 KiB demand and two clients per synthetic workspace. One binary from 3c91fcc ran with both adapters.",
+  "adapters": {
+    "before": "3d24ced",
+    "after": "64e8450"
+  },
+  "before": {
+    "file_bytes": 1048576,
+    "frame_bytes": 131072,
+    "edit_bytes": 4096,
+    "read_offset": 262144,
+    "read_bytes": 131072,
+    "cases": {
+      "unrelated": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "rename": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "copy": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "repacked_copy": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "replace": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "edit_outside": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "edit_inside": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 3,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      }
+    }
+  },
+  "after": {
+    "file_bytes": 1048576,
+    "frame_bytes": 131072,
+    "edit_bytes": 4096,
+    "read_offset": 262144,
+    "read_bytes": 131072,
+    "cases": {
+      "unrelated": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "rename": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "copy": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "repacked_copy": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "replace": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "edit_outside": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      },
+      "edit_inside": {
+        "original": {
+          "pack_gets": 1,
+          "pack_bytes": 131072
+        },
+        "shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "child": {
+          "pack_gets": 3,
+          "pack_bytes": 131072
+        },
+        "child_shared": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        },
+        "original_again": {
+          "pack_gets": 0,
+          "pack_bytes": 0
+        }
+      }
+    }
+  }
+}
