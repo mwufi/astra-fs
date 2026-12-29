@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 942" width="1220" height="942" role="img" aria-labelledby="heading caption">
+<title id="heading">One filesystem, optional history</title><desc id="caption">Choose how a folder uses the cache. Every project gets the same durability and conflict checks.</desc>
+<rect width="1220" height="942" rx="28" fill="#f4f6fa"/><g font-family="Inter, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif">
+<text x="44" y="43" font-size="15" fill="#495a72" font-weight="700" text-anchor="start" font-family="Menlo, Consolas, monospace">ASTRA   /   SYSTEM DESIGN                                      02   /   V2 DESIGN</text>
+<text x="44" y="98" font-size="42" fill="#122644" font-weight="720" text-anchor="start">One filesystem, optional history</text>
+<text x="45" y="138" font-size="21" fill="#485f75" font-weight="440" text-anchor="start">Choose how a folder uses the cache. Every project gets the same durability and conflict checks.</text>
+<rect x="42" y="168" width="362" height="151" rx="17" fill="white" stroke="#cedbe9"/>
+<text x="64" y="205" font-size="25" fill="#5248b5" font-weight="700" text-anchor="start">Code</text>
+<text x="64" y="239" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Git and agent worktrees</text>
+<text x="64" y="266" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Pin the active checkout</text>
+<text x="64" y="293" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Keep build caches local</text>
+<path d="M223 319v25m-6 -6l6 6 6 -6" stroke="#4e627a" stroke-width="2.5" fill="none"/>
+<rect x="429" y="168" width="362" height="151" rx="17" fill="white" stroke="#cedbe9"/>
+<text x="451" y="205" font-size="25" fill="#5248b5" font-weight="700" text-anchor="start">Scenes</text>
+<text x="451" y="239" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Blender and large assets</text>
+<text x="451" y="266" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Fetch linked dependencies</text>
+<text x="451" y="293" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Cache changed regions</text>
+<path d="M610 319v25m-6 -6l6 6 6 -6" stroke="#4e627a" stroke-width="2.5" fill="none"/>
+<rect x="816" y="168" width="362" height="151" rx="17" fill="white" stroke="#cedbe9"/>
+<text x="838" y="205" font-size="25" fill="#5248b5" font-weight="700" text-anchor="start">Video</text>
+<text x="838" y="239" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Seek and scrub in place</text>
+<text x="838" y="266" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Read around the playhead</text>
+<text x="838" y="293" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Prefer proxies on slow links</text>
+<path d="M997 319v25m-6 -6l6 6 6 -6" stroke="#4e627a" stroke-width="2.5" fill="none"/>
+<rect x="42" y="350" width="1136" height="71" rx="14" fill="#142c4a" stroke="none"/>
+<text x="610" y="394" font-size="22" fill="white" font-weight="590" text-anchor="middle">Shared file layer    /    paths, permissions, renames, locks and open handles</text>
+<path d="M365 422v24m-6 -6l6 6 6 -6" stroke="#4e627a" stroke-width="2.5" fill="none"/>
+<rect x="42" y="453" width="714" height="96" rx="16" fill="white" stroke="#cedbe9"/>
+<rect x="42" y="470" width="7" height="62" rx="3" fill="#047664" stroke="none"/>
+<text x="68" y="489" font-size="23" fill="#047664" font-weight="650" text-anchor="start">1    Save locally</text>
+<text x="724" y="488" font-size="18" fill="#047664" font-weight="600" text-anchor="end">Stable log</text>
+<text x="68" y="523" font-size="19" fill="#4e627a" font-weight="440" text-anchor="start">Append the changed bytes and sync the disk.</text>
+<path d="M365 549v18m-6 -6l6 6 6 -6" stroke="#4e627a" stroke-width="2.5" fill="none"/>
+<rect x="42" y="572" width="714" height="96" rx="16" fill="white" stroke="#cedbe9"/>
+<rect x="42" y="589" width="7" height="62" rx="3" fill="#146598" stroke="none"/>
+<text x="68" y="608" font-size="23" fill="#146598" font-weight="650" text-anchor="start">2    Share changes</text>
+<text x="724" y="607" font-size="18" fill="#146598" font-weight="600" text-anchor="end">Latest state</text>
+<text x="68" y="642" font-size="19" fill="#4e627a" font-weight="440" text-anchor="start">Send a batch and advance the shared generation.</text>
+<path d="M365 668v18m-6 -6l6 6 6 -6" stroke="#4e627a" stroke-width="2.5" fill="none"/>
+<rect x="42" y="691" width="714" height="96" rx="16" fill="white" stroke="#cedbe9"/>
+<rect x="42" y="708" width="7" height="62" rx="3" fill="#5248b5" stroke="none"/>
+<text x="68" y="727" font-size="23" fill="#5248b5" font-weight="650" text-anchor="start">3    Keep a version</text>
+<text x="724" y="726" font-size="18" fill="#5248b5" font-weight="600" text-anchor="end">Optional</text>
+<text x="68" y="761" font-size="19" fill="#4e627a" font-weight="440" text-anchor="start">Pin a generation for a named checkpoint or branch.</text>
+<rect x="788" y="453" width="390" height="334" rx="16" fill="#e0ebf6" stroke="none"/>
+<text x="812" y="494" font-size="23" fill="#142c4a" font-weight="660" text-anchor="start">If history is off</text>
+<text x="812" y="531" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">A peer still sees new edits.</text>
+<text x="812" y="559" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">A crash still requires recovery.</text>
+<text x="812" y="587" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">Old data can be reclaimed once</text>
+<text x="812" y="615" font-size="18" fill="#4e627a" font-weight="440" text-anchor="start">no current reader needs it.</text>
+<path d="M812 646L1152 646" stroke="#bbcbde" fill="none" stroke-width="2"/>
+<text x="812" y="680" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">If history is on</text>
+<text x="812" y="708" font-size="18" fill="#4e627a" font-weight="430" text-anchor="start">Pins keep selected data alive.</text>
+<text x="812" y="736" font-size="18" fill="#4e627a" font-weight="430" text-anchor="start">A background job can compact</text>
+<text x="812" y="764" font-size="18" fill="#4e627a" font-weight="430" text-anchor="start">the log without changing a pin.</text>
+<rect x="42" y="818" width="1136" height="91" rx="14" fill="#e1f3ee" stroke="none"/>
+<text x="64" y="854" font-size="20" fill="#047664" font-weight="700" text-anchor="start">Implemented in the lab</text>
+<text x="315" y="854" font-size="19" fill="#142c4a" font-weight="440" text-anchor="start">Blood append log, recovery and a Linux mount for fixed-length files.</text>
+<text x="64" y="886" font-size="20" fill="#047664" font-weight="700" text-anchor="start">Still under test</text>
+<text x="315" y="886" font-size="19" fill="#142c4a" font-weight="440" text-anchor="start">Cross-machine updates, snapshot pins and the full file namespace.</text>
+</g></svg>

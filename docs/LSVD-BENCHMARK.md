@@ -1,5 +1,7 @@
 # Astra and LSVD on Boat
 
+Start with the [four-path comparison](benchmarks/lsvd-layer.md) and [architecture diagrams](ARCHITECTURE.md). LSVD completed 63 of 64 single edits faster through file `fsync` than the experimental Blood log. Through a subsequent guest-wide `syncfs` the log finished first in 54 of 64. The experiment requires a local original plus its journal. A published v1 workspace and an LSVD image have separate recovery requirements. Keep these clocks separate when setting performance targets.
+
 ## Smaller overwrites on Boat
 
 The [six balanced rounds](benchmarks/lsvd-boat-54f042e.json) compare `25aa1a1` with `54f042e` and one LSVD build. The newer Astra build stores small material overwrites separately from the unchanged sides of a verified frame. It also includes CPU and journal changes. This comparison measures the combined builds. [The native patch experiment](PATCHES.md) isolates the write layout.

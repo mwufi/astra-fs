@@ -4,6 +4,17 @@ A trusted team can share one versioned workspace across Linux workers and Mac re
 
 The [design review](RESEARCH.md) separates reproducible workspaces, agent execution records and live collaboration. [Measured Blender workloads](ASSETS.md) make large binary projects part of the acceptance criteria.
 
+## 0.7 and the storage experiment
+
+Choose a workload and a reproducible gate before replacing the [live drive](ARCHITECTURE.md).
+
+| Workload | Available evidence | Gate for a new default |
+| --- | --- | --- |
+| Git and agent worktrees | [Local Git and mounted data](benchmarks/monorepo-ed66df8.md), [dependency archive](benchmarks/r2-mac-folder.json) | Run multiple warm and cold checkouts at larger scales. Preserve rename and locking behavior. Eliminate the mounted index failure and bound metadata requests per directory. |
+| Scene and asset work | [Scene working set](benchmarks/workset-ed66df8.md), [Blender lab](ASSETS.md) | Verify actual linked assets on a fresh renderer. Match output, support competing edits and prove old pins still restore. |
+| Review and editing | [Measured seek on R2](benchmarks/r2-mac-seek.json), [timeline replay](benchmarks/scrub-mac.md) | Verify playback and seeks with concurrent editors, a constrained network and a bounded cache. Preserve project locks or keep the mutable editing database local. |
+| Durability and sharing | [Astra and LSVD](benchmarks/lsvd-layer.md), [native log](../labs/layer/README.md), [portable edits](../labs/layer_sync/pack.md) | Verify single-file and batch flushes, publication to object storage, replay after interrupted writes, rolling checkpoints and recovery from power failure as separate outcomes. |
+
 ## 0.6.0 review build
 
 The [recorded Build 11 checks](RESULTS.md#build-11-with-writable-finder-and-cloud-agents) cover two Linux workers and a Mac on one branch, an actual Finder Favorite after an update, and a separate 2.15 GB video handoff. The [Smol Machines comparison](research/SMOL-MACHINES.md) explains how this fits alongside immutable review. The application can work locally or connect to an existing remote gateway. A local workspace consumes local storage.

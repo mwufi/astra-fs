@@ -1,0 +1,50 @@
+{
+  "reader_binary_commit": "db81717",
+  "storage": "Private R2, disposable prefix with existing files",
+  "fixture": "Generated node_modules, single scoped package and relative .bin link, 10,000 seeded 4 KiB random files, 9 MiB incompressible file",
+  "source_unchanged": true,
+  "timing_unit": "seconds",
+  "trials": 1,
+  "results": [
+    {
+      "engine": "blood",
+      "prior_entries": 2012
+    },
+    {
+      "step": "plan",
+      "files": 10005,
+      "bytes": 50397344,
+      "links": 1,
+      "duration": 2.76
+    },
+    {
+      "step": "import",
+      "files": 10005,
+      "bytes": 50397344,
+      "links": 1,
+      "duration": 30.873
+    },
+    {
+      "step": "verify",
+      "files": 10005,
+      "bytes": 50397344,
+      "links": 1,
+      "duration": 13.142
+    },
+    {
+      "step": "restore",
+      "files": 10005,
+      "bytes": 50397344,
+      "links": 1,
+      "duration": 6.687
+    },
+    {
+      "cold_restore": true,
+      "executable": true,
+      "all_bytes_verified": true
+    },
+    {
+      "ok": true
+    }
+  ]
+}

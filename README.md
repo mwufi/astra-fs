@@ -2,6 +2,8 @@
 
 **Branchable workspaces for agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
 
+**Pick a workflow** · [Coding, large worlds and shared video](docs/ARCHITECTURE.md#fit-by-workload). See how [file saves, cross-machine publication and optional history](docs/ARCHITECTURE.md) differ, with [matched Astra and LSVD results](docs/benchmarks/lsvd-layer.md).
+
 **Private R2** · [Set up a Finder drive, verify a folder and grant a worker access](docs/PRIVATE-R2.md). A Mac and a trusted cloud agent can talk to the same private bucket directly. The [latest six-pair trial](docs/benchmarks/r2-mac-paired.json) decoded a frame near the end of a 2.15 GB movie in a median 0.563 seconds after opening the workspace. Each run consumed 2.33 MB of R2 response bodies, including metadata.
 
 ![Cloud agents and Finder exchange edits through a private gateway. The Mac can request only the ranges needed for playback.](docs/drive-flow.svg)

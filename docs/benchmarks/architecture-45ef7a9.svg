@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 1058" width="1220" height="1058" role="img" aria-labelledby="heading caption">
+<title id="heading">What happens after a 4 KiB overwrite?</title><desc id="caption">Both stacks receive the same bytes. LSVD addresses disk sectors. Astra updates a versioned file.</desc>
+<rect width="1220" height="1058" rx="28" fill="#f4f6fa"/><g font-family="Inter, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif">
+<text x="44" y="43" font-size="15" fill="#495a72" font-weight="700" text-anchor="start" font-family="Menlo, Consolas, monospace">ASTRA   /   SYSTEM DESIGN                                      01    /    BOAT  •  MEASURED</text>
+<text x="44" y="98" font-size="42" fill="#122644" font-weight="720" text-anchor="start">What happens after a 4 KiB overwrite?</text>
+<text x="45" y="138" font-size="21" fill="#485f75" font-weight="440" text-anchor="start">Both stacks receive the same bytes. LSVD addresses disk sectors. Astra updates a versioned file.</text>
+<rect x="42" y="170" width="1136" height="68" rx="14" fill="#122946" stroke="none"/>
+<text x="610" y="213" font-size="22" fill="#ffffff" font-weight="600" text-anchor="middle">One Linux process   →   direct I/O through FUSE   →   one offset in a 64 MiB file</text>
+<path d="M319 239v18m-6 -6l6 6 6 -6" stroke="#047664" stroke-width="2.5" fill="none"/>
+<rect x="42" y="264" width="554" height="433" rx="19" fill="#ffffff" stroke="#d8dfea"/>
+<rect x="58" y="280" width="522" height="55" rx="11" fill="#e1f3ee" stroke="none"/>
+<text x="76" y="316" font-size="25" fill="#047664" font-weight="670" text-anchor="start">LSVD   /   Virtual disk</text>
+<path d="M81 377L81 430" stroke="#d1dce8" fill="none" stroke-width="2"/>
+<rect x="65" y="350" width="32" height="32" rx="16" fill="#047664" stroke="none"/>
+<text x="81" y="372" font-size="16" fill="white" font-weight="650" text-anchor="middle">1</text>
+<text x="112" y="374" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Write sectors</text>
+<text x="112" y="401" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">The test adapter calls the C++ block library.</text>
+<path d="M81 457L81 510" stroke="#d1dce8" fill="none" stroke-width="2"/>
+<rect x="65" y="430" width="32" height="32" rx="16" fill="#047664" stroke="none"/>
+<text x="81" y="452" font-size="16" fill="white" font-weight="650" text-anchor="middle">2</text>
+<text x="112" y="454" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Log and map the new bytes</text>
+<text x="112" y="481" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">Track logical sectors in memory and batch writes.</text>
+<path d="M81 537L81 617" stroke="#d1dce8" fill="none" stroke-width="2"/>
+<rect x="65" y="510" width="32" height="32" rx="16" fill="#047664" stroke="none"/>
+<text x="81" y="532" font-size="16" fill="white" font-weight="650" text-anchor="middle">3</text>
+<text x="112" y="534" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Write a data object</text>
+<text x="112" y="561" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">Each batch records its own sector locations.</text>
+<text x="112" y="585" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">A checkpoint can save the full map later.</text>
+<rect x="65" y="617" width="32" height="32" rx="16" fill="#047664" stroke="none"/>
+<text x="81" y="639" font-size="16" fill="white" font-weight="650" text-anchor="middle">4</text>
+<text x="112" y="641" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Flush the object batch</text>
+<text x="112" y="668" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">rbd_flush waits for outstanding backend writes.</text>
+<path d="M319 697v17m-6 -6l6 6 6 -6" stroke="#047664" stroke-width="2.5" fill="none"/>
+<path d="M901 239v18m-6 -6l6 6 6 -6" stroke="#5248b5" stroke-width="2.5" fill="none"/>
+<rect x="624" y="264" width="554" height="433" rx="19" fill="#ffffff" stroke="#d8dfea"/>
+<rect x="640" y="280" width="522" height="55" rx="11" fill="#edeaff" stroke="none"/>
+<text x="658" y="316" font-size="25" fill="#5248b5" font-weight="670" text-anchor="start">Astra v1   /   Shared filesystem</text>
+<path d="M663 377L663 430" stroke="#d1dce8" fill="none" stroke-width="2"/>
+<rect x="647" y="350" width="32" height="32" rx="16" fill="#5248b5" stroke="none"/>
+<text x="663" y="372" font-size="16" fill="white" font-weight="650" text-anchor="middle">1</text>
+<text x="694" y="374" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Write a range of a named file</text>
+<text x="694" y="401" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">The mount stages an edit against a pinned revision.</text>
+<path d="M663 457L663 510" stroke="#d1dce8" fill="none" stroke-width="2"/>
+<rect x="647" y="430" width="32" height="32" rx="16" fill="#5248b5" stroke="none"/>
+<text x="663" y="452" font-size="16" fill="white" font-weight="650" text-anchor="middle">2</text>
+<text x="694" y="454" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Sync the local journal</text>
+<text x="694" y="481" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">SQLite saves the edit. Local fsync can finish here.</text>
+<path d="M663 537L663 617" stroke="#d1dce8" fill="none" stroke-width="2"/>
+<rect x="647" y="510" width="32" height="32" rx="16" fill="#5248b5" stroke="none"/>
+<text x="663" y="532" font-size="16" fill="white" font-weight="650" text-anchor="middle">3</text>
+<text x="694" y="534" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Force publication for this test</text>
+<text x="694" y="561" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">The gateway checks the head. Blood verifies the old</text>
+<text x="694" y="585" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">frame, then writes data, index and commit objects.</text>
+<rect x="647" y="617" width="32" height="32" rx="16" fill="#5248b5" stroke="none"/>
+<text x="663" y="639" font-size="16" fill="white" font-weight="650" text-anchor="middle">4</text>
+<text x="694" y="641" font-size="21" fill="#142c4a" font-weight="640" text-anchor="start">Advance the branch conditionally</text>
+<text x="694" y="668" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">Publish only if the head still matches the base.</text>
+<path d="M901 697v17m-6 -6l6 6 6 -6" stroke="#5248b5" stroke-width="2.5" fill="none"/>
+<rect x="42" y="721" width="1136" height="63" rx="14" fill="#dfE7f1" stroke="none"/>
+<text x="610" y="760" font-size="22" fill="#142c4a" font-weight="630" text-anchor="middle">Both paths   →   syncfs on the same guest filesystem   →   stop timer</text>
+<text x="45" y="827" font-size="23" fill="#142c4a" font-weight="650" text-anchor="start">Median elapsed time</text>
+<text x="1174" y="827" font-size="17" fill="#4e627a" font-weight="480" text-anchor="end">32 matched edits   •   one VM   •   local object directories</text>
+<text x="45" y="875" font-size="20" fill="#142c4a" font-weight="640" text-anchor="start">LSVD</text>
+<rect x="190" y="852" width="797" height="30" rx="7" fill="#e1e7ef" stroke="none"/>
+<rect x="190" y="852" width="78.6" height="30" rx="7" fill="#047664" stroke="none"/>
+<text x="1174" y="876" font-size="23" fill="#047664" font-weight="680" text-anchor="end" font-family="Menlo, Consolas, monospace">1.97 ms</text>
+<text x="45" y="929" font-size="20" fill="#142c4a" font-weight="640" text-anchor="start">Astra v1</text>
+<rect x="190" y="906" width="797" height="30" rx="7" fill="#e1e7ef" stroke="none"/>
+<rect x="190" y="906" width="797.0" height="30" rx="7" fill="#5248b5" stroke="none"/>
+<text x="1174" y="930" font-size="23" fill="#5248b5" font-weight="680" text-anchor="end" font-family="Menlo, Consolas, monospace">20.01 ms</text>
+<text x="45" y="981" font-size="21" fill="#142c4a" font-weight="600" text-anchor="start">Astra spent 16.84 ms in publication alone. The two write calls each returned in about 0.22 ms.</text>
+<text x="45" y="1022" font-size="17" fill="#4e627a" font-weight="440" text-anchor="start">Astra 45ef7a9   /   CCI-MOC LSVD a73bbe5   •   Fresh clients verified every byte after the timed run. No R2 or Ceph.</text>
+</g></svg>
