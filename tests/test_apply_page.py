@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_gateway_small as small
 from bridges.cloud.origin import Error, Upload
 from reference.driftfs import layout
+from reference.driftfs.repo import Repo
 from reference.driftfs.store import Conflict
 from scripts.astra_auth import Principal
 
@@ -57,8 +58,8 @@ class ApplyPage(unittest.TestCase):
         return [binary or self.binary, "--store", self.repo.io.store.root, "--stats", "apply",
                 "--base", self.base.id, "-b", branch, "-m", RECEIPT, "--", manifest]
 
-    def apply(self, branch, ops, *, binary=None, status=0):
-        run = subprocess.run(self.command(branch, ops, binary), capture_output=True, timeout=10)
+    def apply(self, branch, ops, *, binary=None, status=0, timeout=10):
+        run = subprocess.run(self.command(branch, ops, binary), capture_output=True, timeout=timeout)
         self.assertEqual(run.returncode, status, run.stderr)
         if not status:
             snap = self.repo.snapshot(branch)
@@ -223,6 +224,101 @@ class ApplyPage(unittest.TestCase):
         os.link(self.source, self.lab.root / "alias")
         self.apply("main", [dict(op="put", path=sample(0)[0], source="data")], status=1)
         self.assertEqual(self.repo.head("main")[0], self.base.id)
+
+    def test_empty_replacement_and_metadata_fallback(self):
+        self.base = self.repo.snapshot(self.prepare(1000))
+        path = sample(999)[0]
+        page = bisect_right(self.base.starts, path) - 1
+        self.source.write_bytes(b"")
+        os.utime(self.source, ns=(1_700_000_000_000_000_123,) * 2)
+        result, stats = self.apply("main", [dict(op="put", path=path, source="data", mode=0o751)])
+        self.assertEqual(result.entry(path)["size"], 0)
+        self.assertEqual(result.entry(path)["chunks"], [])
+        self.assertEqual(result.entry(path)["mode"], 0o751)
+        self.assertEqual(result.entry(path)["mtime"], self.source.stat().st_mtime_ns)
+        self.assertEqual([i for i, key in enumerate(result.ids) if key != self.base.ids[i]], [page])
+        self.assertEqual(stats["puts"], 3)
+        self.base = result
+        self.source.write_bytes(b"new")
+        moved, _ = self.apply("main", [
+            dict(op="put", path=path, source="data"),
+            dict(op="chmod", path=path, mode=0o600),
+            dict(op="rename", path=path, to="src/pkg-0009/moved.ts"),
+        ])
+        self.assertNotIn(path, moved.entries)
+        self.assertEqual(moved.entry("src/pkg-0009/moved.ts")["mode"], 0o600)
+        self.assertEqual(moved.read("src/pkg-0009/moved.ts"), b"new")
+        self.assertEqual(self.repo.head("main")[0], moved.id)
+
+    def test_crash_after_immutable_commit_before_ref_can_retry(self):
+        self.base = self.repo.snapshot(self.prepare(1000))
+        path = sample(999)[0]
+        self.source.write_bytes(b"recovered after restart")
+        root = self.repo.io.store.root
+        before = {p.name for p in (root / "commits").glob("*/*")}
+        lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        child = None
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            child = subprocess.Popen(self.command("main", [dict(op="put", path=path, source="data")]),
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            deadline = time.monotonic() + 15
+            while {p.name for p in (root / "commits").glob("*/*")} == before:
+                self.assertIsNone(child.poll(), "apply exited before staging its immutable commit")
+                self.assertLess(time.monotonic(), deadline, "apply did not stage its commit")
+                time.sleep(0.005)
+            self.assertEqual(self.repo.head("main")[0], self.base.id)
+            child.kill()
+            child.communicate(timeout=5)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            os.close(lock)
+            if child is not None and child.poll() is None:
+                child.kill()
+                child.communicate(timeout=5)
+        cold = Repo(root, workers=1)
+        self.assertEqual(cold.snapshot("main").id, self.base.id)
+        self.assertEqual(cold.snapshot("main").read(path), sample(999)[1])
+        tip, _ = self.apply("main", [dict(op="put", path=path, source="data")])
+        self.assertEqual(tip.read(path), b"recovered after restart")
+        self.assertEqual(tip.commit["parents"], [self.base.id])
+
+    @unittest.skipUnless(os.getenv("ASTRA_APPLY_SPARSE_2G"), "opt-in 2 GiB source scan")
+    def test_sparse_two_gib_replacement_preserves_ranges_and_metadata(self):
+        self.base = self.repo.snapshot(self.prepare(1000))
+        path = sample(999)[0]
+        size = (2 << 30) + 17
+        with self.source.open("wb") as stream:
+            stream.truncate(size)
+            stream.seek(0)
+            stream.write(b"begin")
+            stream.seek(size - 3)
+            stream.write(b"end")
+        self.assertLess(self.source.stat().st_blocks * 512, 16 << 20)
+        os.utime(self.source, ns=(1_700_000_000_000_000_321,) * 2)
+        result, _ = self.apply("main", [dict(op="put", path=path, source="data", mode=0o640)],
+                               timeout=240)
+        entry = result.entry(path)
+        self.assertEqual(entry["size"], size)
+        self.assertEqual(sum(loc[1] for loc in entry["chunks"]), size)
+        self.assertEqual(entry["mode"], 0o640)
+        self.assertEqual(entry["mtime"], self.source.stat().st_mtime_ns)
+        for offset, expected in ((0, b"begin"), (1 << 20, b"\0" * 5),
+                                 (1 << 30, b"\0" * 5), (size - 3, b"end")):
+            self.assertEqual(result.read(path, offset, len(expected)), expected)
+        source_hash, restored_hash = hashlib.sha256(), hashlib.sha256()
+        with self.source.open("rb") as source:
+            for offset in range(0, size, 16 << 20):
+                length = min(16 << 20, size - offset)
+                original = source.read(length)
+                restored = result.read(path, offset, length)
+                self.assertEqual(len(original), length)
+                self.assertEqual(len(restored), length)
+                source_hash.update(original)
+                restored_hash.update(restored)
+        self.assertEqual(restored_hash.digest(), source_hash.digest())
+        self.assertEqual([i for i, key in enumerate(result.ids) if key != self.base.ids[i]],
+                         [bisect_right(self.base.starts, path) - 1])
 
 
 if __name__ == "__main__":
