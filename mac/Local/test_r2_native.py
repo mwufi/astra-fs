@@ -370,7 +370,7 @@ class Native(unittest.TestCase):
     def test_native_publication_and_metered_reads(self):
         binary = Path(BINARY).resolve(strict=True)
         with contextlib.ExitStack() as stack:
-            temp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            temp = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve(strict=True)
             stack.enter_context(
                 patch.dict(
                     os.environ,
