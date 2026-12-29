@@ -151,6 +151,8 @@ struct OfflineFolderForm: View {
                     Label(copy.status.title, systemImage: copy.status.icon)
                         .font(.headline).foregroundStyle(copy.status.attention ? Color.orange : Color.primary)
                     Text(copy.status.reason)
+                    Text("Dot names and protected files, including .key bundles, are not synced or counted in this status.")
+                        .font(.callout).foregroundStyle(.secondary)
                     if copy.status.phase == .review {
                         deletions("On this Mac", copy.status.deletesHere, copy.status.sampleHere)
                         deletions("In the workspace", copy.status.deletesThere, copy.status.sampleThere)

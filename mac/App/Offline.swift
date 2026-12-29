@@ -75,6 +75,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
 
     var sidebarTitle: String {
         if phase == .ready && !attention && skipped > 0 { return "\(skipped) over limit" }
+        if phase == .ready && !attention { return "Eligible files synced" }
         return title
     }
 
@@ -98,7 +99,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         case .ready:
             if deferredConflicts > 0 { return "Unsent edits" }
             if conflicts > 0 { return "Check conflict copies" }
-            return skipped > 0 ? "Synced with limits" : "Up to date"
+            return skipped > 0 ? "Eligible files synced with limits" : "Eligible files up to date"
         case .retrying: return busyCount == nil ? "Reconnecting folder…" : "Waiting for open files"
         case .stopping: return "Pausing folder…"
         case .review: return "Review deletions"

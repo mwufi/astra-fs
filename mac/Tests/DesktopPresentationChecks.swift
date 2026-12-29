@@ -240,9 +240,11 @@ struct DesktopPresentationChecks {
         try model.receiveStatus("ready")
         let complete = model.offline!.status
         precondition(complete.icon == "checkmark.circle" && complete.deferredDownloads == nil)
+        precondition(complete.title == "Eligible files up to date" && complete.sidebarTitle == "Eligible files synced")
         try model.receiveStatus("ready", skipped: 1)
         let limited = model.offline!.status
         precondition(limited.deferredDownloads == "1 download deferred" && limited.sidebarTitle == "1 over limit")
+        precondition(limited.title == "Eligible files synced with limits")
         precondition(!limited.attention && limited.icon == "info.circle")
         try menu("sync-menu-deferred")
         try model.receiveStatus("retrying", busy: 1, skipped: 2)
