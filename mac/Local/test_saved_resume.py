@@ -282,7 +282,7 @@ offline.main()
         return original, moved, dict(commit=tip, resumeKey=self.key, approvedDeletes=review["reviewKey"])
 
     @staticmethod
-    def edit_open_successor(editor):
+    def edit_open_file(editor):
         # Preserve the original size and mtime while changing the bytes.
         fd = editor.fileno()
         stamp = os.fstat(fd)
@@ -307,7 +307,7 @@ offline.main()
         ) as proc:
             self.mac.wait(proc, "retrying")
             self.assertTrue(os.path.samestat(moved.stat(), os.fstat(editor.fileno())))
-            self.edit_open_successor(editor)
+            self.edit_open_file(editor)
             editor.close()
             self.mac.wait(proc)
             self.assertEqual(proc.wait(timeout=5), 0)
@@ -319,11 +319,76 @@ offline.main()
         original, moved, approved = self.reviewed_revert(interrupted=True)
         with moved.open("r+b") as editor:
             self.interrupt("link", "new", original.name, **approved)
-            self.edit_open_successor(editor)
+            self.edit_open_file(editor)
         with self.mac.helper(**approved, notifyChanges=True) as proc:
             self.mac.wait(proc)
             self.assertEqual(proc.wait(timeout=5), 0)
         self.assert_both_published(original, moved)
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Finder move")
+    def test_busy_revert_keeps_metadata_added_after_removal_approval(self):
+        original, moved, approved = self.reviewed_revert(interrupted=True, retag=False)
+        original.write_bytes(b"edit")
+        with moved.open("rb") as reader, self.mac.helper(**approved, notifyChanges=True) as proc:
+            self.assertEqual(self.mac.wait(proc, "retrying")["busyCount"], 1)
+            self.assertTrue(os.path.samestat(moved.stat(), os.fstat(reader.fileno())))
+            # A was published while removal of B was busy. The user edits B
+            # after approval, so those changes were never part of the review.
+            self.lab.put_xattr(moved, TAG_KEY, NEW_TAG)
+            moved.chmod(0o400)
+            reader.close()
+            review = self.mac.wait(proc, "review")
+        self.assertNotEqual(review["reviewKey"], approved["approvedDeletes"])
+        self.assertEqual(review["sampleHere"], [moved.name])
+        self.assertEqual(original.read_bytes(), b"edit")
+        self.assertEqual(moved.read_bytes(), b"base")
+        self.assertEqual(self.lab.read_xattr(moved, TAG_KEY), NEW_TAG)
+        self.assertEqual(stat.S_IMODE(moved.stat().st_mode), 0o400)
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Finder move")
+    def test_live_revert_keeps_late_metadata_after_publishing_original_edit(self):
+        original, moved = self.folder / "note.txt", self.folder / "edit.txt"
+        pin = self.peer_move(original, moved)
+        with original.open("r+b") as editor, self.mac.helper(
+            commit=pin, resumeKey=self.key, notifyChanges=True
+        ) as proc:
+            self.assertEqual(self.mac.wait(proc, "retrying")["busyCount"], 1)
+            # Stay in the live session. No manual removal approval is pending.
+            with moved.open("rb"):
+                self.peer_move(moved, original)
+                self.edit_open_file(editor)
+                editor.close()
+                self.assertEqual(self.mac.wait(proc, "retrying")["busyCount"], 1)
+                self.lab.put_xattr(moved, TAG_KEY, NEW_TAG)
+                moved.chmod(0o400)
+            self.mac.wait(proc, "blocked")
+        self.assertEqual(original.read_bytes(), b"late")
+        self.assertEqual(moved.read_bytes(), b"base")
+        self.assertEqual(self.lab.read_xattr(moved, TAG_KEY), NEW_TAG)
+        self.assertEqual(stat.S_IMODE(moved.stat().st_mode), 0o400)
+        self.assertFalse(list(self.folder.glob(".astra-sync-*")))
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Finder move")
+    def test_busy_revert_allows_independent_upload_before_original_closes(self):
+        original, moved, approved = self.reviewed_revert()
+        (self.folder / "independent").write_bytes(b"other")
+        # B is closed. Only the dependency on the open A protects it here.
+        with original.open("rb") as reader, self.mac.helper(**approved) as proc:
+            state = self.mac.wait(proc, "retrying")
+            self.assertEqual((state["busyCount"], state["skipped"]), (1, 0))
+            self.assertEqual(reader.read(), b"base")
+            self.assertIsNone(self.lab.read_xattr(original, TAG_KEY))
+            self.assertEqual(self.lab.read_xattr(moved, TAG_KEY), NEW_TAG)
+            self.assertIn("work/independent", self.lab.paths())
+            reader.close()
+            # The upload advanced the head. Recheck approval for B on that commit.
+            review = self.mac.wait(proc, "review")
+        self.assertEqual(review["sampleHere"], [moved.name])
+        self.assertNotEqual(review["reviewKey"], approved["approvedDeletes"])
+        self.resume("ready", approvedDeletes=review["reviewKey"])
+        self.assertEqual(self.lab.read_xattr(original, TAG_KEY), NEW_TAG)
+        self.assertEqual(original.read_bytes(), b"base")
+        self.assertFalse(moved.exists())
 
     def test_interrupted_manual_removal_is_restored_before_resume_review(self):
         (self.lab.a / "note.txt").unlink()

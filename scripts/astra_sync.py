@@ -1155,21 +1155,32 @@ class Sync:
                 self.remember(path, local[path], published[path])
                 self.ledger.put("U" + path, None)
 
-    def reverse_moves(self, matched, plan, local, remote, base):
+    def reverse_moves(self, plan, local, remote, base):
         # A peer restored A while A and its installed successor B both exist.
         # Compare both copies with their shared metadata before retiring either.
         restore = {}
         if sys.platform != "darwin" or not plan.remove_here:
             return restore
         used = set(plan.reuse.values())
-        for path in matched:
-            old = base.get(path, {})
+        for path, old in base.items():
             source = old.get("moved_to")
-            if (source not in plan.remove_here or local[path]["sha"] != old["sha"]
+            if (source not in plan.remove_here or path not in local or path not in remote
                     or remote[path]["id"] != old["id"] or base[source]["id"] != old["id"]):
                 continue
-            here = self.folder.move_metadata(path, local[path])
             there = self.folder.move_metadata(source, local[source])
+            if path in plan.put:
+                # Publishing an edit to A will clear A's move record. Guard B
+                # through a busy retry without claiming A still has B's bytes.
+                require(
+                    source not in used and there == old.get("move_meta")
+                    and local[source]["stamp"][:2] == base[source]["stamp"][:2],
+                    "conflicting local edits after a reverted move, keep both files for review",
+                )
+                self.ledger.put("F" + source, dict(base[source], move_meta=there))
+                used.add(source)
+                continue
+            require(local[path]["sha"] == old["sha"], "changed move baseline")
+            here = self.folder.move_metadata(path, local[path])
             if here == there or there == old.get("move_meta"):
                 # Even without a replacement, cleanup of B can be interrupted.
                 # Switch its provenance in the same transaction that accepts A.
@@ -1293,19 +1304,33 @@ class Sync:
 
         matched = (local.keys() & remote.keys()) - plan.put - plan.pull - plan.skipped
         with self.ledger.db:
-            restore = self.reverse_moves(matched, plan, local, remote, base)
+            restore = self.reverse_moves(plan, local, remote, base)
             for path in retired | (absent - remote.keys()):
                 self.ledger.put("F" + path, None)
             for path in matched:
                 if path not in restore and base.get(path) != dict(local[path], id=remote[path]["id"]):
                     self.remember(path, local[path], remote[path])
 
+        def defer_removal(path):
+            if path not in plan.reuse.values():  # a completed move already excludes its source
+                plan.remove_here.remove(path)
+            plan.skipped.add(path)
+            plan.busy.add(path)
+            empty_here.difference_update(ancestors(path))
+
         for path in sorted(make_here):
             self.checkpoint()
             local[path] = self.folder.mkdir(path)
         for path, source in sorted(restore.items()):
             self.checkpoint()
-            self.fetch(path, local, remote, plan, restore=source)
+            try:
+                self.fetch(path, local, remote, plan, restore=source)
+            except _FileBusy:
+                if self.ledger.get("local") is not None:
+                    raise
+                # A is still open. Keep B and its approval pending until A
+                # has the verified copy, without stalling unrelated transfers.
+                defer_removal(source)
         for path in pulls:
             self.checkpoint()
             try:
@@ -1360,11 +1385,7 @@ class Sync:
             except _FileBusy:
                 if self.ledger.get("local") is not None:
                     raise
-                if path not in plan.reuse.values():  # a completed move already excludes its source
-                    plan.remove_here.remove(path)
-                plan.skipped.add(path)
-                plan.busy.add(path)
-                empty_here.difference_update(ancestors(path))
+                defer_removal(path)
         for path in sorted(empty_here, reverse=True):
             self.checkpoint()
             self.folder.rmdir(path, local[path])
