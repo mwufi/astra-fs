@@ -1,0 +1,105 @@
+namespace durablelog
+
+// bench.py compiles this entry with the lab and the repository's store/store.blood
+// in a private workspace. Each sample publishes the same in-memory payload twice.
+@derive(std.Json)
+priv struct Sample {
+    step: u64
+    log_first: bool
+    v1_ns: u64 = 0
+    log_ns: u64 = 0
+    payload: u64 = 0
+    log_bytes: u64 = 0
+}
+
+priv fn native(mut client: drift.store.Client, base: str, next: str, items: [Item]) -> u64
+    needs { std.sys.Host } fails { drift.store.Problem } {
+    let start = std.sys.Clock.now()
+    for item in items { drift.store.put(mut client, item.key, item.data)? }
+    drift.store.cas(mut client, "main", base, next)?
+    std.sys.Clock.now() - start
+}
+
+priv fn append(mut log: Log, base: str, items: [Item]) -> u64
+    needs { std.sys.Host } fails { Problem, std.sys.IoError } {
+    let start = std.sys.Clock.now()
+    log.publish(base, items)?
+    std.sys.Clock.now() - start
+}
+
+priv fn paired(root: str, source: str, plan: [str], reverse: bool) -> str
+    needs { std.sys.Host } fails { Problem, std.sys.IoError, drift.store.Problem } {
+    let start = std.sys.Clock.now()
+    let client = drift.store.connect(std.path.join(root, "v1"))?
+    defer drift.store.close(move client)
+    let middle = std.sys.Clock.now()
+    let log = open_log(std.path.join(root, "log"), true, "")?
+    defer close_log(move log)
+    let stop = std.sys.Clock.now()
+    std.sys.Stdio.write_out("{\"connect_ns\":${middle-start},\"init_ns\":${stop-middle}}\n")?
+    let base = ""
+    for step in 0..plan.len() {
+        let items = load_items(source, plan[step].split(" "))?
+        let key = items[items.len()-1].key
+        let next = key[key.len()-64..key.len()].clone()
+        let sample = Sample {step, log_first:((step % 2) == 0) != reverse}
+        for item in items { sample.payload += item.data.len() }
+        let before = log.index.end
+        if sample.log_first {
+            sample.log_ns = append(mut log, base, items)?
+            sample.v1_ns = native(mut client, base, next, items)?
+        } else {
+            sample.v1_ns = native(mut client, base, next, items)?
+            sample.log_ns = append(mut log, base, items)?
+        }
+        if log.index.head != next { fail bad("unexpected log head") }
+        base = move next
+        sample.log_bytes = log.index.end - before
+        std.sys.Stdio.write_out("${std.json.encode(sample)}\n")?
+    }
+    log.index.receipt()
+}
+
+priv fn measure(args: [str]) needs { std.sys.Host }
+    fails { Problem, std.sys.IoError, drift.store.Problem, std.Malformed } {
+    if args.len() != 3 || args[1].contains("://") { fail bad("expected fixture, target and order") }
+    let source = std.path.join(args[0], "source")
+    let plan = std.sys.Fs.read_text(std.path.join(args[0], "plan"))?.trim().lines()
+    let root = args[1]
+    let receipt = paired(root, source, plan, args[2] == "reverse")?
+
+    let start = std.sys.Clock.now()
+    let client = drift.store.connect(std.path.join(root, "v1"))?
+    defer drift.store.close(move client)
+    let head = drift.store.head(mut client, "main")?
+    let middle = std.sys.Clock.now()
+    let log = open_log(std.path.join(root, "log"), false, receipt)?
+    defer close_log(move log)
+    let stop = std.sys.Clock.now()
+    if log.torn != 0 || log.index.head != head || log.index.receipt() != receipt {
+        fail bad("reopened head or receipt mismatch")
+    }
+    // Verify all historical bytes after closing and reopening both stores.
+    for line in plan {
+        let items = load_items(source, line.split(" "))?
+        for item in items {
+            if !std.bytes.eq(log.get(item.key)?, item.data) ||
+               !std.bytes.eq(drift.store.get(mut client, item.key)?, item.data) {
+                fail bad("historical object mismatch")
+            }
+        }
+    }
+    std.sys.Stdio.write_out("{\"head_ns\":${middle-start},\"replay_ns\":${stop-middle}}\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        measure(std.os.args())?
+        0
+    } catch {
+        Problem {reason} => { std.sys.Stdio.eprintln(reason); 1 },
+        drift.store.Problem {reason} => { std.sys.Stdio.eprintln(reason); 1 },
+        std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("$kind $path"); 1 },
+        std.Malformed {..} => { std.sys.Stdio.eprintln("invalid plan"); 1 }
+    }
+}
