@@ -19,6 +19,14 @@ DRIFT_TEST_FUSE=1 python3 -IB tests/test_layer_mount.py
 
 The first command after the build should run 11 tests with no skips. Five exercise the threaded kernel mount, including concurrent writes across two inodes, duplicate close, independent observer reads and SIGKILL followed by cold replay. The second suite checks the single-threaded default. The kernel tests make no assumption about the number of grouped requests.
 
+## Check grouped fsync measurements
+
+Run `python3 -IB tests/test_layer_group_bench.py` before the [mounted benchmark](group-benchmark.md). With `ASTRA_LAYER_BIN` set, the tests also run both callback modes against the native helper without mounting a filesystem.
+
+A missing initialization marker can fail even a clean sync. Each fault probe first stages eight distinct replacements, reads all eight through their mounted handles and checks that the committed WAL is unchanged. Only then does it remove the marker and request sync. The artifact records the eight readback hashes in `staged`.
+
+Each timed row records zero-based writer indices in WAL order in `wal_writers`. Split this list by the existing `batches` sizes. Each round must include each writer once. Each batch must admit a publication time in WAL order, after all its writes started and before any member returned from fsync. A peer can publish a write before its caller returns from pwrite. Both collection and offline verification check these bounds. They can rule out impossible timings, but cannot establish the actual instant of publication or power-loss durability. Verify older artifacts with the exact driver revision that collected them.
+
 ## Run the v2 lab suite on Mac or Linux
 
 [check-layer.sh](../../scripts/check-layer.sh) uses prebuilt binaries and Python 3.10+ with `-IB`. Run as an ordinary user with a private writable temporary directory. The script stops at the first failure and installs nothing. From the repository root, set the executable paths and run the default suite.

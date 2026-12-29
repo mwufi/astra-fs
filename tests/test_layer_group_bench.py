@@ -30,6 +30,7 @@ def simulated():
             base = bench.fixture(0, 8, layout, 1)[3]
             data["faults"].append(dict(mode=mode, layout=layout, errors=[errno.EIO] * 8,
                                        first=[bench.sha(b) for b in base.values()],
+                                       staged=[bench.sha(b) for b in bench.fault_blocks()],
                                        observer=[bench.sha(b) for b in base.values()]))
     for pair, n, layout, mode in bench.schedule(2):
         bodies = bench.fixture(pair, n, layout, 4)[3]
@@ -37,7 +38,8 @@ def simulated():
         samples = [[[at + i, at + 20 + i, at + cost + i] for at in range(0, 800, 200)]
                    for i in range(n)]
         data["rows"].append(dict(cell=[pair, n, layout, mode], samples=samples,
-                                 batches=[n] * 4, observer=[bench.sha(b) for b in bodies.values()]))
+                                 batches=[n] * 4, wal_writers=list(range(n)) * 4,
+                                 observer=[bench.sha(b) for b in bodies.values()]))
     return data
 
 
@@ -85,11 +87,17 @@ class Controller(unittest.TestCase):
             (("faults", 0, "errors"), [0] * 8),
             (("faults", 0, "observer"), ["bad"]),
             (("faults", 0, "first"), ["bad"]),
+            (("faults", 0, "staged"), []),
+            (("faults", 1, "staged", 1), baseline["faults"][1]["staged"][0]),
             (("rows", 1, "observer"), ["bad"]),
             (("rows", 0, "samples", 0, 1), [70, 200, 220]),
             (("rows", 1, "samples"), []),
             (("rows", 0, "batches"), []),
             (("rows", 10, "batches"), [7, 2, 7, 8, 8]),
+            (("rows", 4, "wal_writers"), []),
+            (("rows", 4, "wal_writers", 0), 1),
+            (("rows", 4, "wal_writers", 4), 4),
+            (("rows", 4, "wal_writers", 8), False),
             (("rows", 1, "cell", 3), "fake"),
             (("rows",), baseline["rows"][:-1]),
             (("pairs",), 3),
@@ -101,6 +109,53 @@ class Controller(unittest.TestCase):
             cursor[keys[-1]] = value
             with self.subTest(keys=keys), self.assertRaises(ValueError):
                 bench.validate(data)
+
+    def test_batch_order_must_fit_fsync_windows(self):
+        data = simulated()
+        data.update(system=dict(platform="linux"), worker=bench.sha(b"test"), scripts=bench.programs())
+        row = next(r for r in data["rows"] if r["cell"] == [0, 4, "distinct", "group"])
+        # Four sequential callers cannot share one batch, even with a perfect final image.
+        row["samples"] = [[[1000 * step + 100 * i + t for t in (1, 10, 20)]
+                           for step in range(4)] for i in range(4)]
+        with self.assertRaisesRegex(ValueError, "impossible WAL"):
+            bench.verify_artifact(data)
+        row["batches"] = [1] * 16
+        bench.verify_artifact(data)
+        # Each singleton is possible alone, but the WAL cannot reverse two of them.
+        row["wal_writers"][-2:] = [3, 2]
+        with self.assertRaisesRegex(ValueError, "impossible WAL"):
+            bench.verify_artifact(data)
+
+    def test_publication_can_precede_a_peers_pwrite_return(self):
+        # Writer 1 was descheduled after staging its write. Writer 0's fsync
+        # includes it before writer 1 receives the pwrite acknowledgement.
+        samples = [[[3, 4, 5]], [[1, 6, 7]], [[8, 9, 10]]]
+        bench.check_batches([2, 1], [1, 0, 2], samples)
+        with self.assertRaisesRegex(ValueError, "impossible WAL"):
+            bench.check_batches([1, 2], [1, 0, 2], samples)
+
+    def test_failure_probe_rejects_acknowledged_but_missing_write(self):
+        # Even a clean session can report EIO for a missing marker.
+        api = Mock()
+        api.pwrite.return_value = bench.BLOCK
+        api.pread.side_effect = bench.fault_blocks()[:-1] + [bytes(bench.BLOCK)]
+        api.fsync.side_effect = OSError(errno.EIO, "marker missing")
+
+        @contextlib.contextmanager
+        def session(binary, root, ids, mode, fault):
+            (root / "layer.init").touch()
+            (root / "layer.wal").touch()
+            yield range(8), api
+
+        with (
+            patch.object(bench, "measure", return_value=[[[1, 2, 3]]] * 8),
+            patch.object(bench, "observe", return_value=[]),
+            patch.object(bench, "batches", return_value=([8], list(range(8)))),
+            self.assertRaisesRegex(ValueError, "missing staged replacement"),
+        ):
+            bench.fault_probe(None, "group", "same", session)
+        self.assertEqual(api.pwrite.call_count, 8)
+        api.fsync.assert_not_called()
 
     def test_incomplete_write_or_lost_sync_aborts(self):
         for mode in ("short", "error"):
@@ -187,7 +242,7 @@ class Controller(unittest.TestCase):
                 bench.verify_artifact(records)
 
     def test_controller_refuses_mac_or_missing_opt_in(self):
-        with patch.object(bench, "mounted") as launch:
+        with patch.object(bench.subprocess, "Popen") as launch:
             for system in ("linux", "darwin"):
                 with patch.object(sys, "platform", system), patch.dict(os.environ, DRIFT_TEST_FUSE="0"):
                     with self.assertRaises(ValueError):
@@ -250,7 +305,10 @@ class Native(unittest.TestCase):
             with callbacks(BINARY, root, ids, "group", False) as (handles, api):
                 bench.measure(handles, api, operations)
             wal = (root / "layer.wal").read_bytes()
-        self.assertEqual(sum(bench.batches(wal, ids, operations)), 16)
+        counts, order = bench.batches(wal, ids, operations)
+        self.assertEqual(sum(counts), 16)
+        for i in range(0, 16, 4):
+            self.assertCountEqual(order[i:i + 4], range(4))
         for bad in (wal[:40], wal[:-1], wal[:8] + bytes(32) + wal[40:], wal[:190] + b"bad" + wal[193:]):
             with self.assertRaises(ValueError):
                 bench.batches(bad, ids, operations)

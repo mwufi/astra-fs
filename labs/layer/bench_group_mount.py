@@ -112,10 +112,10 @@ def observe(binary, root, expected):
 def batches(raw, ids, operations):
     """Reject skipped, repeated, corrupted and cross-round WAL records."""
     require(raw[:8] == b"ALOG/02\n" and len(raw) >= 40, "unexpected WAL")
-    expected = {(ident, offset): (step, body)
-                for ident, edits in zip(ids, operations, strict=True)
+    expected = {(ident, offset): (step, writer, body)
+                for writer, (ident, edits) in enumerate(zip(ids, operations, strict=True))
                 for step, (offset, body) in enumerate(edits)}
-    pos, prior, records, counts = 40, bytes(32), 0, []
+    pos, prior, order, counts = 40, bytes(32), [], []
     while pos < len(raw):
         require(len(raw) - pos >= 64, "short batch header")
         magic, start, size, n, parent = struct.unpack_from("<8sQQQ32s", raw, pos)
@@ -126,19 +126,42 @@ def batches(raw, ids, operations):
         prior = hashlib.sha256(raw[pos:end - 32]).digest()
         require(prior == raw[end - 32:end], "bad batch digest")
         at = pos + 64
+        current = len(order) // len(ids)
         for _ in range(n):
             ident, width, offset = struct.unpack_from("<IIQ", raw, at)
             edit = expected.pop((ident, offset), None)
             require(width == BLOCK and edit is not None, "unexpected edit")
-            step, data = edit
-            require(step == records // len(ids) and data == raw[at + 48:at + 48 + width],
+            step, writer, data = edit
+            require(step == current and data == raw[at + 48:at + 48 + width],
                     "wrong round or contents")
+            order.append(writer)
             at += 48 + width
         counts.append(n)
-        records += n
         pos = end
     require(not expected and raw[8:40] == prior, "wrong tip or incomplete WAL")
-    return counts
+    return counts, order
+
+
+def check_batches(counts, order, samples):
+    """Each batch must fit in WAL order between its writes and their fsync returns."""
+    width, rounds = len(samples), len(samples[0])
+    require(isinstance(order, list) and len(order) == width * rounds, "missing WAL writers")
+    pos = 0
+    for n in counts:
+        step, column = divmod(pos, width)
+        require(type(n) is int and step < rounds and 1 <= n <= width - column, "cross-round batch")
+        if column == 0:
+            seen, earliest = set(), 0
+        members = order[pos:pos + n]
+        for writer in members:
+            require(type(writer) is int and 0 <= writer < width and writer not in seen,
+                    "invalid WAL writer")
+            seen.add(writer)
+            # A peer can publish this write before pwrite returns to its thread.
+            earliest = max(earliest, samples[writer][step][0])
+        require(all(earliest < samples[i][step][2] for i in members), "impossible WAL batch timing")
+        pos += n
+    require(pos == len(order), "missing batch")
 
 
 def terminate(proc):
@@ -244,11 +267,16 @@ def trial(binary, cell, rounds, session=mounted):
                 for offset, body in changes:
                     require(io.pread(fd, BLOCK, offset) == body, "wrong mounted readback")
             snapshot = wal.read_bytes()
-            counts = batches(snapshot, ids, edits)
+            counts, order = batches(snapshot, ids, edits)
+            check_batches(counts, order, samples)
         require(wal.read_bytes() == snapshot, "close published a late edit")
         for i, data in original.items():
             require((root / "base" / str(i)).read_bytes() == data, "base changed")
-    return dict(cell=list(cell), samples=samples, batches=counts, observer=checks)
+    return dict(cell=list(cell), samples=samples, batches=counts, wal_writers=order, observer=checks)
+
+
+def fault_blocks():
+    return [bytes([i]) * BLOCK for i in range(1, 9)]
 
 
 def fault_probe(binary, mode, layout, session=mounted):
@@ -260,12 +288,18 @@ def fault_probe(binary, mode, layout, session=mounted):
         wal = root / "layer.wal"
         with session(binary, root, ids, mode, True) as (handles, io):
             # No later write or close can mask a missing first-round barrier.
-            measure(handles, io, ops)
+            samples = measure(handles, io, ops)
             first = observe(binary, root, published)
             old = wal.read_bytes()
-            batches(old, ids, ops)
-            for fd, ((offset, _),) in zip(handles, ops, strict=True):
-                require(io.pwrite(fd, bytes(BLOCK), offset) == BLOCK, "error control failed to stage")
+            check_batches(*batches(old, ids, ops), samples)
+            # Even a clean sync fails without the marker. Prove all replacements
+            # are visible together on the mount while the committed WAL is unchanged.
+            blocks = fault_blocks()
+            targets = [(fd, offset) for fd, ((offset, _),) in zip(handles, ops, strict=True)]
+            for (fd, offset), body in zip(targets, blocks, strict=True):
+                require(io.pwrite(fd, body, offset) == BLOCK, "error control failed to stage")
+            readback = [io.pread(fd, BLOCK, offset) for fd, offset in targets]
+            require(readback == blocks, "missing staged replacement")
             require(old == wal.read_bytes(), "unexpected early publication")
 
             def fail_sync(i, gate):
@@ -284,7 +318,8 @@ def fault_probe(binary, mode, layout, session=mounted):
                 staged.rename(marker)
             checks = observe(binary, root, published)
         require(old == wal.read_bytes(), "failed barrier changed WAL")
-    return dict(mode=mode, layout=layout, errors=errors, first=first, observer=checks)
+    return dict(mode=mode, layout=layout, errors=errors, first=first, observer=checks,
+                staged=[sha(body) for body in readback])
 
 
 def distribution(values):
@@ -298,11 +333,6 @@ def metrics(row, rounds):
     require(row["observer"] == [sha(data) for data in expected.values()], "stale observer")
     require(len(row["samples"]) == count and all(len(w) == rounds for w in row["samples"]),
             "incomplete matrix")
-    published = 0
-    for n in row["batches"]:
-        require(type(n) is int and 1 <= n <= count - published % count, "cross-round batch")
-        published += n
-    require(published == count * rounds, "missing batch")
     samples = defaultdict(list)
     last = active = 0
     for group in zip(*row["samples"], strict=True):
@@ -318,6 +348,7 @@ def metrics(row, rounds):
         samples["launch"].append(max(starts) - min(starts))
         samples["finish"].append(max(ends) - min(ends))
         last = max(ends)
+    check_batches(row["batches"], row.get("wal_writers"), row["samples"])
     typical = [median(end - start for start, _, end in thread) for thread in row["samples"]]
     return dict(samples=samples, active=active, batches=len(row["batches"]),
                 imbalance=max(typical) - min(typical))
@@ -334,6 +365,7 @@ def validate(data):
                 "missing failed barrier")
         published = fixture(0, 8, result["layout"], 1)[3]
         require(result["first"] == [sha(body) for body in published.values()], "first barrier missing")
+        require(result.get("staged") == [sha(body) for body in fault_blocks()], "bad staged replacements")
         require(result["observer"] == result["first"], "failed sync was visible")
     output = defaultdict(list)
     for row, key in zip(data["rows"], schedule(pairs), strict=True):
