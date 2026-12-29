@@ -12,9 +12,12 @@ import json
 import os
 import secrets
 import signal
+import socketserver
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
@@ -387,7 +390,7 @@ def _check_cancelled(cancelled):
         raise FolderError("Folder operation cancelled. Refresh before retrying.")
 
 
-def _native_command(binary, store, args, cancelled):
+def _native_command(binary, store, args, cancelled, *, stage_socket=None):
     """Run only the supplied app binary. Neither SDK settings nor diagnostics cross the UI."""
     if not isinstance(binary, Path) or not binary.is_absolute():
         raise FolderError(_FAILED)
@@ -404,12 +407,10 @@ def _native_command(binary, store, args, cancelled):
         if args[0] == "import":
             # A direct directory import would publish without consulting the
             # desktop's cancellation flag. Let the helper own the sole ref write.
+            if not stage_socket:
+                raise FolderError(_FAILED)
             uri = "s3://astra-local/stage"
-            env.update(
-                PATH=str(Path(sys.executable).parent),
-                DRIFT_S3_BRIDGE=str(Path(__file__).resolve()),
-                ASTRA_STAGE_STORE=str(store.root),
-            )
+            env = {"ASTRA_R2_SOCKET": stage_socket}
     else:
         raise FolderError(_FAILED)
     _check_cancelled(cancelled)
@@ -431,19 +432,59 @@ def _native_command(binary, store, args, cancelled):
     return proc.stdout
 
 
-def _stage_local():
-    """Blood worker for one local candidate. It may write only immutable objects."""
+@contextlib.contextmanager
+def _stage_local(store, branch, cancelled, packed):
+    """Serve one local candidate. Keep the cancellation flag in the writer's process."""
     from store import s3_bridge
 
     class StagingStore(LocalStore):
+        def put(self, key, value):
+            _check_cancelled(cancelled)
+            super().put(key, value)
+            if key.startswith("packs/"):
+                packed(len(value))
+
         def cas(self, key, expected, value):
             # The protocol already compared this branch to the reviewed base.
             # Return its candidate to the caller without modifying the ref.
             if expected is None:
                 raise Conflict(key)
 
-    store = StagingStore(os.environ["ASTRA_STAGE_STORE"])
-    s3_bridge.serve_existing(store, sys.stdin.buffer, sys.stdout.buffer)
+    def allowed(op, key):
+        if key == "refs/" + branch:
+            return op in ("get", "cas")
+        return op in ("get", "range", "put") and key.startswith(("commits/", "pages/", "packs/"))
+
+    class Stage(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                self.connection.settimeout(5)
+                if self.rfile.readline(1024) != b"s3://astra-local/stage\n":
+                    return
+                self.connection.settimeout(None)
+                self.wfile.write(b"+")
+                s3_bridge.serve_existing(candidate, self.rfile, self.wfile, allowed=allowed)
+            except (OSError, EOFError, ValueError):
+                # A broken or incompatible engine receives no acknowledgement.
+                return
+
+    candidate = StagingStore(store.root)
+    # Local-only packages omit r2_native. Use the same native socket protocol
+    # without resolving a second interpreter or exposing a directory writer.
+    parent = tempfile.gettempdir()
+    if len(os.fsencode(parent)) > 76:  # Darwin sockaddr_un holds 104 bytes
+        parent = "/tmp"
+    with tempfile.TemporaryDirectory(prefix="astra-", dir=parent) as private:
+        path = os.path.join(private, "stage.sock")
+        with socketserver.UnixStreamServer(path, Stage) as server:
+            os.chmod(path, 0o600)
+            thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+            thread.start()
+            try:
+                yield path
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 def _check_candidate(previous, commit, path, manifest):
@@ -493,16 +534,18 @@ def _publish_local(store, branch, tag, commit, ready):
 
 
 @contextlib.contextmanager
-def _guard_r2(store, branch, tag, cancelled, complete, ready):
+def _guard_r2(store, branch, tag, cancelled, packed, complete, ready):
     """The folder helper owns this dedicated SDK writer until its relay exits."""
     events = store._writer.meta.events
     failure = None
 
-    def on_put(params, **_):
+    def on_put(params, context, **_):
         nonlocal failure
         key = params["Key"]
         try:
-            if key.startswith(store.prefix + "/commits/"):
+            if key.startswith(store.prefix + "/packs/"):
+                context["astra_pack_bytes"] = len(params["Body"])
+            elif key.startswith(store.prefix + "/commits/"):
                 complete()
             elif key.startswith(store.prefix + "/refs/"):
                 if key != store.prefix + "/refs/" + branch or params.get("IfMatch") != tag:
@@ -514,26 +557,30 @@ def _guard_r2(store, branch, tag, cancelled, complete, ready):
             failure = exc
             raise
 
+    def after_put(http_response, context, **_):
+        if "astra_pack_bytes" in context and 200 <= http_response.status_code < 300:
+            packed(context["astra_pack_bytes"])
+
     def before_send(**_):
         # Includes retries after throttling and the gap between the final ETag
         # read in s3_bridge and the conditional reference PUT.
         _check_cancelled(cancelled)
 
-    prepare = "before-parameter-build.s3.PutObject"
-    guard = "before-send.s3.PutObject"
-    events.register(guard, before_send)
-    try:
-        events.register(prepare, on_put)
+    with contextlib.ExitStack() as hooks:
+        for phase, callback in (
+            ("before-send", before_send),
+            ("before-parameter-build", on_put),
+            ("after-call", after_put),
+        ):
+            event = phase + ".s3.PutObject"
+            events.register(event, callback)
+            hooks.callback(events.unregister, event, callback)
         try:
             yield
         except FolderError:
             if failure is not None:
                 raise failure from None
             raise
-        finally:
-            events.unregister(prepare, on_put)
-    finally:
-        events.unregister(guard, before_send)
 
 
 def _native_import(binary, store, local, path, branch, previous, tag, expected, progress, cancelled):
@@ -545,10 +592,16 @@ def _native_import(binary, store, local, path, branch, previous, tag, expected, 
     finished = False
     approved = None
 
+    def packed(size):
+        # Only acknowledged immutable bytes. Reused chunks need no upload.
+        sent = report.counts["bytes"]
+        report.send(size=min(size, result["bytes"] - sent), done=not sent)
+        _check_cancelled(cancelled)
+
     def complete():
         nonlocal finished
         if not finished:
-            report.send(files=result["files"], size=result["bytes"], done=True)
+            report.send(files=result["files"], size=result["bytes"] - report.counts["bytes"], done=True)
             finished = True
         _check_cancelled(cancelled)
 
@@ -565,16 +618,17 @@ def _native_import(binary, store, local, path, branch, previous, tag, expected, 
 
     stage = isinstance(store, LocalStore)
     guard = (
-        contextlib.nullcontext()
-        if stage else _guard_r2(store, branch, tag, cancelled, complete, ready)
+        _stage_local(store, branch, cancelled, packed)
+        if stage else _guard_r2(store, branch, tag, cancelled, packed, complete, ready)
     )
-    with guard:
+    with guard as stage_socket:
         raw = _native_command(
             binary,
             store,
             ["import", "--branch", branch, "--base", previous.id, "--manifest", expected,
              "--message", "Import folder " + path, "--", str(local), path],
             cancelled,
+            stage_socket=stage_socket,
         )
     commit = astra.commit(raw.decode("ascii").strip())
     if stage:
@@ -772,7 +826,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["s3://astra-local/stage"] and "ASTRA_STAGE_STORE" in os.environ:
-        _stage_local()
-        raise SystemExit(0)
     raise SystemExit(main())

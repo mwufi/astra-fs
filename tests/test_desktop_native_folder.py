@@ -183,10 +183,41 @@ class DesktopNative(unittest.TestCase):
         self.assertTrue(stopped.is_set())
         self.assertEqual(self.repo.head("main")[0], self.base)
 
+    def test_cancel_after_first_pack_stops_large_copy_without_staging_a_commit(self):
+        size = 4 << 20
+        for i in range(3):
+            (self.source / str(i)).write_bytes(bytes([65 + i]) * size)
+        request = self.request()
+        before = set(self.store.glob("packs/*/*"))
+        commits = set(self.store.glob("commits/*/*"))
+        stopped = threading.Event()
+        events = []
+
+        def stop_after_pack(event):
+            events.append(event)
+            if event["phase"] == "upload" and event["bytes"]:
+                stopped.set()
+
+        with self.assertRaisesRegex(folder.FolderError, "cancelled"):
+            folder.run(self.repo, request, stop_after_pack, cancelled=stopped.is_set, native=BIN)
+        self.assertEqual(events[-1], dict(phase="upload", files=0, bytes=size))
+        added = set(self.store.glob("packs/*/*")) - before
+        self.assertEqual([item.stat().st_size for item in added], [size])
+        self.assertEqual(set(self.store.glob("commits/*/*")), commits)
+        self.assertEqual(self.repo.head("main")[0], self.base)
+
+        events.clear()
+        result = folder.run(self.repo, request, events.append, native=BIN)
+        counts = [event["bytes"] for event in events]
+        self.assertEqual(counts, sorted(counts))
+        self.assertEqual(counts[-1], result["bytes"])
+        self.assertEqual(events[-1]["files"], result["files"])
+
     def test_packaged_script_chooses_only_the_bundled_binary(self):
         contents = self.root / "Example.app/Contents"
         workspace = contents / "Resources/Workspace"
         subprocess.run(["bash", ROOT / "mac/Local/package.sh", workspace], check=True)
+        self.assertFalse((workspace / "r2_native.py").exists())
         marker = workspace / "blood-engine"
         marker.write_bytes(b"drift\n")
         target = contents / "Helpers/drift"
@@ -197,7 +228,8 @@ class DesktopNative(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "-ISB", workspace / "scripts/astra_folder.py",
                  "--store", self.store, "--json"],
-                env={"PATH": "/nonexistent", "DRIFT_BIN": "/absent"},
+                env={"PATH": "/nonexistent", "DRIFT_BIN": "/absent", "TMPDIR": str(self.root),
+                     "ASTRA_R2_SOCKET": "/absent", "DRIFT_S3_BRIDGE": "/absent"},
                 input=json.dumps(action).encode() + b"\n",
                 capture_output=True,
                 timeout=20,
@@ -206,6 +238,9 @@ class DesktopNative(unittest.TestCase):
             return json.loads(result.stdout.splitlines()[-1])
 
         self.assertIn("error", invoke(request, 1))
+        target.symlink_to(BIN)
+        self.assertIn("error", invoke(request, 1))
+        target.unlink()
         self.assertEqual(self.repo.head("main")[0], self.base)
         shutil.copy2(BIN, target)
         tip = invoke(request)["result"]["commit"]
@@ -232,6 +267,17 @@ class DesktopNative(unittest.TestCase):
             self.repo = Repo(store)
             self.base = self.repo.push("main", self.seed).id
             request = self.request()
+
+            def cancel_after_pack(event):
+                if event["bytes"] == 7 and not event["files"]:
+                    stop.set()
+
+            with r2_native.transport(store), self.assertRaisesRegex(folder.FolderError, "cancelled"):
+                folder.run(self.repo, request, cancel_after_pack, cancelled=stop.is_set, native=BIN)
+            self.assertTrue(stop.is_set())
+            commits = client.list_objects_v2(Bucket=store.bucket, Prefix="private/commits/")
+            self.assertEqual(commits["KeyCount"], 1)
+            stop.clear()
 
             def cancel_at_ref(params, **_):
                 if params["Key"] == "private/refs/main":
