@@ -14,12 +14,13 @@ priv fn open_root(path: str) -> std.os.DirFd from {}
     std.os.DirFd.open_dir_nofollow(path[0..end].clone())?
 }
 
-priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError,std.os.Errno} {
+priv fn run(args: [str], cache: str) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError,std.os.Errno} {
     let only = args.len() == 2 && args[0] == "fingerprint"
     if !only && args.len() != 5 {
-        fail std.sys.io(.Invalid,"usage: astra-pack fingerprint ROOT | ROOT START END PARENTHEX SEQ")
+        fail std.sys.io(.Invalid,"usage: astra-pack [--cache DIR] fingerprint ROOT | ROOT START END PARENTHEX SEQ")
     }
-    let root = open_root(if only { args[1] } else { args[0] })?
+    let path = if only { args[1] } else { args[0] }
+    let root = open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
     let dir = root.open_dir_at_nofollow("base")?
     defer std.os.DirFd.close_quiet(move dir)
@@ -30,8 +31,12 @@ priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError
         let raw = read_log(root)?
         out = export_log(raw,base,number(args[1])?,number(args[2])?,args[3],number(args[4])?)?
     }
-    let id = fingerprint(dir,base)?
-    if stat(root,"base")? != before { fail invalid() }
+    let id = base_digest(root,dir,before,base,cache)?
+    recheck(root,dir,before,base)?
+    let current = open_root(path)?
+    defer std.os.DirFd.close_quiet(move current)
+    if std.sys.stat_meta(current.borrow().fstat()?).file_id() !=
+       std.sys.stat_meta(root.borrow().fstat()?).file_id() { fail invalid() }
     if only { std.sys.Stdio.write_out_no_sigpipe("${std.enc.hex_32(id)}\n")? }
     else {
         out.copy_from_slice(8,id,0,32)
@@ -40,7 +45,14 @@ priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError
 }
 
 pub fn main() -> u8 needs {std.sys.Host,std.os.Libc} {
-    try { run(std.os.args())?; 0 } catch {
+    let args = std.os.args()
+    try {
+        if args.len() >= 2 && args[0] == "--cache" {
+            if args[1].is_empty() { fail invalid() }
+            run(args[2..args.len()],args[1])?
+        } else { run(args,"")? }
+        0
+    } catch {
         std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("astra-pack: $kind $path"); 1 },
         std.os.Errno {code} => { std.sys.Stdio.eprintln("astra-pack: OS error $code"); 1 }
     }

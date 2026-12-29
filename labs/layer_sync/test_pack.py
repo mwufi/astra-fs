@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 import random
 import resource
 import statistics
@@ -59,6 +60,10 @@ def batch(root, at, writes, prior=ZERO):
 def command(root, start, end, parent=ZERO, seq=1):
     return [args.pack, root, str(start), str(end),
             parent.hex() if isinstance(parent, bytes) else parent, str(seq)]
+
+
+def cached(cache, cmd):
+    return [cmd[0], "--cache", cache, *cmd[1:]]
 
 
 def run(cmd, reject=False):
@@ -163,6 +168,129 @@ def anchored(root):
         run(command(root, 40, cut), True)
 
 
+def reuse(root):
+    files = {1: b"original", 12: b"abcdef"}
+    wal = seed(root, files)
+    cache = root.parent / "private"
+    cache.mkdir(mode=0o700)
+    record = cache / "apack-base-v1"
+    base = root / "base"
+    fp = [args.pack, "fingerprint", root]
+
+    def fill():
+        # Leave the source filesystem clock tick before expecting a durable hit.
+        time.sleep(.02)
+        expected = fingerprint(files)
+        assert run(cached(cache, fp)) == expected.hex().encode()+b"\n"
+        data = record.read_bytes()
+        assert len(data) == 104 and data[:8] == b"AFCAC01\n"
+        assert data[40:72] == expected and data[72:] == sha(data[:72])
+        assert record.stat().st_mode & 0o777 == 0o600
+        return data
+
+    original = fill()  # No WAL needed.
+    gen = record.stat()
+    edits = [(1, 2, b"xyz")]
+    batch1 = batch(root, 40, edits)
+    raw = ANCHORED + batch1[-32:] + batch1
+    wal.write_bytes(raw)
+    export = cached(cache, command(root, 40, len(raw)))
+    assert run(export) == portable(fingerprint(files), edits)
+    assert (record.stat().st_ino, record.stat().st_ctime_ns) == (gen.st_ino, gen.st_ctime_ns)
+    wal.write_bytes(ANCHORED + ZERO + batch1)
+    run(export, True)
+    wal.write_bytes(raw)
+    for damaged in (original[:20], original[:40]+ZERO+original[72:]):
+        record.write_bytes(damaged)
+        assert fill() == original
+
+    # An untouched file still participates, even with size and mtime restored.
+    other = base / "12"
+    st = other.stat()
+    files[12] = b"ABCDEF"
+    other.write_bytes(files[12])
+    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert run(export) == portable(fingerprint(files), edits)
+    changed = fill()
+    assert changed != original
+    other.rename(root / "previous")
+    other.write_bytes(files[12])
+    assert fill() != changed  # Same bytes, new inode.
+    files[8] = b""
+    (base / "8").touch()
+    fill()
+    (base / "8").unlink()
+    del files[8]
+    fill()
+    (base / "01").touch()
+    run(export, True)
+    (base / "01").unlink()
+
+    for unsafe in (root, base, root.parent / "cache-alias"):
+        if not unsafe.exists():
+            unsafe.symlink_to(cache, target_is_directory=True)
+        run(cached(unsafe, fp), True)
+    cache.chmod(0o755)
+    run(export, True)
+    cache.chmod(0o700)
+    record.unlink()
+    record.symlink_to(other)
+    run(export, True)
+    record.unlink()
+    record.hardlink_to(other)
+    run(export, True)
+    record.unlink()
+    assert other.read_bytes() == files[12]
+    # Two empty inventories differ only by the directory generation.
+    base.rename(root / "saved")
+    base.mkdir()
+    files.clear()
+    first = fill()
+    base.rename(root / "empty")
+    base.mkdir()
+    assert fill() != first
+
+
+def mutation(root, subject):
+    files = {1: b"hello", 2: b"world"}
+    wal = seed(root, files)
+    cache = root.parent / (subject + "-cache")
+    cache.mkdir(mode=0o700)
+    edits = [(1, 0, b"hi")]
+    batch1 = batch(root, 40, edits)
+    raw = ANCHORED + batch1[-32:] + batch1
+    wal.write_bytes(raw)
+    export = cached(cache, command(root, 40, len(raw)))
+    time.sleep(.02)
+    assert run(export) == portable(fingerprint(files), edits)
+    # Hold the append lock while changing the inventory or its path.
+    with wal.open("rb") as fp:
+        fcntl.flock(fp, fcntl.LOCK_EX)
+        with subprocess.Popen(export, env={}, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+            try:
+                time.sleep(.05)
+                assert p.poll() is None
+                if subject == "file":
+                    other = root / "base" / "2"
+                    st = other.stat()
+                    files[2] = b"WORLD"
+                    other.write_bytes(files[2])
+                    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
+                else:
+                    path = root if subject == "root" else root / subject
+                    path.rename(root.parent / ("old-" + subject))
+                    path.mkdir()
+            finally:
+                fcntl.flock(fp, fcntl.LOCK_UN)
+            out, _ = p.communicate(timeout=10)
+            if subject != "file":
+                assert (p.returncode, out) == (1, b"")
+                return
+            # A child scheduled late can observe the new inventory at startup.
+            assert (p.returncode, out) in [(1,b""), (0,portable(fingerprint(files), edits))]
+    assert run(export) == portable(fingerprint(files), edits)
+
+
 def bounds(root):
     files = {1: b"!" * (4*MIB+1)}
     wal = seed(root, files)
@@ -232,6 +360,16 @@ def session(root):
             assert suffix == portable(fingerprint(files), b, sha(prefix), 2)
             assert layer.read(13,4096,5) == b"alast"
             exports.append((prefix, suffix, wal.read_bytes()))
+            if name == "right":
+                cache = root / "session-cache"
+                cache.mkdir(mode=0o700)
+                export = cached(cache, command(host, start, cut))
+                assert run(export) == prefix
+                files[1] = b"UNTOUCHED"
+                (host / "base" / "1").write_bytes(files[1])
+                assert run(export) == portable(fingerprint(files), a)
+                (host / "base" / "2").write_bytes(b"B" * 8192)
+                run(export, True)
     assert exports[0][:2] == exports[1][:2] and exports[0][2] != exports[1][2]
 
 
@@ -240,22 +378,34 @@ def benchmark(root, repeats):
     files = {1:rng.randbytes(64*MIB)}
     wal = seed(root, files)
     base = fingerprint(files)
+    cache = root.parent / "bench-cache"
+    cache.mkdir(mode=0o700)
+    record = cache / "apack-base-v1"
     for n, width in [(0,0), (1,4096), (128,4096), (128,16384)]:
         writes = [(1, i*131072, rng.randbytes(width)) for i in rng.sample(range(512), n)]
-        raw = LOG + batch(root, 8, writes) if n else b""
+        body = batch(root, 40, writes) if n else b""
+        raw = ANCHORED + body[-32:] + body if n else b""
         wal.write_bytes(raw)
         expected = portable(base, writes) if n else base.hex().encode()+b"\n"
-        cmd = command(root, 8, len(raw)) if n else [args.pack, "fingerprint", root]
-        wall, cpu = [], []
+        cmd = command(root, 40, len(raw)) if n else [args.pack, "fingerprint", root]
+        timings = {mode: ([], []) for mode in ("full", "fill", "hit")}
         for _ in range(repeats):
-            before = resource.getrusage(resource.RUSAGE_CHILDREN)
-            start = time.perf_counter_ns()
-            out = run(cmd)
-            wall.append((time.perf_counter_ns()-start)/1e6)
-            after = resource.getrusage(resource.RUSAGE_CHILDREN)
-            cpu.append(1000*(after.ru_utime-before.ru_utime+after.ru_stime-before.ru_stime))
-            assert out == expected
-        print(json.dumps(dict(edits=n, width=width, wal=len(raw), output=len(expected),
+            record.unlink(missing_ok=True)
+            for mode, (wall, cpu) in timings.items():
+                argv = cmd if mode == "full" else cached(cache, cmd)
+                before = resource.getrusage(resource.RUSAGE_CHILDREN)
+                start = time.perf_counter_ns()
+                out = run(argv)
+                wall.append((time.perf_counter_ns()-start)/1e6)
+                after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                cpu.append(1000*(after.ru_utime-before.ru_utime+after.ru_stime-before.ru_stime))
+                assert out == expected
+                if mode == "fill":
+                    generation = record.stat().st_ino
+                if mode == "hit":
+                    assert generation == record.stat().st_ino
+        for mode, (wall, cpu) in timings.items():
+            print(json.dumps(dict(mode=mode, edits=n, width=width, wal=len(raw), output=len(expected),
                               wall_ms=round(statistics.median(wall),3),
                               child_cpu_ms=round(statistics.median(cpu),3),
                               samples=[round(v,3) for v in wall])))
@@ -274,10 +424,13 @@ if __name__ == "__main__":
         root = Path(tmp).resolve()
         check(root / "oracle")
         anchored(root / "anchored")
+        reuse(root / "reuse")
+        for subject in ("file", "root", "base", "layer.wal"):
+            mutation(root / ("mutation-" + subject), subject)
         bounds(root / "bounds")
         locking(root / "lock")
         if args.layer:
             session(root / "hosts")
         if args.benchmark:
             benchmark(root / "bench", args.benchmark)
-    print("APACK01 byte, identity, boundary, integrity and lock checks passed")
+    print("APACK01 byte, identity, boundary, integrity, lock and cache checks passed")
