@@ -1,10 +1,11 @@
 # Read a pinned Git LFS range
 
-An agent holding a small pointer file can read a byte range from an existing local
-Astra store without Git, a smudge filter or a full checkout. Use Python 3.10+
-on POSIX, this source checkout and a trusted Blood `drift` binary. The CLI accepts
-only a local store directory. It never discovers an LFS URL or falls back to a
-provider.
+An agent holding a small pointer file can read a byte range from a local Astra
+store or an already authorized S3 workspace without Git, a smudge filter or a
+full checkout. Use Python 3.10+ on POSIX, this source checkout and a trusted
+Blood `drift` binary.
+
+## Local store
 
 ```sh
 export DRIFT_BIN=/absolute/path/to/drift
@@ -18,6 +19,43 @@ Capture and approve the full lowercase Astra commit ID once and reuse it across
 reads. A moving branch name is rejected. Explicit `--bin` and `--store` override
 the environment. Keep the executable, store and destination directory under
 trusted control.
+
+## Private S3 session
+
+Run the reader as a child of a trusted helper that already holds an
+[Astra workspace session](../../docs/R2-NATIVE.md). The helper supplies the
+absolute `ASTRA_R2_SOCKET` path and the exact `s3://bucket/prefix` through
+`ASTRA_LFS_STORE` or `--store`. It must stay alive through publication of the
+output. For example, a Python host that already has a configured `S3Store`
+can run the following inside its existing `r2_native.transport(store)` context.
+
+```python
+import os
+import subprocess
+import sys
+
+subprocess.run(
+    [sys.executable, "-IB", "examples/lfs-range/read.py", "asset.pointer",
+     "--bin", drift_binary, "--commit", approved_commit,
+     "--offset", "131068", "--length", "9", "-o", "probe.bin"],
+    env={"ASTRA_LFS_STORE": f"s3://{store.bucket}/{store.prefix}",
+         "ASTRA_R2_SOCKET": os.environ["ASTRA_R2_SOCKET"]},
+    stdin=subprocess.DEVNULL, check=True,
+)
+```
+
+Use an absolute `drift_binary` with socket support. The socket and its parent
+directory must belong to the current user and have modes 0600 and 0700
+respectively. Keep the socket private and treat other processes running as the
+same user as trusted. The reader issues only pinned reads. The helper controls
+the session's permissions and checks the exact URI on each connection.
+
+The CLI has no credential options. It ignores ambient AWS configuration,
+endpoint overrides, SDK bridges and caches. A missing or expired session,
+wrong prefix or rejected request fails without provider fallback. Never put
+keys, tokens, signed URLs or connection details in a pointer file.
+
+## Pointer and output
 
 The input must be one regular file containing exactly the following three ASCII
 lines, with LF endings including the final LF. This example uses the synthetic
@@ -58,9 +96,16 @@ must support hard links. On success stdout contains a JSON receipt.
 
 ```sh
 DRIFT_BIN=/absolute/path/to/drift python3 -IB tests/test_lfs_range.py --report
+DRIFT_TEST_MOTO=1 DRIFT_BIN=/absolute/path/to/drift python3 -IB tests/test_lfs_range_socket.py
 ```
 
-The test generates a 16 MiB SHAKE-256 fixture from `driftfs chunk test v1`,
+The socket test uses Moto and boto3 in process with real HTTP disabled. It
+publishes a synthetic 1 MiB file with `lfs-put`, advances the branch and reads
+nine bytes across a frame boundary at the original pin. It checks the receipt
+against four metadata GETs and two 128 KiB S3 range GETs. Failure cases cover
+an invalid workspace, expired session and denial during the second frame.
+
+The local test generates a 16 MiB SHAKE-256 fixture from `driftfs chunk test v1`,
 uses ordinary `drift push`, advances `main` and checks reads against the
 original pin. The table shows logical storage reads measured with native
 Astra FS 0.7.0 (`8b54e79`) on macOS ARM, without a disk cache.

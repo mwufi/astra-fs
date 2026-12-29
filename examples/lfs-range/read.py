@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,46 @@ POINTER = re.compile(
     rb"version https://git-lfs\.github\.com/spec/v1\n"
     rb"oid sha256:([0-9a-f]{64})\nsize ([1-9][0-9]{0,18})\n"
 )
-ENV = {"PATH": os.defpath, "LANG": "C"}  # No provider, credentials or cache overrides.
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally echoes unknown options, including their values.
+        self.exit(2, "lfs-range: invalid arguments. See --help for supported options.\n")
+
+
+def private_socket():
+    # Match the session created by mac/Local/r2_native.py. The helper may
+    # have exited since the caller prepared our environment.
+    raw = os.getenv("ASTRA_R2_SOCKET", "")
+    path = Path(raw)
+    error = "expected a live private Astra session in ASTRA_R2_SOCKET"
+    require(path.is_absolute() and str(path) == raw and ".." not in path.parts, error)
+    try:
+        parent, sock = path.parent.lstat(), path.lstat()
+    except OSError:
+        raise astra.Error(error) from None
+    require(parent.st_uid == sock.st_uid == os.geteuid()
+            and stat.S_ISDIR(parent.st_mode) and stat.S_IMODE(parent.st_mode) == 0o700
+            and stat.S_ISSOCK(sock.st_mode) and stat.S_IMODE(sock.st_mode) == 0o600, error)
+    return raw
+
+
+def native_store(root, dest):
+    # No SDK, credentials, bridge or cache settings from the calling process.
+    env = {"PATH": os.defpath, "LANG": "C"}
+    if root and root.startswith("s3://"):
+        match = re.fullmatch(r"s3://[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/([A-Za-z0-9._/-]{1,512})", root)
+        require(match and all(p not in ("", ".", "..") for p in match[1].split("/")),
+                "expected a bucket and private workspace prefix")
+        # Both native commands repeat the exact URI handshake with the helper.
+        env["ASTRA_R2_SOCKET"] = private_socket()
+        return root, env
+    require(root and ":" not in root and not root.startswith("//"), "expected a local or scoped S3 store")
+    store = Path(root).resolve(strict=True)
+    require(store.is_dir(), "expected an existing local store directory")
+    require(not any(p.samefile(store) for p in (dest, *dest.parents)), "keep output outside the store")
+    return store, env
 
 
 def pointer(path):
@@ -47,8 +87,8 @@ def stats(raw):
     return {k: counts[k] for k in ("gets", "get_bytes")}
 
 
-def inspect(command, pin, path, size, oid):
-    result = subprocess.run([*command, "stat", "--", pin, path], env=ENV, stdin=subprocess.DEVNULL,
+def inspect(command, env, pin, path, size, oid):
+    result = subprocess.run([*command, "stat", "--", pin, path], env=env, stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=120)
     require(result.returncode == 0, "pinned object missing or metadata verification failed")
     rows = astra.decode(result.stdout)
@@ -62,12 +102,12 @@ def inspect(command, pin, path, size, oid):
     return stats(result.stderr)
 
 
-def read(command, pin, path, offset, length, out):
+def read(command, env, pin, path, offset, length, out):
     digest = hashlib.sha256()
     args = [*command, "cat", "--offset", str(offset), "--length", str(length), "--", pin, path]
     # A damaged later frame can make Blood fail after it has emitted a prefix.
     with tempfile.TemporaryFile() as log, subprocess.Popen(
-        args, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+        args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
     ) as proc:
         received = 0
         for block in iter(lambda: proc.stdout.read(1 << 20), b""):
@@ -82,10 +122,11 @@ def read(command, pin, path, offset, length, out):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("pointer", type=Path)
     parser.add_argument("--bin", action=Once, help="trusted drift executable (DRIFT_BIN or repo build)")
-    parser.add_argument("--store", action=Once, help="local Astra store (default ASTRA_LFS_STORE)")
+    parser.add_argument("--store", action=Once,
+                        help="Astra directory or s3://bucket/prefix via ASTRA_R2_SOCKET (default ASTRA_LFS_STORE)")
     parser.add_argument("--commit", action=Once, required=True, help="full lowercase Astra commit ID")
     parser.add_argument("--offset", action=Once, required=True, type=decimal)
     parser.add_argument("--length", action=Once, required=True, type=decimal)
@@ -100,20 +141,15 @@ def main():
         require(astra.COMMIT.fullmatch(args.range_sha256), "invalid range SHA-256")
     path = f"lfs/{oid[:2]}/{oid[2:4]}/{oid}"
     root = args.store if args.store is not None else os.getenv("ASTRA_LFS_STORE")
-    require(root and ":" not in root and not root.startswith("//"), "expected a local Astra store directory")
-    store = Path(root).resolve(strict=True)
-    require(store.is_dir(), "expected an existing local store directory")
-    binary = Path(args.bin or os.getenv("DRIFT_BIN") or ROOT / "drift").resolve(strict=True)
-    command = [binary, "--store", store, "--stats"]
-
     parent, name = Path(args.output).parent, os.path.basename(args.output)
     require(name not in ("", ".", "..", "-"), "expected a new output filename")
-    dest = parent.resolve(strict=True)
-    require(not any(p.samefile(store) for p in (dest, *dest.parents)), "keep output outside the store")
+    store, env = native_store(root, parent.resolve(strict=True))
+    binary = Path(args.bin or os.getenv("DRIFT_BIN") or ROOT / "drift").resolve(strict=True)
+    command = [binary, "--store", store, "--stats"]
     full = length == size
     with astra.folder(parent) as directory, astra.output(directory, name) as out:
-        stat = inspect(command, pin, path, size, oid)
-        checksum, cat = read(command, pin, path, start, length, out)
+        stat = inspect(command, env, pin, path, size, oid)
+        checksum, cat = read(command, env, pin, path, start, length, out)
         if full:
             require(checksum == oid, "complete object SHA-256 differs from the Git LFS OID")
         if args.range_sha256 is not None:
