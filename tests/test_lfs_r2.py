@@ -152,6 +152,42 @@ class GrantLauncher(unittest.TestCase):
             self.invoke("fetch", grant=raw, status=1)
         self.sdk.session.Session.assert_not_called()
 
+    def test_filters_are_bounded_single_arguments_on_downloads_only(self):
+        patterns = "Scene files/*.bin,Other/**/Take ??.bin"
+        for command in (
+            ["pull", "--include=" + patterns, "--exclude=Scene files/Temp/**", "origin"],
+            ["fetch", "--exclude=tmp/**", "--include=" + patterns, "origin", "HEAD"],
+            ["fetch", "--include=" + "a"*256],
+            ["pull", "--exclude=" + ",".join(["x"]*16)],
+            ["pull", "--include=" + ("a"*127 + ",")*15 + "a"*128],
+            ["fetch", "origin", "main"], ["pull"], ["push", "origin", "HEAD"],
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(launcher.operation(["--", *command]), command)
+
+        for value in ("", " ", " a", "a ", "a, b", "a,", ",a", "a,,b", "/a", "a/",
+                      "a//b", ".", "a/./b", "a/../b", ".GIT/config", "--all", "!a", "a[bc]",
+                      "a\\b", "a\x00b", "a\nb", "a\tb", "a;b", "$(command)", "a=1", "a***",
+                      "a"*257, ",".join(["a"]*17), ("a"*127 + ",")*15 + "a"*129):
+            for flag in ("--include=", "--exclude="):
+                with self.subTest(flag=flag, value=value), self.assertRaises(ValueError):
+                    launcher.operation(["fetch", flag + value, "origin"])
+
+        for command in (["push", "--include=a", "origin"], ["push", "origin", "--exclude=b"],
+                        ["pull", "--include", "a"], ["pull", "-Ia"], ["fetch", "-Xb"],
+                        ["pull", "--include=a", "--include=b"], ["fetch", "--exclude=a", "--exclude=b"],
+                        ["fetch", "--include=a", "--all"], ["pull", "origin", "--include=a"],
+                        ["fetch", "--include=a", "origin", "--stdin"], ["pull", "--include=a", "origin", "HEAD"]):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                launcher.operation(command)
+
+        for action in (["push", "--exclude=a", "origin"], ["pull", "--include="],
+                       ["fetch", "--include=a", "--all"]):
+            with self.subTest(action=action), self.assertRaises(SystemExit) as rejected:
+                self.invoke(*action)
+            self.assertEqual(rejected.exception.code, 2)
+        self.sdk.session.Session.assert_not_called()
+
     def test_sdk_failure_is_private_and_closes(self):
         def failed(**kwargs):
             self.get(**kwargs)

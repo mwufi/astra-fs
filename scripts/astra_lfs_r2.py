@@ -32,16 +32,45 @@ def executable(path):
     return str(binary)
 
 
+def validate_filter(value):
+    # Git LFS treats an empty value as a request to clear a configured filter.
+    # Never trim, split on whitespace or discard an invalid pattern.
+    if len(value) > 2048:
+        raise ValueError
+    patterns = value.split(",")
+    if len(patterns) > 16:
+        raise ValueError
+    for pattern in patterns:
+        if not re.fullmatch(r"[A-Za-z0-9_.*? /-]{1,256}", pattern):
+            raise ValueError
+        for part in pattern.split("/"):
+            if (not part or part != part.strip() or part.lower() in (".", "..", ".git")
+                    or part.startswith("-") or ("**" in part and part != "**")):
+                raise ValueError
+
+
 def operation(command):
     if command[:1] == ["--"]:
         command = command[1:]
     if not command or command[0] not in ("pull", "fetch", "push"):
         raise ValueError
-    if (command[0] == "pull" and len(command) > 2) or command == ["push"]:
+    # Pass each filter as one argv element. Omitted options retain the
+    # repository's corresponding lfs.fetchinclude or lfs.fetchexclude.
+    seen = set()
+    pos = 1
+    while pos < len(command) and command[pos].startswith("-"):
+        option, _, value = command[pos].partition("=")
+        if command[0] == "push" or option not in ("--include", "--exclude") or option in seen:
+            raise ValueError
+        validate_filter(value)
+        seen.add(option)
+        pos += 1
+    targets = command[pos:]
+    if (command[0] == "pull" and len(targets) > 1) or (command[0] == "push" and not targets):
         raise ValueError
-    if len(command) > 1 and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", command[1]):
+    if targets and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", targets[0]):
         raise ValueError
-    for ref in command[2:]:
+    for ref in targets[1:]:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", ref) or ".." in ref:
             raise ValueError
         if any(not p or p.startswith(".") or p.endswith((".", ".lock")) for p in ref.split("/")):
@@ -103,12 +132,13 @@ def main(argv=None):
     parser.add_argument("--bin", default=ROOT / "drift")
     parser.add_argument("--git", default="/usr/bin/git")
     parser.add_argument("--git-lfs")
-    parser.add_argument("command", nargs=argparse.REMAINDER, metavar="ACTION [REMOTE [REF ...]]")
+    parser.add_argument("command", nargs=argparse.REMAINDER, metavar="ACTION [FILTERS] [REMOTE [REF ...]]")
     args = parser.parse_args(argv)
     try:
         command = operation(args.command)
     except ValueError:
-        parser.error("expected pull [REMOTE], fetch [REMOTE [REF ...]] or push REMOTE [REF ...]")
+        parser.error("expected pull or fetch with optional --include=GLOBS and --exclude=GLOBS "
+                     "before the remote, or push REMOTE [REF ...] without flags")
     if sys.stdin.isatty():
         parser.error("pipe one fresh astra-grant session")
     astra_r2.isolate()

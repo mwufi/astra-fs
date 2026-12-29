@@ -135,7 +135,7 @@ class GrantSession(unittest.TestCase):
         seed.mkdir()
         (seed / "notes.txt").write_bytes(b"Keep this document.\n")
         old = Repo(self.store, workers=1).push("main", seed)
-        writer, peer = self.root / "Editor A", self.root / "Editor B"
+        writer = self.root / "Editor A"
         self.git(self.root, "init", "-q", "--template=", "-b", "main", writer)
         self.git(writer, "remote", "add", "origin", str(self.root / "local-only"))
         self.git(writer, "lfs", "install", "--local", "--skip-repo")
@@ -163,21 +163,52 @@ class GrantSession(unittest.TestCase):
             packs[name] = {key("packs", loc[2]) for loc in tip.entry(logical)["chunks"]}
         self.assertTrue(packs[SHOT] and packs[ALT] and packs[SHOT].isdisjoint(packs[ALT]))
 
-        self.git(self.root, "clone", "--template=", "--no-local",
-                 "-c", "filter.lfs.process=git-lfs filter-process",
-                 "-c", "filter.lfs.required=true", writer, peer, skip=True)
-        cache = peer / ".git/lfs/objects"
-        for name, data in files.items():
-            self.assertEqual((peer / name).read_bytes(), pointer(data))
-            self.assertFalse((cache / object_path(data)).exists())
+        def clone(name):
+            peer = self.root / name
+            self.git(self.root, "clone", "--template=", "--no-local",
+                     "-c", "filter.lfs.process=git-lfs filter-process",
+                     "-c", "filter.lfs.required=true", writer, peer, skip=True)
+            for path, data in files.items():
+                self.assertEqual((peer / path).read_bytes(), pointer(data))
+                self.assertFalse((peer / ".git/lfs/objects" / object_path(data)).exists())
+            return peer
+
+        def check(peer, *, received=(), cached=(), materialized=()):
+            self.assertTrue(all(method == "GET" for method, _ in self.calls))
+            self.assertEqual({path for _, path in self.calls if path.startswith("packs/")},
+                             set().union(*(packs[path] for path in received)))
+            for path, data in files.items():
+                obj = peer / ".git/lfs/objects" / object_path(data)
+                self.assertEqual(obj.exists(), path in cached, path)
+                if path in cached:
+                    self.assertTrue(obj.read_bytes() == data, path)
+                expected = data if path in materialized else pointer(data)
+                self.assertTrue((peer / path).read_bytes() == expected, path)
+
+        # With no flags the existing repository configuration still applies.
+        peer = clone("Editor B")
         self.git(peer, "config", "--local", "lfs.fetchinclude", SHOT)
         self.invoke(peer, "pull", "origin")
-        self.assertTrue(all(method == "GET" for method, _ in self.calls))
-        self.assertEqual({path for _, path in self.calls if path.startswith("packs/")}, packs[SHOT])
-        self.assertTrue((peer / SHOT).read_bytes() == files[SHOT])
-        self.assertTrue((cache / object_path(files[SHOT])).read_bytes() == files[SHOT])
-        self.assertEqual((peer / ALT).read_bytes(), pointer(files[ALT]))
-        self.assertFalse((cache / object_path(files[ALT])).exists())
+        check(peer, received=[SHOT], cached=[SHOT], materialized=[SHOT])
+
+        peer = clone("Filtered editor")
+        self.git(peer, "config", "--local", "lfs.fetchinclude", ALT)
+        self.git(peer, "config", "--local", "lfs.fetchexclude", SHOT)
+        # Replacing just one side must not silently clear the other side.
+        self.invoke(peer, "fetch", "--include=Scene files/*.bin", "origin", "HEAD")
+        check(peer)
+        self.invoke(peer, "pull", "--exclude=Alternate cuts/*.bin", "origin")
+        check(peer)
+
+        # Both flags override the opposite saved policy, without editing it.
+        self.invoke(peer, "fetch", f"--include={SHOT},{ALT}", "--exclude=Alternate cuts/*",
+                    "origin", "HEAD")
+        check(peer, received=[SHOT], cached=[SHOT])
+        self.git(peer, "config", "--local", "lfs.fetchinclude", SHOT)
+        self.git(peer, "config", "--local", "lfs.fetchexclude", ALT)
+        self.invoke(peer, "pull", f"--exclude={SHOT}", "--include=Alternate cuts/*.bin", "origin")
+        # The excluded take stays a pointer even though its bytes are local.
+        check(peer, received=[ALT], cached=[SHOT, ALT], materialized=[ALT])
         self.assertEqual(Repo(self.store).head("main")[0], tip.id)
 
 
