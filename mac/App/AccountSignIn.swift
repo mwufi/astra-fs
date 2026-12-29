@@ -213,6 +213,17 @@ struct AccountBadge: View {
 struct AccountPanel: View {
     @ObservedObject var account: AccountSignIn
     var workspaceOpen = false
+    var r2Available = false
+
+    private var signedInGuidance: String {
+        if workspaceOpen {
+            return "Your current workspace stays open. Astra sign-in doesn’t change its storage access."
+        }
+        if r2Available {
+            return "Next, open a saved R2 workspace or connect your private bucket below. Then open its Finder drive to see real files."
+        }
+        return "Choose a workspace on this Mac. Your drives and R2 keys stay separate from your Astra account."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -220,7 +231,7 @@ struct AccountPanel: View {
             case .idle:
                 if account.identity != nil {
                     AccountBadge(account: account)
-                    Text("Choose a workspace on this Mac. Your drives and R2 keys stay separate from your Astra account.")
+                    Text(signedInGuidance)
                         .font(.callout).foregroundStyle(.secondary)
                 } else if account.canRetrySession {
                     Text("Check your Astra session").font(.title2.bold())

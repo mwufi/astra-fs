@@ -256,7 +256,7 @@ struct Welcome: View {
                     } else {
                         if !editingR2 {
                             if account.available {
-                                AccountPanel(account: account)
+                                AccountPanel(account: account, r2Available: Companion.r2 != nil)
                                 Divider()
                             } else {
                                 Text("Open a workspace").font(.system(size: 26, weight: .semibold))
