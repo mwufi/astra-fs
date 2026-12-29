@@ -39,11 +39,19 @@ class _Connection(socketserver.StreamRequestHandler):
         if self.rfile.readline(1024) != self.server.expected:
             return
         self.connection.settimeout(None)
+        # Darwin's default 8 KiB queue fragments each 128 KiB pack frame.
+        # Leave larger system defaults alone and tolerate lower kernel caps.
+        with contextlib.suppress(OSError):
+            if self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF) < 128 << 10:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 256 << 10)
         self.wfile.write(b"+")
         s3_bridge.serve_existing(self.server.store, self.rfile, self.wfile, allowed=_allowed)
 
 
 class _Server(socketserver.ThreadingUnixStreamServer):
+    # Many pinned readers can start together before the first accept runs.
+    request_queue_size = 64
+
     def __init__(self, path, store):
         self.store = store
         self.expected = f"s3://{store.bucket}/{store.prefix}\n".encode("ascii")

@@ -22,11 +22,12 @@ import gateway_s3 as lab
 import r2_native
 from r2_meter import R2Meter
 
-from bridges.mount import Engine, Snapshot
+from bridges.mount import REQUEST, Engine, Snapshot, _Stream
 from reference.driftfs import store as storage
 from reference.driftfs.repo import Repo
 
 BINARY = os.getenv("DRIFT_BIN")
+DIRECT = os.getenv("ASTRA_TEST_R2_DIRECT") == "1"
 PRIVATE = "synthetic-private-credential"
 BASE = "a" * 64
 TIP = "b" * 64
@@ -45,6 +46,15 @@ def launch(request, uri=lab.STORE):
         timeout=15,
         check=False,
     )
+
+
+@contextlib.contextmanager
+def native_transport(store):
+    with r2_native.transport(store):
+        if DIRECT:
+            # A prototype silently starting the python3 worker must fail this test.
+            os.environ["PATH"] = os.devnull
+        yield
 
 
 class Relay(unittest.TestCase):
@@ -100,6 +110,33 @@ class Relay(unittest.TestCase):
                 result = launch(frame)
                 self.assertFalse(result.stdout + result.stderr)
         self.assertFalse(self.client.mock_calls)
+
+    def test_readers_can_queue_before_first_accept(self):
+        # Pause accepts entirely to make a burst reproducible across platforms.
+        with contextlib.ExitStack() as stack:
+            parent = tempfile.gettempdir()
+            directory = stack.enter_context(
+                tempfile.TemporaryDirectory(
+                    dir=parent if len(os.fsencode(parent)) <= 76 else "/tmp"
+                )
+            )
+            address = directory + "/r2.sock"
+            stack.enter_context(r2_native._Server(address, self.store))
+            for _ in range(16):
+                peer = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+                peer.settimeout(1)
+                peer.connect(address)
+
+    def test_socket_tuning_is_optional(self):
+        self.client.get_object.side_effect = storage.Missing("unavailable")
+        with (
+            r2_native.transport(self.store),
+            patch.object(socket.socket, "getsockopt", side_effect=OSError("unsupported")),
+        ):
+            result = launch(b"get\trefs/main\t\t\t0\n")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, reply(4))
+        self.assertFalse(result.stderr)
 
     def test_truncated_request_never_reaches_sdk_and_shutdown_restores_environment(self):
         with (
@@ -166,6 +203,89 @@ class Relay(unittest.TestCase):
         self.assertEqual(writes, [writes[0]] * 3)
         self.assertEqual(writes[0].kwargs["IfMatch"], '"original"')
 
+    @unittest.skipUnless(BINARY, "requires a native Blood engine")
+    def test_native_reader_integrity_recovery_and_transport_failure(self):
+        from bench_r2_native import BUCKET, PREFIX, fixture
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk, pin, expected = fixture(Path(tmp))
+
+        get = sdk.get_object
+
+        def corrupt_second_frame(**kwargs):
+            response = get(**kwargs)
+            if sdk.gets == 2:
+                response["Body"] = io.BytesIO(bytes(response["ContentLength"]))
+            return response
+
+        engine = Engine(BINARY, f"s3://{BUCKET}/{PREFIX}")
+        store = storage.S3Store(BUCKET, PREFIX, client=sdk)
+        with tempfile.TemporaryFile() as log, native_transport(store):
+            engine.reader_stderr = log
+            with contextlib.closing(_Stream(engine, pin, False, False, 15)) as stream:
+                with (
+                    patch.object(sdk, "get_object", corrupt_second_frame),
+                    self.assertRaisesRegex(OSError, "could not verify"),
+                ):
+                    stream.read("asset", 0, 1 << 20)
+                self.assertEqual(sdk.gets, 2)
+                self.assertTrue(stream.read("asset", 0, 1 << 20) == expected[: 1 << 20])
+                # Observe the native exit directly. _Stream.read aborts the
+                # process group on EOF, which can race with that exit.
+                with patch.object(sdk, "get_object", side_effect=TimeoutError(PRIVATE)) as call:
+                    child = stream.process
+                    child.stdin.write(REQUEST.pack(stream.rows["asset"], 2 << 20, 4096))
+                    self.assertEqual(child.wait(timeout=15), 1)
+                    self.assertFalse(child.stdout.read(1))
+                call.assert_called_once()
+                with self.assertRaisesRegex(OSError, "exited with status 1"):
+                    stream.close()
+            log.seek(0)
+            self.assertNotIn(PRIVATE.encode(), log.read())
+
+    @unittest.skipUnless(BINARY, "requires a native Blood engine")
+    def test_native_workspace_mismatch_and_lost_cas_reply(self):
+        binary = Path(BINARY).resolve(strict=True)
+
+        def fork(uri):
+            return subprocess.run(
+                [binary, "--store", uri, "fork", "main", "work"],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+
+        def drop_ack(store, reader, writer, **kwargs):
+            def write(data):
+                if data == reply(0):
+                    raise ConnectionResetError(PRIVATE)
+                return writer.write(data)
+
+            proxy = Mock(wraps=writer)
+            proxy.write.side_effect = write
+            serve(store, reader, proxy, **kwargs)
+
+        self.client.get_object.return_value = {
+            "Body": io.BytesIO(BASE.encode()),
+            "ContentLength": 64,
+            "ETag": '"original"',
+        }
+        self.client.put_object.return_value = {"ETag": '"new"'}
+        serve = r2_native.s3_bridge.serve_existing
+        with native_transport(self.store):
+            rejected = fork(lab.STORE + "-other")
+            self.assertEqual(rejected.returncode, 1)
+            self.assertFalse(self.client.mock_calls)
+            with patch.object(r2_native.s3_bridge, "serve_existing", drop_ack):
+                lost = fork(lab.STORE)
+        self.assertEqual(lost.returncode, 1)
+        self.assertFalse(lost.stdout)
+        self.assertNotIn(PRIVATE.encode(), lost.stderr)
+        self.assertIn(b"Check branch work before retrying", lost.stderr)
+        self.client.put_object.assert_called_once_with(
+            Bucket=lab.BUCKET, Key=lab.PREFIX + "/refs/work", IfNoneMatch="*", Body=BASE.encode()
+        )
+
 
 @unittest.skipUnless(BINARY and os.getenv("DRIFT_TEST_MOTO") == "1", "opt-in native loopback")
 class Native(unittest.TestCase):
@@ -223,7 +343,7 @@ class Native(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
                 return result.stdout
 
-            with r2_native.transport(store):
+            with native_transport(store):
                 base = run("push", files).strip().decode()
                 self.assertEqual(repo.head("main")[0], base)
                 prior = meter.snapshot()

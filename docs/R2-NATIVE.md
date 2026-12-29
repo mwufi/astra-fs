@@ -58,8 +58,41 @@ DRIFT_TEST_MOTO=1 DRIFT_BIN="$PWD/drift" python3 -IB mac/Local/test_r2_native.py
 ```
 
 The tests cover URI and key rejection, socket permissions, interrupted
-requests, concurrent binary frames, conditional errors, native publication,
-pinned reads and metered ranges. They exercise the transport directly.
-The native `apply` and `verify-folder` commands in base revision `5fcd630`
-use Linux procfs paths and failed separately on Apple Silicon. Verify the
-[platform prerequisites](BLOOD-MAC.md) before enabling those operations.
+requests, connection bursts, conditional errors, native publication, lost
+acknowledgments, pinned reads and metered ranges. A corrupted second frame
+must fail the entire read. The same pinned reader can then fetch a valid
+copy. An SDK timeout instead ends that reader with no retry or partial reply.
+See the [platform prerequisites](BLOOD-MAC.md) for other native commands.
+
+## Pinned reader benchmark
+
+Run the [offline benchmark](../mac/Local/bench_r2_native.py) with a release
+binary. The second command increases the length of each reader session.
+
+```sh
+python3 -IB mac/Local/bench_r2_native.py ./drift --rounds 5 --scale 2
+python3 -IB mac/Local/bench_r2_native.py ./drift --rounds 1 --scale 32 --readers 16
+```
+
+Each reader opens a pinned commit through the native `serve` protocol. A
+read-only SDK substitute serves a 32 MiB fixture from memory. The benchmark
+checks every byte and requires identical pack traffic across runs. It reports
+median startup time, per-read latency percentiles and aggregate throughput.
+Throughput includes verification and excludes startup and shutdown. The
+numbers measure local transport, native verification and pipe overhead.
+Actual R2 latency, transfer costs and gateway caching are outside this test.
+
+The Apple Silicon host used an 8 KiB Unix socket send buffer. Each 128 KiB
+frame needed sixteen payload reads in the worker. Requesting a 256 KiB send
+buffer on the parent reduced this to two 64 KiB reads. The parent tolerates
+lower kernel limits and leaves buffers of at least 128 KiB unchanged. The
+listen backlog is 64 to accommodate simultaneous starts. The former backlog
+refused a sixth connection when the accept loop was busy.
+
+Five-round medians on macOS arm64 with Blood 0.0.25 and `--scale 2` follow.
+
+| Workload | Original relay at `25aa1a1` | Tuned relay | Pack GETs |
+| --- | ---: | ---: | ---: |
+| 2,048 random 4 KiB reads, ops/s | 6,148 | 9,017 | 1,570 |
+| 256 sequential 1 MiB reads, MiB/s | 437 | 582 | 2,048 |
+| Four readers, 512 random 4 KiB reads each, ops/s | 13,048 | 20,754 | 1,607 |
