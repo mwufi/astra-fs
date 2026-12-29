@@ -15,11 +15,18 @@ import secrets
 import struct
 from contextlib import closing
 from time import sleep
+from typing import NamedTuple
+
+if __package__:
+    from . import apply
+else:
+    import apply
 
 ZERO = bytes(32)
 INITIAL = (ZERO, None)
 HEAD = "refs/layer"
 MAX_PACK = 128 << 20
+MAX_WAL = 128 << 20
 HEADER = struct.Struct("<8s32s32sQQ")
 EDIT = struct.Struct("<IIQ")
 
@@ -46,7 +53,18 @@ def _etag(value):
     return value
 
 
-def _inspect(data):
+class _ChainLimit(ValueError):
+    """A verified prefix plus the new suffix cannot fit a fresh receiver."""
+
+
+class _Verified(NamedTuple):
+    digest: bytes
+    sequence: int
+    edits: int
+    encoded: int
+
+
+def _inspect(data, expected=None, sizes=None):
     if type(data) is not bytes or not HEADER.size <= len(data) <= MAX_PACK:
         raise ValueError("invalid layer pack size")
     magic, base, parent, sequence, count = HEADER.unpack_from(data)
@@ -54,9 +72,11 @@ def _inspect(data):
         magic != b"APACK01\n"
         or not sequence
         or (sequence == 1) != (parent == ZERO)
-        or not 1 <= count <= 65536
+        or not 1 <= count <= apply.MAX_EDITS
     ):
         raise ValueError("invalid layer pack header")
+    if expected is not None and base != expected:
+        raise ValueError("wrong layer base fingerprint")
     pos = HEADER.size
     for _ in range(count):
         if pos + EDIT.size > len(data):
@@ -64,15 +84,17 @@ def _inspect(data):
         ident, length, offset = EDIT.unpack_from(data, pos)
         pos += EDIT.size + length
         if (
-            not 1 <= ident <= 1_000_000
-            or not 1 <= length <= 4 << 20
+            not 1 <= ident <= apply.MAX_ID
+            or not 1 <= length <= apply.MAX_WRITE
             or offset + length >= 1 << 64
             or pos > len(data)
         ):
             raise ValueError("invalid layer edit")
+        if sizes is not None:
+            apply._range(offset, length, sizes.get(ident))
     if pos != len(data):
         raise ValueError("trailing layer bytes")
-    return base, parent, sequence
+    return parent, sequence, count
 
 
 def _metadata(response):
@@ -128,11 +150,13 @@ def _backoff(exc, attempt):
 class Mirror:
     """One bucket prefix. The only mutable object is its 32-byte layer head.
 
+    To publish, supply a trusted ABASE01 digest and a matching file ID to
+    length dictionary. Both are fixed for this mirror. Readers may omit them.
     Set request_sha256 only on endpoints accepting SHA-256 PUT headers.
     An absent receipt always requires a full readback before publication.
     """
 
-    def __init__(self, client, bucket, prefix, *, request_sha256=False):
+    def __init__(self, client, bucket, prefix, *, base=None, sizes=None, request_sha256=False):
         if (
             type(bucket) is not str
             or type(prefix) is not str
@@ -150,12 +174,19 @@ class Mirror:
             raise ValueError("configure SDK total_max_attempts=1 for conditional writes")
         if type(request_sha256) is not bool:
             raise ValueError("expected a boolean checksum option")
+        if base is not None or sizes is not None:
+            _digest(base)
+            if type(sizes) is not dict or len(sizes) > apply.MAX_ID:
+                raise ValueError("invalid base size table")
+            sizes = sizes.copy()
+            apply._base(base, sizes)
+        self._base, self._sizes = base, sizes
         self.request_sha256 = request_sha256
         self.client, self.bucket, self.prefix = client, bucket, prefix
         self._observed = self._verified = None
 
-    def _get(self, key):
-        limit = 32 if key == HEAD else MAX_PACK
+    def _get(self, key, limit=MAX_PACK):
+        cap = 32 if key == HEAD else MAX_PACK
         for attempt in range(3):
             try:
                 obj = self.client.get_object(Bucket=self.bucket, Key=f"{self.prefix}/{key}")
@@ -163,15 +194,19 @@ class Mirror:
                     n = obj.get("ContentLength")
                     if (
                         type(n) is not int
-                        or not 0 < n <= limit
+                        or not 0 < n <= cap
                         or "ContentRange" in obj
                         or _metadata(obj).get("HTTPStatusCode", 200) != 200
                     ):
                         raise ValueError("invalid object length")
+                    if n > limit:
+                        raise _ChainLimit("layer chain exceeds receiver budget")
                     data = stream.read(n + 1)
                     if type(data) is not bytes or len(data) != n:
                         raise ValueError("short layer object")
                     return data, obj.get("ETag")
+            except _ChainLimit:
+                raise
             except Exception as exc:  # noqa: BLE001 - sanitize opaque SDK and stream errors
                 status = _status(exc)
                 if status == 404:
@@ -195,25 +230,53 @@ class Mirror:
         self._observed = head
         return head
 
-    def fetch(self, digest: bytes) -> bytes:
-        """Verify one object by digest and framing before returning its bytes."""
+    def _object(self, digest, limit):
         _digest(digest)
-        data, _ = self._get("layers/" + digest.hex())
+        data, _ = self._get("layers/" + digest.hex(), limit)
         if hashlib.sha256(data).digest() != digest:
             raise ValueError("corrupt layer object")
+        return data
+
+    def fetch(self, digest: bytes) -> bytes:
+        """Verify one object by digest and framing before returning its bytes."""
+        data = self._object(digest, MAX_PACK)
         _inspect(data)
         return data
 
-    def _history(self, base, parent, sequence):
-        # A cold publisher verifies the chain once. Retain only the last
-        # verified header, never a history of payloads or local WAL identities.
-        while parent != ZERO:
-            if self._verified == (parent, base, sequence - 1):
-                return
-            _, prior_base, parent, prior_seq, _ = HEADER.unpack_from(self.fetch(parent))
-            if prior_base != base or prior_seq + 1 != sequence:
-                raise ValueError("discontinuous layer history")
-            sequence = prior_seq
+    def _history(self, digest, parent, sequence, edits, encoded):
+        # Only successful publication or an exact verified retry populates this
+        # cache. load() alone cannot attest a parent or its cumulative size.
+        known = self._verified
+        if known and known.digest == digest:
+            return known
+        missing = sequence - 1
+        while True:
+            remaining = min(MAX_PACK, apply.MAX_BYTES) - encoded
+            if (edits + missing > apply.MAX_EDITS
+                    or missing * (HEADER.size + EDIT.size + 1) > remaining):
+                raise _ChainLimit("layer chain exceeds receiver budget")
+            if not missing:
+                break
+            if known and parent == known.digest:
+                if known.sequence != missing:
+                    raise ValueError("discontinuous layer history")
+                edits += known.edits
+                encoded += known.encoded
+                missing = 0
+            else:
+                raw = self._object(parent, remaining)
+                parent, number, count = _inspect(raw, self._base, self._sizes)
+                if number != missing:
+                    raise ValueError("discontinuous layer history")
+                edits += count
+                encoded += len(raw)
+                missing -= 1
+                del raw
+        # ALOG/02 has a 40-byte prologue, 96-byte batches and 48-byte
+        # records. Allow one durable replay batch per portable object.
+        if 40 + encoded + sequence * (96 - HEADER.size) + edits * (48 - EDIT.size) > MAX_WAL:
+            raise _ChainLimit("layer chain exceeds native WAL budget")
+        return _Verified(digest, sequence, edits, encoded)
 
     def _put(self, key, data, digest, previous):
         tag = previous[1] if key == HEAD else None
@@ -272,7 +335,9 @@ class Mirror:
 
     def publish(self, data: bytes, previous: tuple[bytes, str | None]) -> tuple[bytes, str]:
         """Verify history and immutable pack before a single conditional head change."""
-        base, parent, sequence = _inspect(data)
+        if self._sizes is None:
+            raise ValueError("publication requires a trusted base digest and sizes")
+        parent, sequence, count = _inspect(data, self._base, self._sizes)
         if type(previous) is not tuple or len(previous) != 2 or type(previous[0]) is not bytes:
             raise ValueError("invalid previous head")
         if previous[0] != ZERO or previous[1] is not None:
@@ -286,15 +351,13 @@ class Mirror:
             current = self.load()
             if current[0] == digest:
                 self.fetch(digest)
-                if self._verified != (digest, base, sequence):
-                    self._history(base, parent, sequence)
-                self._verified = digest, base, sequence
+                self._verified = self._history(digest, parent, sequence, count, len(data))
                 return current
             if current != previous:
                 raise Conflict("stale layer head")
-        self._history(base, parent, sequence)
+        verified = self._history(digest, parent, sequence, count, len(data))
         self._put("layers/" + digest.hex(), data, digest, previous)
         tag = self._put(HEAD, digest, digest, previous)
-        self._verified = digest, base, sequence
+        self._verified = verified
         self._observed = digest, tag
         return digest, tag

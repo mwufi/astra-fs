@@ -17,9 +17,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 if __package__:
-    from . import publish
+    from . import apply, history, publish
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import apply
+    import history
     import publish
 
 BUCKET, PREFIX = "astra-layer-test", "scope/test"
@@ -38,6 +40,7 @@ def fingerprint(files):
 
 
 BASE = fingerprint(FILES)
+SIZES = {i: len(body) for i, body in FILES.items()}
 
 
 def pack(previous=EMPTY, sequence=1, edits=EDITS, base=BASE):
@@ -106,7 +109,7 @@ class Storage:
 
 
 def mirror(client):
-    return publish.Mirror(client, BUCKET, PREFIX)
+    return publish.Mirror(client, BUCKET, PREFIX, base=BASE, sizes=SIZES)
 
 
 class TestMirror(unittest.TestCase):
@@ -116,6 +119,116 @@ class TestMirror(unittest.TestCase):
         sleep = patch.object(publish, "sleep")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
+
+    def reject(self, writer, raw, previous):
+        before = self.client.objects.copy()
+        self.client.calls.clear()
+        with self.assertRaises(ValueError):
+            writer.publish(raw, previous)
+        self.assertFalse(any(op[0] == "PUT" for op in self.client.calls))
+        self.assertEqual(self.client.objects, before)
+
+    def test_publish_requires_a_trusted_snapshot_of_the_base(self):
+        bare = publish.Mirror(self.client, BUCKET, PREFIX)
+        self.reject(bare, pack(), EMPTY)
+        for base, sizes in ((BASE, None), (None, SIZES), (bytes(32), SIZES),
+                            (BASE, {True: 1}), (BASE, {1: False}), (BASE, {2: 1 << 64})):
+            with self.subTest(sizes=sizes), self.assertRaises(ValueError):
+                publish.Mirror(self.client, BUCKET, PREFIX, base=base, sizes=sizes)
+        sizes = SIZES.copy()
+        writer = publish.Mirror(self.client, BUCKET, PREFIX, base=BASE, sizes=sizes)
+        sizes.update({7: 1, 2: 10})
+        self.reject(writer, pack(edits=[(7, 0, b"X")]), EMPTY)
+        self.reject(writer, pack(edits=[(2, 9, b"X")]), EMPTY)
+        self.assertEqual(self.client.calls, [])
+        head = writer.publish(pack(), EMPTY)
+        self.assertEqual(bare.load(), head)
+        self.assertEqual(bare.fetch(head[0]), pack())
+
+    def test_bad_candidates_fail_before_any_object_update(self):
+        first = self.m.publish(pack(), EMPTY)
+        for writer in (self.m, mirror(self.client)):
+            for bad in ((7, 0, b"X"), (2, 9, b"X"), (10, 7, b"XY")):
+                self.reject(writer, pack(first, 2, [*EDITS, bad]), first)
+                self.assertEqual(self.client.calls, [])
+            self.reject(writer, pack(first, 2, base=b"x" * 32), first)
+            self.reject(writer, pack(first, 65537), first)
+        self.assertEqual(history.pin(self.m, "valid", BASE, SIZES), first[0])
+
+    def test_cold_parent_and_exact_retry_check_even_distant_bad_edits(self):
+        for bad in (pack(edits=[(7, 0, b"x")]), pack(edits=[(2, 9, b"x")]),
+                    pack(base=b"!" * 32)):
+            first = sha256(bad).digest(), '"old"'
+            second = pack(first, 2)
+            head = sha256(second).digest(), '"new"'
+            self.client.objects = {key(bad): (bad, "a"), key(second): (second, "b"), REF: head}
+            cold = mirror(self.client)
+            self.reject(cold, pack(head, 3), cold.load())
+            self.assertEqual(self.client.calls, [("GET", key(second)), ("GET", key(bad))])
+            self.reject(cold, second, first)
+
+    def test_real_edit_ceiling_applies_across_warm_cold_and_retried_heads(self):
+        edits = [(2, 0, b"A")] * 32768
+        first = self.m.publish(pack(edits=edits), EMPTY)
+        second = pack(first, 2, edits)
+        head = self.m.publish(second, first)
+        self.assertEqual(history.pin(self.m, "full", BASE, SIZES), head[0])
+        retry = mirror(self.client)
+        self.assertEqual(retry.publish(second, first), head)
+        extra = pack(head, 3, [(2, 0, b"B")])
+        for writer in (self.m, retry, mirror(self.client)):
+            self.reject(writer, extra, writer.load())
+        # Reproduce the two-object boundary independently of the three-object case.
+        store = Storage()
+        full = mirror(store).publish(pack(edits=edits * 2), EMPTY)
+        cold = mirror(store)
+        self.assertEqual(cold.load(), full)
+        store.calls.clear()
+        with self.assertRaises(ValueError):
+            cold.publish(pack(full, 2, [(2, 0, b"B")]), full)
+        self.assertEqual(store.calls, [("GET", key(pack(edits=edits * 2)))])
+        self.assertEqual(store.objects[REF], full)
+
+    def test_cached_prefix_counts_when_another_publisher_added_a_suffix(self):
+        first = self.m.publish(pack(), EMPTY)
+        other = mirror(self.client)
+        second = pack(first, 2)
+        head = other.publish(second, first)
+        self.assertEqual(self.m.load(), head)
+        with patch.object(apply, "MAX_EDITS", len(EDITS) * 3 - 1):
+            self.reject(self.m, pack(head, 3), head)
+            self.assertEqual(self.client.calls, [("GET", key(second))])
+        self.m.publish(pack(head, 3), head)
+
+    def test_portable_and_native_byte_limits_include_framing(self):
+        first = pack()
+        head = self.m.publish(first, EMPTY)
+        second = pack(head, 2, [(2, 0, b"x")])
+        wire = len(first) + len(second)
+        wal = 40 + 2 * 96 + 4 * 48 + sum(len(e[2]) for e in EDITS) + 1
+        for writer in (self.m, mirror(self.client)):
+            writer.load()
+            with patch.object(apply, "MAX_BYTES", wire - 1):
+                self.reject(writer, second, head)
+            with patch.object(publish, "MAX_WAL", wal - 1):
+                self.reject(writer, second, head)
+        with patch.object(apply, "MAX_BYTES", wire), patch.object(publish, "MAX_WAL", wal):
+            tip = self.m.publish(second, head)
+            self.assertEqual(history.pin(self.m, "boundary", BASE, SIZES), tip[0])
+
+    def test_cold_chain_rejects_oversize_parent_before_body_read(self):
+        raw = pack()
+        first = self.m.publish(raw, EMPTY)
+        cold = mirror(self.client)
+        cold.load()
+        second = pack(first, 2)
+        body = io.BytesIO(raw)
+        with (patch.object(apply, "MAX_BYTES", len(raw) + len(second) - 1),
+              patch.object(body, "read", side_effect=AssertionError("body read")),
+              patch.object(self.client, "get_object",
+                           return_value={"ContentLength": len(raw), "Body": body})):
+            self.reject(cold, second, first)
+        self.assertTrue(body.closed)
 
     def test_wire_and_operation_cost(self):
         self.assertEqual(self.m.load(), EMPTY)
@@ -302,11 +415,12 @@ class TestMirror(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 self.m.publish(bad, EMPTY)
         self.assertEqual(self.client.calls, [])
-        for valid in [
-            pack(edits=[(1, 0, b"a")] * 65536),
-            pack(edits=[(1_000_000, 0, bytes(4 << 20))]),
-        ]:
-            mirror(Storage()).publish(valid, EMPTY)
+        files = {1: b"x", 1_000_000: bytes(4 << 20)}
+        base = fingerprint(files)
+        sizes = {i: len(body) for i, body in files.items()}
+        for edits in [[(1, 0, b"a")] * 65536, [(1_000_000, 0, files[1_000_000])]]:
+            writer = publish.Mirror(Storage(), BUCKET, PREFIX, base=base, sizes=sizes)
+            writer.publish(pack(edits=edits, base=base), EMPTY)
 
     def test_invalid_remote_lengths_etags_and_errors(self):
         for value, tag in [
@@ -455,7 +569,8 @@ class TestInterop(unittest.TestCase):
                 b.fetch(second[0])
 
             calls.clear()
-            fast = publish.Mirror(client, BUCKET, "scope/receipt", request_sha256=True)
+            fast = publish.Mirror(client, BUCKET, "scope/receipt", base=BASE, sizes=SIZES,
+                                  request_sha256=True)
             head = fast.publish(pack(), EMPTY)
             self.assertEqual([method for method, *_ in calls], ["PUT", "PUT"])
             self.assertEqual(fast.fetch(head[0]), pack())
@@ -468,7 +583,7 @@ class TestInterop(unittest.TestCase):
 
             client.meta.events.register("after-call.s3.PutObject", lose_reply)
             calls.clear()
-            lost = publish.Mirror(client, BUCKET, "scope/lost")
+            lost = publish.Mirror(client, BUCKET, "scope/lost", base=BASE, sizes=SIZES)
             head = lost.publish(pack(), EMPTY)
             self.assertEqual([method for method, *_ in calls], ["PUT", "GET", "PUT", "GET"])
             self.assertEqual(lost.load(), head)

@@ -190,7 +190,6 @@ def run(layer, pack, mib=8, peer_layer=None):
         raise ValueError("base size must be 1 through 256 MiB")
     peer_layer = peer_layer or layer
     store = Memory()
-    writer, peer, rival = (publish.Mirror(store, BUCKET, PREFIX) for _ in range(3))
     rng = random.Random(712)
     sizes = {2: mib * MIB // 2, 10: mib * MIB // 2}
     model = {fid: bytearray(rng.randbytes(n)) for fid, n in sizes.items()}
@@ -207,6 +206,9 @@ def run(layer, pack, mib=8, peer_layer=None):
         if base != _timed(report, "peer_fingerprint", _fingerprint, pack, dst):
             raise ValueError("different base fingerprints")
         report["base_fingerprint"] = base.hex()
+        writer, peer, rival = (
+            publish.Mirror(store, BUCKET, PREFIX, base=base, sizes=sizes) for _ in range(3)
+        )
         head = writer.load()
         report["initial_requests"] = store.calls.copy()
         seq = 0
