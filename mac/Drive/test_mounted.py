@@ -1,6 +1,7 @@
 """Two real macOS NFS clients, independent journals, one disposable reference gateway.
 
-Run explicitly with "python3 -IB mac/Drive/test_mounted.py --mount". No Finder
+Run explicitly with "python3 -IB mac/Drive/test_mounted.py --mount". Set DRIFT_BIN
+to a trusted app's Contents/Helpers/drift for native folder checks. No Finder
 automation, privileged operations, user credentials or existing data are used.
 """
 
@@ -9,9 +10,12 @@ from __future__ import annotations
 import contextlib
 import errno
 import io
+import json
 import os
 import plistlib
 import random
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,11 +25,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parents[1] / "scripts"), str(HERE.parent / "Tests")]
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(ROOT / "scripts"), str(HERE.parent / "Tests"), str(ROOT)]
 import astra
 import nfs
 from filesystem import FileSystem
 from journal import PAGE
+from reference.driftfs.repo import Repo
+from scripts import astra_folder
 from test_workspace_api import gateway
 
 LIVE = "--mount" in sys.argv and sys.platform == "darwin"
@@ -96,6 +103,114 @@ class MountedWorkspace(unittest.TestCase):
     def range(path, offset, length):
         with path.open("rb", buffering=0) as stream:
             return os.pread(stream.fileno(), length, offset)
+
+    def test_node_modules_refresh_edit_and_restore(self):
+        # Start both kernel clients before publishing, as when a remote agent
+        # adds a package to an already-open Finder workspace.
+        for point in (self.left, self.right):
+            self.assertTrue(nfs._mountinfo(point).flags & 0x4, "missing Darwin MNT_NOEXEC")
+        binary = os.environ.get("DRIFT_BIN")
+        native = Path(binary).resolve(strict=True) if binary else None
+        node = shutil.which("node")
+        env = {"HOME": str(self.home), "TMPDIR": str(self.home), "PATH": "/usr/bin:/bin"}
+        store = self.home / "objects"
+        repo = Repo(store)
+        path = "Projects/demo/node_modules"
+        name = "@astra-test/mounted"
+        target = f"../{name}/cli.js"
+        source = self.home / "incoming/node_modules"
+        package = source / name
+        package.mkdir(parents=True)
+        (source / ".bin").mkdir()
+        (source / ".bin/demo").symlink_to(target)
+        metadata = {"name": name, "main": "data.json", "bin": {"demo": "cli.js"}}
+        (package / "package.json").write_text(json.dumps(metadata))
+        cli = package / "cli.js"
+        cli.write_bytes(b"#!/usr/bin/env node\n// Synthetic executable fixture.\n")
+        cli.chmod(0o755)
+        initial = b'{"revision":"before"}'
+        remote = b'{"revision":"remote"}'
+        edited = b'{"revision":"finder"}'
+        (package / "data.json").write_bytes(initial)
+
+        def folder(action, **fields):
+            return astra_folder.run(repo, dict(action=action, path=path, **fields), native=native)
+
+        args = dict(branch="main", source=str(source))
+        plan = folder("plan", **args)
+        self.assertEqual(plan["links"], 1)
+        self.assertEqual(plan["base"], self.a.pin)
+        first = folder("import", **args, base=plan["base"], manifest=plan["manifest"])["commit"]
+        for peer in (self.a, self.b):
+            peer.refresh()
+            self.assertEqual(peer.pin, first)
+
+        def check(modules, expected, *, mounted=False):
+            data = modules / name / "data.json"
+            self.eventually(lambda: data.read_bytes() == expected)
+            link = modules / ".bin/demo"
+            self.assertEqual(os.readlink(link), target)
+            self.assertTrue(link.samefile(modules / name / "cli.js"))
+            self.assertEqual(link.read_bytes(), cli.read_bytes())
+            # The private NFS export masks group and other permissions.
+            self.assertEqual(stat.S_IMODE(link.stat().st_mode), 0o700 if mounted else 0o755)
+            if node:
+                # Load only the generated JSON by package name. The resolver must
+                # stay on this exact mount. Never invoke .bin or a package script.
+                script = """
+                    const [entry, name, expected] = process.argv.slice(1);
+                    const load = require('node:module').createRequire(entry);
+                    if (load.resolve(name) !== expected) throw Error('unexpected module location');
+                    process.stdout.write(JSON.stringify(load(name)));
+                """
+                result = subprocess.check_output(
+                    [
+                        node, "--no-global-search-paths", "--no-addons", "-e", script,
+                        modules.parent / "app.cjs", name, data,
+                    ],
+                    cwd=self.home, env=env, stdin=subprocess.DEVNULL, timeout=15,
+                )
+                self.assertEqual(json.loads(result), json.loads(expected))
+
+        left, right = self.left / path, self.right / path
+        check(left, initial, mounted=True)
+        check(right, initial, mounted=True)
+        # Equal-length changes force the reader to notice fresh content even
+        # when its cached size and the executable link are both unchanged.
+        for modules, writer, reader, other, value in (
+            (right, self.b, self.a, left, remote),
+            (left, self.a, self.b, right, edited),
+        ):
+            self.assertEqual(len(value), len(initial))
+            with (modules / name / "data.json").open("r+b", buffering=0) as stream:
+                self.assertEqual(os.pwrite(stream.fileno(), value, 0), len(value))
+                os.fsync(stream.fileno())
+            self.publish(writer, reader)
+            check(other, value, mounted=True)
+
+        tip = self.a.pin
+        self.assertNotEqual(tip, first)
+        restored = self.home / "restored/node_modules"
+        restored.parent.mkdir()
+        recovered = folder("restore", destination=str(restored), revision=tip)
+        self.assertNotEqual(recovered["manifest"], plan["manifest"])
+        check(restored, edited)
+        for directory, revision, expected in ((restored, tip, recovered), (source, first, plan)):
+            verified = folder("verify", source=str(directory), revision=revision)
+            self.assertEqual(verified["manifest"], expected["manifest"])
+        fresh = self.home / "checkout"
+        if native:
+            saved = subprocess.check_output(
+                [native, "--store", store, "checkout", tip, fresh],
+                env=env, cwd=self.home, stdin=subprocess.DEVNULL, timeout=30, text=True,
+            )
+            self.assertEqual(saved.strip(), tip)
+        else:
+            Repo(store).snapshot(tip).checkout(fresh)
+        check(fresh / path, edited)
+        if not node:
+            with self.subTest(loader="Node"):
+                self.skipTest("Node is unavailable for the JSON-only package loader")
 
     def test_macos_copy_preserves_session_metadata_without_publishing_it(self):
         source = self.home / "original.txt"
