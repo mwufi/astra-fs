@@ -48,11 +48,33 @@ sys.exit(r2.main())
 """
 
 
+# Exercise the packaged Sync opt-in with an in-memory token, independent of Swift.
+FIRST_PULL = """
+import contextlib
+import sys
+sys.path.insert(0, sys.argv[1])
+from scripts import astra, astra_sync as sync
+args = sync.arguments(["working", "--state-dir", "ledger", "--subtree", "notes"])
+with contextlib.closing(astra.Gateway.session(sys.argv[2], sys.stdin.read().strip())) as api:
+    with sync.workspace(args, "personal-v1", pipe_token=True) as folder:
+        sync.Sync(args, folder, batch_small=True).once(api)
+"""
+
+
 def line(value):
     return (json.dumps(value) + "\n").encode()
 
 
 class Protocol(unittest.TestCase):
+    def test_older_or_unavailable_reader_keeps_batching_off(self):
+        with patch.object(subprocess, "check_output") as help_text:
+            self.assertFalse(r2.supports_small_batches(None))
+            help_text.assert_not_called()
+            help_text.return_value = b"  serve REV [--prefetch-packs]\n"
+            self.assertFalse(r2.supports_small_batches("drift"))
+            help_text.side_effect = subprocess.TimeoutExpired("drift", 3)
+            self.assertFalse(r2.supports_small_batches("drift"))
+
     def test_count_consumed_body_bytes_not_headers_or_unread_remainder(self):
         meter = R2Meter("test/packs/project")
         for _ in range(2):
@@ -175,6 +197,9 @@ class Packaged(unittest.TestCase):
         subprocess.run(
             ["bash", HERE / "package.sh", cls.package, "--with-r2"], check=True, timeout=180
         )
+        # Match mac/build.sh's final Workspace contents.
+        for module in ("mount.py", "journal.py"):
+            (cls.package / "reference/driftfs" / module).unlink(missing_ok=True)
         cls.engine = "reference"
         if os.environ.get("ASTRA_TEST_BLOOD"):
             source = Path(os.environ["ASTRA_TEST_BLOOD"]).resolve(strict=True)
@@ -304,6 +329,43 @@ class Packaged(unittest.TestCase):
         if success:
             self.assertGreater(len(rows), 1)
         return rows[-1][field]
+
+    def test_packaged_first_pull_batches_only_with_blood(self):
+        source = self.root / "source"
+        source.mkdir()
+        files = {f"note-{i:03}.txt": f"note {i}".encode() for i in range(64)}
+        for name, data in files.items():
+            (source / name).write_bytes(data)
+        with self.gateway(initialize=True) as (port, cli):
+            plan = dict(action="plan", branch="main", source=str(source), path="notes")
+            review = self.attempt(plan, success=True)
+            self.attempt(
+                dict(plan, action="import", base=review["base"], manifest=review["manifest"]),
+                success=True,
+            )
+            access = json.loads(cli("access"))
+            if self.engine == "blood":
+                self.assertIs(access.get("batch_small"), True)
+            else:
+                self.assertNotIn("batch_small", access)
+
+            self.meter.take()
+            subprocess.run(
+                [sys.executable, "-ISB", "-c", FIRST_PULL, self.package, f"http://127.0.0.1:{port}"],
+                input=(self.home / "access/agent.token").read_bytes(),
+                env=self.env, cwd=self.root, check=True, timeout=30,
+            )
+            installed = {p.name: p.read_bytes() for p in (self.root / "working").iterdir()}
+            self.assertEqual(installed, files)
+            meter = json.loads(cli("meter"))
+            if self.engine == "blood":
+                self.assertEqual((meter["small_batches"], meter["small_files"]), (1, len(files)))
+                self.assertEqual(meter["ranges"], 0)
+                packs = [r for r in self.meter.take() if "/packs/" in r.key]
+                self.assertEqual([(r.method, r.status) for r in packs], [("GET", 206)])
+            else:
+                self.assertNotIn("small_batches", meter)
+                self.assertEqual(meter["ranges"], len(files))
 
     def test_temporary_credentials_two_agents_and_cold_range(self):
         app = self.meter.app

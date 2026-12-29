@@ -10,6 +10,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -247,6 +248,26 @@ def check_workspace(repo, initialize, stopping):
         ) from exc
 
 
+def supports_small_batches(binary):
+    # Older readers share the version string but reject --batch-small on every read.
+    if not binary:
+        return False
+    try:
+        help_text = subprocess.check_output(
+            [binary, "--help"],
+            env={},
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(
+        line.lstrip().startswith(b"serve ") and b"--batch-small" in line
+        for line in help_text.splitlines()
+    )
+
+
 @contextlib.contextmanager
 def workspace(home, config, store, stopping):
     import local
@@ -285,6 +306,7 @@ def workspace(home, config, store, stopping):
                 "0",
             ]
         )
+        args.batch_small = supports_small_batches(args.bin)
         # Start the relay after the SDK has built the single scoped store. Close
         # the native readers before the relay to allow their final acknowledgments.
         with contextlib.ExitStack() as relay, astra_gateway.serve(args) as server:
