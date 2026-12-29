@@ -174,6 +174,15 @@ class FileSystem:
         tree = self.api.tree(self.ref)
         self.journal = Journal(folder)
         try:
+            # NFS holds belong to edits, never to a filename. Keep their
+            # publication policy in the same transaction as the local name.
+            self.retained = set()
+            if self.journal.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nfs_retained'"
+            ).fetchone():
+                self.retained.update(row[0] for row in self.journal.db.execute(
+                    "SELECT file FROM nfs_retained"
+                ))
             self._restore(tree)
         except BaseException:
             self.journal.close()
@@ -305,6 +314,8 @@ class FileSystem:
 
         reclaim = not pending and (not self.nodes or any(n.edit for n in self.nodes.values()))
         self.nodes, self.paths, self.children = view
+        if self.retained:
+            self.retained.intersection_update(e.key for e in edits)
         self.pin, self.entries = tree["commit"], entries
         self.conflicts += conflicts
         self.publications += len(receipts)
@@ -609,10 +620,13 @@ class FileSystem:
             fail(errno.EAGAIN)
 
     @operation
-    def remove(self, parent, name, *, directory=False):
+    def remove(self, parent, name, *, directory=False, retained_ino=None):
         path = self._child(parent, name)
         self._check(path)
         node = self._node(self.paths[path])
+        if retained_ino is not None and node.ino != retained_ino:
+            # A late kernel REMOVE must never unlink a peer's replacement.
+            fail(errno.ESTALE)
         if directory != (node.kind == "dir"):
             fail(errno.ENOTDIR if directory else errno.EISDIR)
         self._check_move_or_remove(path)
@@ -629,7 +643,7 @@ class FileSystem:
         self._load(tree)
 
     @operation
-    def rename(self, parent, name, to_parent, to_name):
+    def rename(self, parent, name, to_parent, to_name, *, nfs_hold=False):
         source = self._child(parent, name)
         dest = self._child(to_parent, to_name, new=True)
         self._check(source)
@@ -642,6 +656,8 @@ class FileSystem:
         self._check_move_or_remove(dest)
         node = self._node(self.paths[source])
         target = self.nodes.get(self.paths.get(dest))
+        if nfs_hold and target:
+            fail(errno.EEXIST)
         if node.kind == "link":
             validate_link(dest, self.entries[source]["target"], self.scope)
         if node.kind == "dir":
@@ -663,6 +679,8 @@ class FileSystem:
             self.system[dest] = self.system.pop(source)
             self._reload()
             return
+        if nfs_hold and parent == to_parent and target is None and node.kind == "file":
+            return self._retain_nfs(node, dest)
         if node.kind == "dir" and len(dest.encode()) > len(source.encode()):
             # Check clean descendants and local sidecars as well as queued edits
             # before asking the gateway to move any part of the tree.
@@ -701,11 +719,35 @@ class FileSystem:
                 self.last_change.pop(target.edit.key, None)
             for item in edits:
                 self.journal.save(item)
+                if item.key in self.retained and item.path == dest:
+                    # Only a deliberate rename of this file releases a hold.
+                    # Moving an ancestor or resolving a conflict must not.
+                    self.journal.db.execute("DELETE FROM nfs_retained WHERE file=?", (item.key,))
+        if node.edit:
+            self.retained.discard(node.edit.key)
         for path in list(self.system):
             if path.startswith(source + "/"):
                 self.system[dest + path[len(source):]] = self.system.pop(path)
         self._load(tree, moved=(source, dest))
         self.changed.set()
+
+    def _retain_nfs(self, node, dest):
+        """Retain the open inode locally while deleting only its original remote name."""
+        if len(self.retained) >= 8192:
+            fail(errno.ENOSPC)
+        source = node.path
+        edit = replace(self._edit(node), path=dest, expected=None, mode_changed=True)
+        # Reuse the immutable source and dirty extents. No reads or extra
+        # copies, even when the original file is much larger than local disk.
+        with self.journal.db as db:
+            self.journal.save(edit)
+            db.execute("CREATE TABLE IF NOT EXISTS nfs_retained ("
+                       "file TEXT PRIMARY KEY REFERENCES edits(file) ON DELETE CASCADE)")
+            db.execute("INSERT OR IGNORE INTO nfs_retained VALUES (?)", (edit.key,))
+            tree = self._apply([{"op": "delete", "path": source}] if source in self.entries else [])
+        self.retained.add(edit.key)
+        self._load(tree, moved=(source, dest))
+        return node.ino
 
     def _record(self, attempt):
         with self.lock, self.journal.db:
@@ -1003,8 +1045,8 @@ class FileSystem:
                 with ExitStack() as snapshot:
                     with self.lock:
                         now = time.monotonic()
-                        edit = next((e for e in self.journal.edits()
-                                     if force or now - self.last_change.get(e.key, 0) >= self.delay), None)
+                        edit = next((e for e in self.journal.edits() if e.key not in self.retained
+                                     and (force or now - self.last_change.get(e.key, 0) >= self.delay)), None)
                         if not edit:
                             return False
                         # Pin this generation before admitting another writer.
@@ -1022,6 +1064,7 @@ class FileSystem:
     def status(self):
         with self.lock:
             return {"commit": self.pin, "pending": len(self.journal.edits()), "conflicts": self.conflicts,
+                        "retained": len(self.retained),
                         "writable": self.writable, "publications": self.publications,
                         "received": self.pages.received + self.upload_pages.received}
 

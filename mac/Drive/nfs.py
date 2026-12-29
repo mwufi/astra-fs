@@ -18,6 +18,7 @@ import fcntl
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import socket
 import socketserver
@@ -40,6 +41,7 @@ _MAX_SIZE = (1 << 63) - 1
 # response. A weak cache consistency (WCC) record has two such fields.
 _ERROR_ATTRS = (0, 0, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 4, 3, 1, 1, 1, 1, 1, 2)
 _MUTATIONS = frozenset((2, 7, 8, 9, 10, 11, 12, 13, 14, 15))
+_SILLY_NAME = re.compile(r"\.nfs\.[0-9a-f]{8}\.[0-9a-f]{4,5}")
 _STATUS = {
     errno.EPERM: 1,
     errno.ENOENT: 2,
@@ -172,6 +174,8 @@ class _Protocol:
         self.verifier = secrets.token_bytes(8)
         self.replies = collections.OrderedDict()
         self.exclusive = collections.OrderedDict()
+        self.probes = collections.OrderedDict()
+        self.retained = {}
         self.lock = threading.Lock()
 
     def handle(self, ino):
@@ -254,6 +258,7 @@ class _Protocol:
                 self.exclusive.popitem(last=False)
         elif (not directory and attrs["size"] is not None) or attrs["mtime"] is not None:
             self.fs.setattr(ino, **attrs)
+        self.probes.pop((parent, name), None)
         return _u(1) + _opaque(self.handle(ino)) + self._post(ino) + self._wcc(parent)
 
     def _readdir(self, ino, args, plus):
@@ -314,7 +319,18 @@ class _Protocol:
         if proc == 3:  # LOOKUP
             name = args.name(lookup=True)
             args.done()
-            child = self.fs.lookup(ino, name)
+            try:
+                child = self.fs.lookup(ino, name)
+            except FileNotFoundError:
+                # Darwin probes a fresh name before parking an open inode.
+                # CREATEs and existing .nfs files remain ordinary user files.
+                if _SILLY_NAME.fullmatch(name):
+                    self.probes[ino, name] = None
+                    self.probes.move_to_end((ino, name))
+                    if len(self.probes) > 64:
+                        self.probes.popitem(last=False)
+                raise
+            self.probes.pop((ino, name), None)
             return _opaque(self.handle(child)) + self._post(child) + self._post(ino)
         if proc == 4:  # ACCESS
             requested = args.u()
@@ -362,16 +378,34 @@ class _Protocol:
             except UnicodeDecodeError:
                 raise _Status(22) from None
             child = self.fs.symlink(ino, name, target)
+            self.probes.pop((ino, name), None)
             return _u(1) + _opaque(self.handle(child)) + self._post(child) + self._wcc(ino)
         if proc in (12, 13):  # REMOVE or RMDIR
             name = args.name()
             args.done()
-            self.fs.remove(ino, name, directory=proc == 13)
+            held = self.retained.get((ino, name))
+            if held is not None and proc == 12:
+                self.fs.remove(ino, name, retained_ino=held)
+                del self.retained[ino, name]
+            else:
+                self.fs.remove(ino, name, directory=proc == 13)
             return self._wcc(ino)
         if proc == 14:  # RENAME
             name, dest, new = args.name(), self.inode(args), args.name()
             args.done()
-            self.fs.rename(ino, name, dest, new)
+            if ino == dest and (dest, new) in self.probes and hasattr(self.fs, "_retain_nfs"):
+                # A previous holder can still send REMOVE after a deliberate
+                # rename. Never give its guard to a second open file.
+                if (ino, new) in self.retained:
+                    raise _Status(17)
+                if len(self.retained) >= 8192:
+                    raise _Status(28)
+                held = self.fs.rename(ino, name, dest, new, nfs_hold=True)
+                if held is not None:
+                    self.retained[ino, new] = held
+            else:
+                self.fs.rename(ino, name, dest, new)
+            self.probes.pop((dest, new), None)
             return self._wcc(ino) + self._wcc(dest)
         if proc in (16, 17):  # READDIR or READDIRPLUS
             return self._readdir(ino, args, proc == 17)
