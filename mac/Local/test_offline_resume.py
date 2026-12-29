@@ -124,7 +124,6 @@ class OfflineResume(unittest.TestCase):
         self.assertIn("work/" + copy.name, self.lab.paths())
 
     @unittest.skipUnless(sys.platform == "darwin", "local Finder tags")
-    @unittest.expectedFailure  # Plan currently excludes over-limit destinations from local reuse.
     def test_peer_rename_of_large_local_upload_keeps_the_only_tagged_copy(self):
         self.resume()
         movie = self.mac.folder / "raw.mov"
@@ -136,11 +135,12 @@ class OfflineResume(unittest.TestCase):
         self.lab.put_xattr(movie, key, tag)
         self.assertEqual(self.lab.read_xattr(movie, key), tag)
         self.rename("work/raw.mov", "work/edited.mov")
-        before = self.lab.meter()["file_bytes"]
-        self.resume()
-        self.assertEqual(self.lab.meter()["file_bytes"], before)
+        before = self.lab.meter()
+        result = self.resume()
+        self.assertEqual((result["skipped"], result["conflicts"]), (0, 0))
+        self.assertEqual(self.lab.meter(), before)
         moved = movie.with_name("edited.mov")
-        self.assertTrue(moved.exists(), "deferred remote move removed the existing offline copy")
+        self.assertEqual(moved.stat().st_size, OVER_LIMIT)
         self.assertEqual(self.lab.read_xattr(moved, key), tag)
         self.assertFalse(movie.exists())
 

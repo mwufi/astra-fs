@@ -156,16 +156,69 @@ class SyncTest(unittest.TestCase):
         tip = self.invoke(self.a)["commit"]
         before = self.meter()
         limited = ["--max-file-bytes", "4096"]
-        self.assertEqual(self.invoke(self.b, *limited)["skipped"], ["movie.mp4"])
+        first = self.invoke(self.b, *limited)
+        self.assertEqual(first["skipped"], ["movie.mp4"])
+        self.assertEqual(first["deferred_conflicts"], [])
         self.assertFalse((self.b / "movie.mp4").exists())
         (self.b / "movie.mp4").write_bytes(b"local")
-        self.assertEqual(self.invoke(self.b, *limited)["commit"], tip)
+        pending = self.invoke(self.b, *limited)
+        self.assertEqual(pending["commit"], tip)
+        self.assertEqual(pending["deferred_conflicts"], ["movie.mp4"])
+        self.assertEqual(pending["conflicts"], [])
         self.assertEqual((self.b / "movie.mp4").read_bytes(), b"local")
         self.assertEqual(self.meter(), before)
         reply = self.invoke(self.b)
+        self.assertEqual(reply["deferred_conflicts"], [])
         self.assertEqual((self.b / "movie.mp4").read_bytes(), data)
         self.assertEqual((self.b / reply["conflicts"][0]).read_bytes(), b"local")
         self.assertEqual(self.meter()["ranges"] - before["ranges"], 2)
+
+    def test_deferred_peer_update_reports_only_pending_local_edits(self):
+        self.seed()
+        (self.a / "note.txt").write_bytes(b"peer update")
+        self.invoke(self.a)
+        before = self.meter()
+        limited = ["--max-file-bytes", "4"]
+        self.assertEqual(self.invoke(self.b, *limited)["deferred_conflicts"], [])
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"base")
+        (self.b / "note.txt").write_bytes(b"my edit")
+        for _ in range(2):
+            result = self.invoke(self.b, *limited)
+            self.assertEqual(result["deferred_conflicts"], ["note.txt"])
+            self.assertEqual(result["skipped"], ["note.txt"])
+            self.assertFalse(result["conflicts"])
+        self.assertEqual(self.meter(), before)
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"my edit")
+
+    def test_over_limit_move_requires_verified_local_bytes_and_never_fetches(self):
+        self.seed()
+        (self.a / "note.txt").rename(self.a / "moved.txt")
+        (self.a / "other.txt").write_bytes(b"also over the limit")
+        self.invoke(self.a)
+        before = self.meter()
+        copy = shutil.copyfileobj
+
+        def corrupt(src, dst, length):
+            if isinstance(dst, astra_sync.Digest) and dst.output:
+                dst.write(b"oops")  # Same length and unchanged source stamp.
+            else:
+                copy(src, dst, length)
+
+        with self.session(self.b) as (sync, api):
+            sync.args.max_file_bytes = 1
+            with patch.object(shutil, "copyfileobj", corrupt), self.assertRaisesRegex(
+                astra.Error, "changed move"
+            ):
+                sync.once(api)
+            self.assertEqual((self.b / "note.txt").read_bytes(), b"base")
+            self.assertFalse((self.b / "moved.txt").exists())
+            result = sync.once(api)
+        self.assertEqual(result["skipped"], ["other.txt"])
+        self.assertEqual((result["renamed"], result["downloaded"]), (1, 0))
+        self.assertEqual((self.b / "moved.txt").read_bytes(), b"base")
+        self.assertFalse((self.b / "note.txt").exists())
+        self.assertFalse((self.b / "other.txt").exists())
+        self.assertEqual(self.meter(), before)
 
     @contextlib.contextmanager
     def session(self, folder):

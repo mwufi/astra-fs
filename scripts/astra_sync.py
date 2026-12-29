@@ -599,6 +599,7 @@ class Plan:
         self.aliases = check_names(base, local, remote)
         self.put, self.pull, self.remove_here, self.remove_there = set(), set(), set(), set()
         self.conflicts, self.skipped, self.dirs = set(), set(), set()
+        self.deferred_conflicts = set()
         self.moves = {}
         known = {(row["sha"], row["id"]) for row in base.values()}
         files = set()
@@ -623,6 +624,9 @@ class Plan:
                 self.put.add(path)
             elif max_file_bytes is not None and right["size"] > max_file_bytes:
                 self.skipped.add(path)
+                # No conflict copy exists until we can reconcile both versions.
+                if left and not same_left:
+                    self.deferred_conflicts.add(path)
             else:
                 self.pull.add(path)
                 if left and not same_left:
@@ -643,15 +647,24 @@ class Plan:
                 self.remove_there.remove(src)
         for path in files | self.dirs:
             self.dirs.update(ancestors(path))
-        available = {base[p]["id"]: p for p in sorted(self.remove_here)}
-        sources = Counter(base[p]["id"] for p in self.remove_here)
-        destinations = Counter(remote[p]["id"] for p in self.pull - local.keys())
         self.reuse = {}
         self.carry = set()
-        for path in sorted(self.pull - local.keys()):
+        if not self.remove_here:
+            return
+        available = {base[p]["id"]: p for p in sorted(self.remove_here)}
+        sources = Counter(base[p]["id"] for p in self.remove_here)
+        # The cap limits network downloads. A clean local source can follow a
+        # peer move without downloading, even when the new name is over the cap.
+        candidates = {
+            p for p in self.pull | self.skipped if p not in local and remote[p]["id"] in available
+        }
+        destinations = Counter(remote[p]["id"] for p in candidates)
+        for path in sorted(candidates):
             content = remote[path]["id"]
             if source := available.pop(content, None):
                 self.reuse[path] = source
+                self.skipped.discard(path)
+                self.pull.add(path)
                 if sources[content] == destinations[content] == 1:
                     self.carry.add(path)
 
@@ -776,8 +789,14 @@ class Sync:
                         local_metadata(inp.fileno(), stream.output.fileno(), source)
                     shutil.copyfileobj(inp, stream, astra.BLOCK)
                 self.folder.unchanged(source, local[source])
+                require(stream.sha.hexdigest() == local[source]["sha"], "changed move contents")
             else:
-                self.api.read(self.pin, self.remote(path), stream, remote[path]["size"])
+                size = remote[path]["size"]
+                require(
+                    self.args.max_file_bytes is None or size <= self.args.max_file_bytes,
+                    "download exceeds sync limit",
+                )
+                self.api.read(self.pin, self.remote(path), stream, size)
 
         copy = None
         if path in plan.conflicts:
@@ -885,7 +904,7 @@ class Sync:
             "deleted_local": len(plan.remove_here) - len(plan.reuse) + len(empty_here),
             "deleted_remote": len(removals), "created_local_dirs": len(make_here),
             "created_remote_dirs": len(create), "conflicts": sorted(self.copies),
-            "skipped": sorted(plan.skipped),
+            "skipped": sorted(plan.skipped), "deferred_conflicts": sorted(plan.deferred_conflicts),
         }
 
     def once(self, api):
