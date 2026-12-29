@@ -77,6 +77,9 @@ extension FolderTransferForm {
 @main
 @MainActor
 struct DesktopPresentationChecks {
+    static let sampleTraffic = R2Traffic(received_bytes: 904295, pack_bytes: 900000, metadata_bytes: 4295,
+                                         get_requests: 125, range_requests: 17, cache_hits: 85)
+
     static func render<V: View>(_ view: V, _ name: String) throws {
         let host = NSHostingView(rootView: view.background(Color.white).environment(\.colorScheme, .light))
         let frame = NSRect(origin: .zero, size: host.fittingSize).integral
@@ -94,7 +97,7 @@ struct DesktopPresentationChecks {
         host.cacheDisplay(in: host.bounds, to: bitmap)
         precondition(!window.isVisible)
         guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.coderInvalidValue) }
-        let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ASTRA_PRESENTATION_DIR"]!, isDirectory: true)
         try data.write(to: output.appendingPathComponent(name + ".png"), options: .withoutOverwriting)
         print(name, frame.size)
     }
@@ -108,6 +111,7 @@ struct DesktopPresentationChecks {
             precondition(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, symbol)
         }
         let profile = try R2Location(address: String(repeating: "0", count: 32), bucket: "studio-samples", prefix: "astra")
+        precondition(Array(CommandLine.arguments.dropFirst()) == ["--open-r2", profile.id, "--mount"])
         try SavedR2().update(profile, keep: true)
         try await AccountSignInChecks.run()
         let model = Workspace()
@@ -142,8 +146,7 @@ struct DesktopPresentationChecks {
         model.simulateDrive(pending: 0)
         precondition(model.canCopyFolder && model.mountedItem(folder)?.lastPathComponent == folderName)
         try desktop("mounted")
-        let counters = R2Traffic(received_bytes: 904295, pack_bytes: 900000, metadata_bytes: 4295,
-                                 get_requests: 125, range_requests: 17, cache_hits: 85)
+        try await AccountSignInChecks.connectedDrive(model)
         var traffic = VideoTraffic()
         for _ in 0..<2 {
             traffic.request(0..<131072)
@@ -154,7 +157,7 @@ struct DesktopPresentationChecks {
         precondition(reading.repeated == reading.selected.unique && reading.received == 262144)
         try render(VStack(spacing: 20) {
             VideoMeter(usage: reading, size: 2150293341, local: false, r2: true, quality: nil)
-            R2TransferMeter(counters: counters)
+            R2TransferMeter(counters: sampleTraffic)
         }.padding(22).frame(width: 450), "meters")
     }
 }

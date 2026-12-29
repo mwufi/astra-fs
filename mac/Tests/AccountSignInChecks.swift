@@ -103,6 +103,17 @@ private actor Script {
 
 @MainActor
 enum AccountSignInChecks {
+    // Capture the actual SwiftUI action from the header's only button. This
+    // stays inside the test process and needs no system Accessibility access.
+    private struct HeaderButton: PrimitiveButtonStyle {
+        final class Action { var press: (() -> Void)? }
+        let action = Action()
+        func makeBody(configuration: Configuration) -> some View {
+            action.press = { configuration.trigger() }
+            return configuration.label.frame(minHeight: 1)
+        }
+    }
+
     private static func check(_ value: Bool, line: Int = #line) {
         precondition(value, "Account check failed at line \(line)")
     }
@@ -112,20 +123,24 @@ enum AccountSignInChecks {
         catch { check((error as? AccountIssue) == .unsafeInvite) }
     }
 
-    // Send Escape only to our invisible panel, never through the system event queue.
-    private static func escape(_ account: AccountSignIn) async throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 384, height: 500),
+    // Dispatch only to the invisible test panel, never through the system event queue.
+    private static func key<V: View>(_ character: String, code: UInt16, in panel: V) async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 500),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.contentView = NSHostingView(rootView: AccountPanel(account: account).frame(width: 384, height: 500))
+        window.contentView = NSHostingView(rootView: panel)
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
         let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                   context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-                                   isARepeat: false, keyCode: 53)!
+                                   context: nil, characters: character, charactersIgnoringModifiers: character,
+                                   isARepeat: false, keyCode: code)!
         check(!window.isVisible && window.performKeyEquivalent(with: key))
+    }
+
+    private static func escape(_ account: AccountSignIn) async throws {
+        try await key("\u{1b}", code: 53, in: AccountPanel(account: account).frame(width: 384, height: 500))
         for _ in 0..<100 where account.stage != .cancelling { try await Task.sleep(for: .milliseconds(5)) }
         check(account.stage == .cancelling)
     }
@@ -165,6 +180,100 @@ enum AccountSignInChecks {
         check(unlink(linked.path) == 0)
     }
 
+    private static func temporaryDirectory() -> URL {
+        // Foundation can rewrite /private/tmp or /private/var through symbolic
+        // links. The invitation reader deliberately rejects those aliases.
+        let physical = realpath(ProcessInfo.processInfo.environment["TMPDIR"]!, nil)!
+        defer { free(physical) }
+        let base = URL(fileURLWithPath: String(cString: physical), isDirectory: true)
+        let directory = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        check(mkdir(directory.path, 0o700) == 0)
+        return directory
+    }
+
+    static func connectedDrive(_ model: Workspace) async throws {
+        let args = Array(CommandLine.arguments.dropFirst())
+        guard let profile = model.r2, let mount = model.mounted, let origin = model.api?.origin else {
+            preconditionFailure("Expected a mounted synthetic workspace")
+        }
+        check(args == ["--open-r2", profile.id, "--mount"])
+        let commit = model.tree?.commit
+        let branch = model.branch
+        let vault = MemoryVault(token)
+        let script = Script([("session", 200, session), ("logout", 200, ok),
+                             ("device", 200, login), ("poll", 200, approved), ("logout", 200, ok)], hold: "poll")
+        let api = AccountAPI(service: service, send: { try await script.run($0) }, now: { 1000 }, wait: { _ in })
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var opened = 0
+        let account = AccountSignIn(api: api, vault: vault, invitationDirectory: directory) { url in
+            check(url.path == "/sign-in" && validID(url.fragment ?? ""))
+            opened += 1
+            return true
+        }
+        var showingAccount = false
+        func pressHeader() {
+            let button = HeaderButton()
+            let state = Binding(get: { showingAccount }, set: { showingAccount = $0 })
+            let header = WorkspaceDetailsHeader(account: account, showingAccount: state)
+            let host = NSHostingView(rootView: VStack { header }.buttonStyle(button).frame(width: 406))
+            _ = host.fittingSize
+            check(button.action.press != nil)
+            button.action.press?()
+            button.action.press = nil
+        }
+        func stillConnected() {
+            check(model.connected && model.mounted == mount && model.r2 == profile)
+            check(model.api?.origin.url == origin.url && model.api?.origin.token == origin.token)
+            check(model.branch == branch && model.tree?.commit == commit && model.savedR2 == [profile])
+            check(model.sheet == .endpoint && model.drive?.pending == 0)
+        }
+        account.welcome(launchingDrive: args.first == "--open-r2")
+        model.sheet = .endpoint
+        defer { model.sheet = nil }
+        let details = ConnectionInfo(model: model, account: account)
+        try DesktopPresentationChecks.render(details, "drive-account-entry")
+        check(account.job == nil && account.identity == nil && opened == 0)
+        check(await vault.reads == 0)
+        pressHeader()
+        await account.job?.value
+        check(showingAccount && account.identity?.account == identity && opened == 0)
+        check(await vault.reads == 1)
+        stillConnected()
+        try DesktopPresentationChecks.render(details, "drive-account-connected")
+        showingAccount = false
+        pressHeader()
+        await account.job?.value
+        check(account.identity == nil && !showingAccount)
+        check(await vault.saved == nil)
+        stillConnected()
+
+        // Without a saved account, choosing the control only reveals the
+        // passkey panel. Return on that panel explicitly starts the browser.
+        pressHeader()
+        await account.job?.value
+        check(showingAccount && account.identity == nil && opened == 0)
+        check(await vault.reads == 2)
+        let panel = AccountPanel(account: account, workspaceOpen: true).padding(22).frame(width: 450)
+        try DesktopPresentationChecks.render(panel, "drive-account-passkey")
+        try await key("\r", code: 36, in: panel)
+        try await script.waitForPause()
+        check(opened == 1 && account.identity == nil)
+        try DesktopPresentationChecks.render(panel, "drive-account-compare")
+        stillConnected()
+        await script.release()
+        await account.job?.value
+        check(account.identity?.account == identity && account.issue == nil)
+        check(await vault.saved == token)
+        pressHeader()
+        await account.job?.value
+        check(account.identity == nil && opened == 1)
+        check(await vault.saved == nil)
+        stillConnected()
+        await script.done()
+        print("Connected drive account controls passed without changing workspace or credentials")
+    }
+
     static func run() async throws {
         check(AstraService.configured == nil)
         for address in ["http://demo.example.workers.dev", service.origin + "/", service.origin + "#x",
@@ -185,13 +294,7 @@ enum AccountSignInChecks {
         }
         dummy.invalidateAndCancel()
 
-        // Foundation may spell the physical /private/var path via /var. The
-        // invitation reader deliberately rejects that symbolic link.
-        let physical = realpath(ProcessInfo.processInfo.environment["TMPDIR"]!, nil)!
-        defer { free(physical) }
-        let base = URL(fileURLWithPath: String(cString: physical), isDirectory: true)
-        let directory = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        check(mkdir(directory.path, 0o700) == 0)
+        let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent(AstraService.digest(service.origin) + ".invite")
         try invitationChecks(directory, file)

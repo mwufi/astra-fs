@@ -25,10 +25,16 @@ chmod 700 "$contents/Helpers/astra-finder"
 # Give the test extensions file-private access only inside this throwaway build.
 cat mac/App/{Workspace,FolderTransferForm}.swift mac/Tests/DesktopPresentationChecks.swift > "$work/Fixture.swift"
 sed '/^@main$/d' mac/App/Desktop.swift > "$work/Desktop.swift"
-sources=("$work/Fixture.swift" "$work/Desktop.swift" mac/Playback/Sources/*.swift mac/Tests/AccountSignInChecks.swift)
+# The connected details sheet normally polls the R2 helper. Give its meter
+# deterministic in-memory totals and never send a request from this fixture.
+sed -e 's/try? await api.r2Traffic()/DesktopPresentationChecks.sampleTraffic/' \
+    -e 's/var counters: R2Traffic?$/var counters: R2Traffic? = DesktopPresentationChecks.sampleTraffic/' \
+    mac/App/R2Views.swift > "$work/R2Views.swift"
+grep -q 'counters = DesktopPresentationChecks.sampleTraffic' "$work/R2Views.swift"
+sources=("$work/Fixture.swift" "$work/Desktop.swift" "$work/R2Views.swift" mac/Playback/Sources/*.swift mac/Tests/AccountSignInChecks.swift)
 for source in mac/App/*.swift; do
     case "$source" in
-        mac/App/Desktop.swift|mac/App/Workspace.swift|mac/App/FolderTransferForm.swift) continue ;;
+        mac/App/Desktop.swift|mac/App/R2Views.swift|mac/App/Workspace.swift|mac/App/FolderTransferForm.swift) continue ;;
     esac
     sources+=("$source")
 done
@@ -39,4 +45,5 @@ binary="$contents/MacOS/Presentation"
 "${isolated[@]}" iconutil -c icns "$work/Astra.iconset" -o "$contents/Resources/Astra.icns"
 "${isolated[@]}" xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -warnings-as-errors \
     -target "$(uname -m)-apple-macosx14.0" "${sources[@]}" -o "$binary"
-"${isolated[@]}" "$binary" "$out"
+profile="$(printf 'https://%032d.r2.cloudflarestorage.com\nstudio-samples\nastra' 0 | /usr/bin/shasum -a 256 | cut -d ' ' -f 1)"
+"${isolated[@]}" ASTRA_PRESENTATION_DIR="$out" "$binary" --open-r2 "$profile" --mount

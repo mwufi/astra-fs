@@ -204,6 +204,7 @@ struct AccountBadge: View {
                 Spacer()
                 Button("Sign Out") { account.signOut() }
                     .controlSize(.regular).disabled(account.stage != .idle)
+                    .accessibilityLabel("Sign out of Astra")
             }
         }
     }
@@ -211,6 +212,7 @@ struct AccountBadge: View {
 
 struct AccountPanel: View {
     @ObservedObject var account: AccountSignIn
+    var workspaceOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -227,8 +229,11 @@ struct AccountPanel: View {
                         Button("Sign Out") { account.signOut() }
                     }
                 } else {
-                    Text("Welcome to Astra FS").font(.system(size: 27, weight: .semibold))
-                    Text("Use your browser to sign in or accept an invitation.")
+                    Text(workspaceOpen ? "Sign in to Astra" : "Welcome to Astra FS")
+                        .font(.system(size: workspaceOpen ? 22 : 27, weight: .semibold))
+                    Text(workspaceOpen
+                         ? "Your workspace stays open. Signing in won’t change its access keys."
+                         : "Use your browser to sign in or accept an invitation.")
                         .foregroundStyle(.secondary)
                     Button { account.start() } label: {
                         Label("Sign in with a passkey", systemImage: "person.badge.key.fill")

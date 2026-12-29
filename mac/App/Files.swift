@@ -341,19 +341,67 @@ struct History: View {
     }
 }
 
+struct WorkspaceDetailsHeader: View {
+    @ObservedObject var account: AccountSignIn
+    @Binding var showingAccount: Bool
+
+    var body: some View {
+        HStack {
+            Text("Workspace details").font(.title2.weight(.semibold))
+            Spacer()
+            if account.available && account.identity == nil {
+                Button {
+                    // Direct drive launches skip the account lookup. Only
+                    // check for a saved session when the user asks.
+                    showingAccount = true
+                    account.resume()
+                } label: {
+                    Label("Sign in to Astra…", systemImage: "person.badge.key.fill")
+                }
+                .disabled(account.stage != .idle)
+                .accessibilityLabel("Sign in to Astra")
+                .help("Check for a saved Astra session or sign in with a passkey. Your workspace stays connected.")
+            }
+        }
+        if account.identity != nil {
+            AccountBadge(account: account)
+            Text("Signing out of Astra keeps this workspace open.").font(.callout).foregroundStyle(.secondary)
+            Divider()
+        } else if account.issue == .localLogout || account.issue == .keychain {
+            Text(account.issue?.message ?? "").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct ConnectionInfo: View {
     @ObservedObject var model: Workspace
     @ObservedObject var account: AccountSignIn
+    @State private var showingAccount = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Workspace details").font(.title2.weight(.semibold))
-            if account.identity != nil {
-                AccountBadge(account: account)
-                Text("Signing out of Astra keeps this workspace open.").font(.callout).foregroundStyle(.secondary)
-                Divider()
-            } else if account.issue == .localLogout || account.issue == .keychain {
-                Text(account.issue?.message ?? "").font(.callout).foregroundStyle(.secondary)
+            if showingAccount && account.identity == nil {
+                if account.stage == .idle || account.stage == .checking {
+                    Button { showingAccount = false } label: {
+                        Label("Workspace details", systemImage: "chevron.left")
+                    }.buttonStyle(.link).keyboardShortcut(.cancelAction)
+                        .accessibilityLabel("Back to workspace details")
+                }
+                AccountPanel(account: account, workspaceOpen: true)
+            } else {
+                details
             }
+        }
+        .padding(22).frame(width: 450)
+        .onChange(of: account.identity) {
+            if account.identity != nil { showingAccount = false }
+        }
+        .onDisappear { if showingAccount { account.cancel() } }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            WorkspaceDetailsHeader(account: account, showingAccount: $showingAccount)
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
                 GridRow {
                     Text("Server").foregroundStyle(.secondary)
@@ -396,6 +444,6 @@ struct ConnectionInfo: View {
                 Spacer()
                 Button("Done") { model.sheet = nil }.keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width: 450)
+        }
     }
 }
