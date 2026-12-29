@@ -119,6 +119,8 @@ class RestoreDrill(unittest.TestCase):
             self.assertIn(state["phase"], ("history", "ready", "blocked", "changed", "review"))
             self.assertEqual(state["key"], self.mac.config["resumeKey"])
             self.assertEqual(server.origin.resolve("shots"), old)
+            if state["phase"] != "ready":
+                self.assertEqual(proc.wait(timeout=10), 0)
         self.assertEqual(self.lab.api.head("shots"), current)
         self.assertEqual(peer.read_bytes(), b"newer")
         self.assertIn(note.read_bytes(), (b"base", b"newer"))

@@ -109,7 +109,9 @@ class WorkingFolderScope(unittest.TestCase):
         apply({"op": "mkdir", "path": "work/node_modules"},
               {"op": "mkdir", "path": "work/node_modules/.bin"},
               {"op": "symlink", "path": "work/node_modules/.bin/run", "target": "../../note.txt"})
-        self.sync()
+        before = self.lab.meter()
+        self.sync("blocked")
+        self.assertEqual(self.lab.meter(), before)
         self.assertFalse(os.path.lexists(self.folder / "node_modules/.bin"))
         tool = self.folder / "run"
         tool.write_bytes(b"local tool")
