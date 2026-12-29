@@ -1,4 +1,5 @@
 import Foundation
+import CoreServices
 
 // An explicitly chosen, bounded working copy. The workspace remains live even
 // without a mount. No file protocol, stub or kernel extension is involved.
@@ -96,16 +97,61 @@ extension Companion {
         let config: [String: Any] = [
             "origin": origin.url.absoluteString, "token": origin.token, "personal": personal,
             "branch": selection.branch, "subtree": selection.subtree, "fileLimit": selection.fileLimit,
-            "commit": selection.commit
+            "commit": selection.commit, "notifyChanges": true
         ]
         let message = try JSONSerialization.data(withJSONObject: config)
         guard message.count < 32768 else { throw AstraError("Choose a shorter folder name.") }
-        let first = try await start(python, ["-IB", script.path], token: String(decoding: message, as: UTF8.self),
-                                    failure: "Could not open the offline folder. Check its location and permissions, then close any other copy of Astra FS using it.")
+        let first = try await start(python, ["-IB", script.path],
+                                    failure: "Could not open the offline folder. Check its location and permissions, then close any other copy of Astra FS using it.",
+                                    configuration: message + Data([10]))
         let state = try OfflineStatus.parse(first)
         guard state.phase == .starting, state.commit == selection.commit else {
             throw AstraError("Unexpected offline folder selection.")
         }
         return state
+    }
+}
+
+// FSEvents is a latency hint. Every actual edit is discovered by the same
+// guarded two-way scan used on launch, on a dropped event and on a timer.
+final class WorkingFolderWatch {
+    private let stream: FSEventStreamRef
+
+    init?(directory: URL, helper: Companion) {
+        guard let signal = helper.changeSignal() else { return nil }
+        var context = FSEventStreamContext(
+            version: 0, info: Unmanaged.passUnretained(signal).toOpaque(),
+            retain: { info in
+                guard let info else { return nil }
+                _ = Unmanaged<FileHandle>.fromOpaque(info).retain()
+                return info
+            }, release: { info in
+                if let info { Unmanaged<FileHandle>.fromOpaque(info).release() }
+            }, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let handle = Unmanaged<FileHandle>.fromOpaque(info).takeUnretainedValue()
+            var byte: UInt8 = 1
+            _ = Darwin.write(handle.fileDescriptor, &byte, 1)
+        }
+        let created = withExtendedLifetime(signal) {
+            FSEventStreamCreate(nil, callback, &context, [directory.path] as CFArray,
+                                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.1,
+                                FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot))
+        }
+        guard let created else { return nil }
+        FSEventStreamSetDispatchQueue(created, DispatchQueue.main)
+        guard FSEventStreamStart(created) else {
+            FSEventStreamInvalidate(created)
+            FSEventStreamRelease(created)
+            return nil
+        }
+        stream = created
+    }
+
+    deinit {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
     }
 }

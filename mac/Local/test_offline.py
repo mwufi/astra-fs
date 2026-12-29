@@ -206,12 +206,20 @@ class Offline(unittest.TestCase):
              "-o", app], check=True, timeout=120,
         )
         with self.process([app, self.api.origin, self.home]) as proc:
-            self.assertEqual(receive(proc, 40), {"resumed": True})
+            report = receive(proc, 55)
+            self.assertTrue(report["resumed"])
+            samples = report["save_to_commit_ms"]
+            self.assertEqual(len(samples), 5)
+            # The timer alone takes three seconds. Check the native recursive
+            # event path and allow the occasional delayed or dropped event.
+            print("save to confirmed commit (ms)", samples, flush=True)
+            self.assertLess(sorted(samples)[2], 2000)
             self.assertEqual(proc.wait(timeout=15), 0)
         after = self.api.json("meter")
         self.assertEqual(after["file_bytes"] - before["file_bytes"], 4)
         self.lab.invoke(self.lab.a)
         self.assertEqual((self.lab.a / "note.txt").read_bytes(), b"offline")
+        self.assertEqual((self.lab.a / "editor/sequence.txt").read_text(), "save-5-3")
         self.assertEqual((self.lab.a / "large.mp4").stat().st_size, (32 << 20) + 1)
         self.assertFalse(any(self.home.rglob("large.mp4")))
         # The executable never started a mount or a Finder bridge.

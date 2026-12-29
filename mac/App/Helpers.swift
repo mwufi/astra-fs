@@ -267,6 +267,21 @@ final class Companion: DriveConnection, @unchecked Sendable {
 
     init(local: Bool) { self.local = local }
 
+    // The folder watcher sends best-effort wakeups only after startup. Its
+    // descriptor may outlive the child while macOS drains queued callbacks.
+    func changeSignal() -> FileHandle? {
+        let source = input.fileHandleForWriting.fileDescriptor
+        let fd = fcntl(source, F_DUPFD_CLOEXEC, 0)
+        guard fd >= 0 else { return nil }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETNOSIGPIPE, 1) == 0,
+              fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            close(fd)
+            return nil
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     func start(_ executable: URL, _ arguments: [String], token: String? = nil,
                failure: String? = nil, configuration: Data? = nil) async throws -> Data {
         process.executableURL = executable

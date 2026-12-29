@@ -63,12 +63,35 @@ struct OfflineChecks {
               physical(resolved.path) == physical(directory.path), second.status.directory == directory else {
             throw AstraError("Offline edit or bookmark was lost.")
         }
+        // A new revision must arrive through the actual packaged helper.
+        // Several rapid writes are intentionally allowed to coalesce.
+        let nested = directory.appendingPathComponent("editor", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        let edit = nested.appendingPathComponent("sequence.txt")
+        var samples: [Int] = []
+        var pin = second.status.commit
+        for wave in 1...5 {
+            let started = DispatchTime.now().uptimeNanoseconds
+            for index in 1...3 {
+                try Data("save-\(wave)-\(index)".utf8).write(to: edit, options: .atomic)
+            }
+            let deadline = ContinuousClock.now + .seconds(10)
+            while workspace.offline?.status.commit == pin && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let result = try await ready(workspace)
+            guard pin != result.status.commit, result.status.conflicts == 0 else {
+                throw AstraError("Edit did not reach the other machine.")
+            }
+            samples.append(Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000))
+            pin = result.status.commit
+        }
         await workspace.changeBranch("main")
         guard workspace.offline == nil, workspace.branch == "main", !workspace.canSyncFolder,
               try Data(contentsOf: note) == Data("offline".utf8), await workspace.disconnect() else {
             throw AstraError("Branch switch did not leave a private working copy.")
         }
-        print(#"{"resumed":true}"#)
+        print(#"{"resumed":true,"save_to_commit_ms":\#(samples)}"#)
     }
 
     @MainActor

@@ -7,6 +7,7 @@ import errno
 import hashlib
 import json
 import os
+import select
 import signal
 import sqlite3
 import stat
@@ -55,7 +56,7 @@ def location(home, key):
     return root
 
 
-def run(config, home, stop, parent, publish, interval=3):
+def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
     origin = config["origin"]
     token = config["token"]
     branch = astra.branch(config["branch"])
@@ -134,7 +135,15 @@ def run(config, home, stop, parent, publish, interval=3):
                 return
             if parent != os.getppid():
                 return
-            stop.wait(min(30, interval * 2**failures))
+            if failures or notify_fd is None:
+                stop.wait(min(30, interval * 2**failures))
+            elif not stopped() and select.select([notify_fd], [], [], interval)[0]:
+                # One byte wakes a complete scan, regardless of how many paths
+                # changed. Give atomic saves a moment to finish. Never interrupt
+                # a network retry backoff in response to local activity.
+                if not os.read(notify_fd, 4096):
+                    return
+                stop.wait(0.12)
 
 
 def main():
@@ -150,7 +159,8 @@ def main():
     def report(message):
         print(json.dumps(message, separators=(",", ":")), flush=True)
 
-    run(config, Path.home(), stop, parent, report)
+    run(config, Path.home(), stop, parent, report,
+        notify_fd=sys.stdin.fileno() if config.get("notifyChanges") is True else None)
 
 
 if __name__ == "__main__":

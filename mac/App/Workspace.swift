@@ -102,6 +102,7 @@ final class Workspace: ObservableObject {
         if driveRecovery == .pending { driveRecovery = nil }
     }
     private var copier: Companion?
+    private var folderWatch: WorkingFolderWatch?
     private var copyMonitor: Task<Void, Never>?
     private var driveMonitor: Task<Void, Never>?
     private var treeRefresh: Task<Void, Never>?
@@ -533,7 +534,10 @@ final class Workspace: ObservableObject {
                         self.notify("Check the conflict copies in your offline folder.")
                     }
                     if self.offline?.status.phase != .stopping { self.offline?.status = state }
-                    if state.phase == .ready {
+                    if state.phase == .ready && self.offline?.status.phase != .stopping {
+                        if self.folderWatch == nil {
+                            self.folderWatch = WorkingFolderWatch(directory: state.directory, helper: helper)
+                        }
                         self.refreshFromSync(ref: selection.branch, commit: state.commit, viaDrive: false)
                     }
                 }
@@ -543,6 +547,7 @@ final class Workspace: ObservableObject {
                 } else if self.offline?.status.paused != true {
                     self.offline?.status.phase = .blocked
                 }
+                self.folderWatch = nil
                 self.copier = nil
                 self.copyMonitor = nil
             }
@@ -563,6 +568,7 @@ final class Workspace: ObservableObject {
 
     private func finishOffline() async -> Bool {
         guard let helper = copier else { offline = nil; return true }
+        folderWatch = nil
         offline?.status.phase = .stopping
         helper.stop()
         let deadline = ContinuousClock.now + .seconds(15)
