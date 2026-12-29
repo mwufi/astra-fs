@@ -449,7 +449,82 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(len(copies), 1)
         self.assertEqual(copies[0].read_bytes(), b"local version")
 
-    def interrupt_operation(self, method, trigger):
+    def test_interrupted_over_limit_move_then_delete_preserves_new_edit(self):
+        self.seed(b"x" * 4097)
+        limited = ["--max-file-bytes", "4096"]
+        (self.b / "note.txt").rename(self.b / "next.mov")
+        self.invoke(self.b)
+        before = self.meter()
+        self.interrupt_operation("rename", "old", *limited)
+        displaced, = self.a.glob(".astra-sync-*/old")
+        self.assertEqual(displaced.read_bytes(), b"x" * 4097)
+        self.assertEqual((self.a / "next.mov").read_bytes(), displaced.read_bytes())
+        self.assertEqual(self.meter(), before)
+
+        (self.b / "next.mov").unlink()
+        self.invoke(self.b)
+        self.editor_save(self.a / "next.mov", b"late edit")
+        result = self.invoke(self.a, *limited)
+        self.assertEqual((result["uploaded"], result["deleted_remote"]), (1, 0))
+        self.assertEqual(self.invoke(self.a, *limited)["commit"], result["commit"])
+        self.invoke(self.b)
+        for folder in (self.a, self.b):
+            self.assertEqual(list(folder.iterdir()), [folder / "next.mov"])
+            self.assertEqual((folder / "next.mov").read_bytes(), b"late edit")
+
+    @unittest.expectedFailure  # A stale source row can delete the peer's reverted rename.
+    def test_removing_stale_copy_during_interrupted_move_cannot_delete_both_names(self):
+        self.invoke(self.a)
+        original = self.a / "first.mov"
+        original.write_bytes(b"x" * 4097)
+        limited = ["--max-file-bytes", "4096"]
+        self.invoke(self.a, *limited)
+
+        def peer_move(old, new):
+            return self.api.json("apply", {
+                "branch": "shots", "base": self.api.head("shots"), "message": "peer rename",
+                "ops": [{"op": "rename", "path": "work/" + old, "to": "work/" + new}],
+            })["commit"]
+
+        peer_move("first.mov", "next.mov")
+        # F(next.mov) is committed, but the source still awaits removal.
+        self.interrupt_operation("unlink", "new", *limited)
+        self.assertEqual((self.a / "next.mov").read_bytes(), original.read_bytes())
+        original.unlink()
+        restored = peer_move("next.mov", "first.mov")
+        result = self.invoke(self.a, *limited)
+        self.assertEqual((result["deleted_remote"], result["deleted_local"]), (0, 0))
+        self.assertEqual(result["commit"], restored)
+        self.assertEqual(self.paths(), {"work", "work/first.mov"})
+        self.assertEqual(list(self.a.iterdir()), [original])
+        self.assertEqual(original.read_bytes(), b"x" * 4097)
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder tags")
+    @unittest.expectedFailure  # Two ledger rows for one interrupted move suppress metadata carry.
+    def test_second_peer_rename_after_interrupted_reuse_keeps_tags_and_mode(self):
+        self.seed(b"x" * 4097)
+        limited = ["--max-file-bytes", "4096"]
+        key = "com.apple.metadata:_kMDItemUserTags"
+        tag = plistlib.dumps(["review\n6"], fmt=plistlib.FMT_BINARY)
+        self.put_xattr(self.a / "note.txt", key, tag)
+        (self.a / "note.txt").chmod(0o400)
+        (self.b / "note.txt").rename(self.b / "next.mov")
+        self.invoke(self.b)
+        before = self.meter()
+        self.interrupt_operation("link", "new", *limited)
+        for name in ("note.txt", "next.mov"):
+            self.assertEqual(self.read_xattr(self.a / name, key), tag)
+
+        (self.b / "next.mov").rename(self.b / "final.mov")
+        tip = self.invoke(self.b)["commit"]
+        self.assertEqual(self.invoke(self.a, *limited)["commit"], tip)
+        self.assertEqual(self.meter(), before)
+        final = self.a / "final.mov"
+        self.assertEqual(list(self.a.iterdir()), [final])
+        self.assertEqual(final.read_bytes(), b"x" * 4097)
+        self.assertEqual((stat.S_IMODE(final.stat().st_mode), self.read_xattr(final, key)), (0o400, tag))
+
+    def interrupt_operation(self, method, trigger, *options):
         code = f"""
 import os, sys
 sys.path.insert(0, sys.argv.pop(1))
@@ -463,7 +538,7 @@ def crash(*args, **kw):
 os.{method} = crash
 sys.exit(astra_sync.main())
 """
-        self.invoke(self.a, status=67, target=["-c", code, ROOT])
+        self.invoke(self.a, *options, status=67, target=["-c", code, ROOT])
         self.assertEqual(len(list(self.a.glob(".astra-sync-*"))), 1)
 
     def test_foreground_reconnects_after_offline_edit(self):
