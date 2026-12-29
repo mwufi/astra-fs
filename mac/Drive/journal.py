@@ -77,6 +77,7 @@ class Attempt:
     sha256: str | None = None
     checks: tuple = ()
     commit: str | None = None
+    atomic_metadata: bool = False
 
 
 def _range_key(edit, ranges):
@@ -467,6 +468,8 @@ class Journal:
         # JSON encodes tuples directly. Avoid recursively copying every
         # patch check twice, once before sending and once with the receipt.
         fields = {**vars(attempt), "edit": vars(attempt.edit)}
+        if not attempt.atomic_metadata:
+            del fields["atomic_metadata"]  # Keep existing journal records byte-compatible.
         return json.dumps(fields, separators=(",", ":"))
 
     def recorded(self, attempt):

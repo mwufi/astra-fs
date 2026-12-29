@@ -450,7 +450,16 @@ def workspace(api, args):
     return {"commit": tree["commit"], "files": files, "bytes": total}
 
 
-def position(reply, size, upload=None):
+def position(reply, size, upload=None, *, metadata=None):
+    if metadata is not None and "mode" in metadata:
+        require(
+            reply.get("path") == metadata["path"]
+            and type(reply.get("mode")) is int and reply["mode"] == metadata["mode"]
+            and ("mtime" in reply) == ("mtime" in metadata)
+            and ("mtime" not in metadata or type(reply["mtime"]) is int and reply["mtime"] == metadata["mtime"])
+            and reply.get("commit") != metadata["base"],
+            "gateway did not confirm atomic upload metadata",
+        )
     identity, chunk, offset = reply["id"], reply["chunk_size"], reply["offset"]
     require(
         isinstance(identity, str)
@@ -479,7 +488,7 @@ def transfer(api, source, payload, check_source):
                 and reply.get("commit") != payload["base"],
                 "gateway did not confirm the requested move, inspect the branch before retrying",
             )
-        return position(reply, size, expected)
+        return position(reply, size, expected, metadata=payload)
 
     state = acknowledged(api.json("uploads", payload))
     upload = state["id"]

@@ -4,6 +4,7 @@ import base64
 import contextlib
 import errno
 import hashlib
+import io
 import json
 import os
 import random
@@ -19,7 +20,7 @@ ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(ROOT / "scripts"), str(HERE.parent / "Tests")]
 import astra
 from filesystem import FileSystem, changed_part
-from journal import PAGE
+from journal import Attempt, PAGE
 from test_workspace_api import gateway
 
 
@@ -359,10 +360,27 @@ class Drive(DriveCase):
         self.assertTrue(a.synchronize())
         self.assertEqual(a.read(a.lookup(1, "work"), 0, 5), b"other")
 
+    def legacy_upload(self):
+        """Reproduce the pre-upgrade journal and separate permissions call."""
+        a = self.left
+        data = b"private data"
+        ino = a.create(1, "private", 0o600)
+        a.write(ino, 0, data)
+        edit, = a.journal.edits()
+        attempt = Attempt(edit, a.pin, "Legacy upload", sha256=hashlib.sha256(data).hexdigest())
+        a._record(attempt)
+        self.assertNotIn("atomic_metadata", a.journal._evidence(attempt))
+        payload = a._upload_payload(attempt)
+        self.assertNotIn("mode", payload)
+        commit = astra.transfer(a.remote, io.BytesIO(data), payload, lambda: None)
+        self.assertEqual(a.api.tree(commit)["entries"][0]["mode"], 0o644)
+        a.remote.json("apply", {
+            "branch": "main", "base": commit, "message": "Save file permissions",
+            "ops": [{"op": "chmod", "path": "private", "mode": 0o600}],
+        }, repeat=False)
+
     def test_content_ack_before_interrupted_permissions(self):
         a = self.left
-        ino = a.create(1, "private", 0o600)
-        a.write(ino, 0, b"private data")
         send = a.remote.json
 
         def offline(route, *args, **kwargs):
@@ -371,7 +389,7 @@ class Drive(DriveCase):
             return send(route, *args, **kwargs)
 
         with patch.object(a.remote, "json", offline), self.assertRaises(astra.Interrupted):
-            a.synchronize()
+            self.legacy_upload()
         a.close()
         before = self.right.api.json("meter")
         resumed = self.connect("left")
@@ -386,8 +404,6 @@ class Drive(DriveCase):
 
     def test_permissions_won_but_reply_was_lost(self):
         a = self.left
-        ino = a.create(1, "private", 0o600)
-        a.write(ino, 0, b"private data")
         send = a.remote.json
 
         def lost(route, *args, **kwargs):
@@ -397,7 +413,7 @@ class Drive(DriveCase):
             return reply
 
         with patch.object(a.remote, "json", lost), self.assertRaises(astra.Interrupted):
-            a.synchronize()
+            self.legacy_upload()
         before = a.api.head("main")
         self.assertFalse(a.synchronize())
         self.assertEqual(a.pin, before)

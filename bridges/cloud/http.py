@@ -305,6 +305,7 @@ class Handler(BaseHTTPRequestHandler):
                         "max_upload": stages.max_file,
                         "patch_max": PATCH_MAX,
                         "small_ranges": True,
+                        "upload_metadata": True,
                     }
                 )
             if route == "/v1/branches" and not params:

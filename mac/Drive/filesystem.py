@@ -153,6 +153,7 @@ class FileSystem:
         self.scope = access["subtree"]
         self.limit = int(access["max_upload"])
         self.patch_max = min(4 << 20, int(access.get("patch_max", 0)))
+        self.upload_metadata = access.get("upload_metadata") is True
         self.lock = threading.RLock()
         self.sync_lock = threading.Lock()
         self.closed = False
@@ -880,6 +881,7 @@ class FileSystem:
         identity = astra.encode([edit.key, edit.version, edit.path, base])
         message = f"Save from Astra Drive ({hashlib.sha256(identity).hexdigest()[:32]})"
         same_source = self._same_source(edit)
+        attempt = None
         if (same_source and edit.original == edit.keep == edit.size
                 and not frozen.has_data()):
             # Recovery may leave just the requested metadata pending.
@@ -891,7 +893,16 @@ class FileSystem:
                 return patch
             attempt = patch
             if attempt is None:
-                attempt = Attempt(edit, base, message, sha256=frozen.digest())
+                if not self.upload_metadata:
+                    # A legacy put inherits the destination mode, or creates
+                    # a 0644 file. Never publish weaker permissions and depend
+                    # on winning a later chmod against a moving branch.
+                    with self.lock:
+                        implicit = self.entries.get(edit.path, {}).get("mode", 0o644)
+                    astra.require(edit.mode == implicit and not edit.mtime_version,
+                                  "update the gateway to publish the requested file metadata")
+                attempt = Attempt(edit, base, message, sha256=frozen.digest(),
+                                  atomic_metadata=self.upload_metadata)
                 self._record(attempt)
                 payload = self._upload_payload(attempt)
                 result = astra.transfer(self.remote, frozen, payload, lambda: None)
@@ -900,6 +911,10 @@ class FileSystem:
             result = attempt.commit
         tree = self.remote.tree(result)
         current = next(row for row in tree["entries"] if row["path"] == edit.path)
+        if attempt is not None and attempt.sha256 is not None:
+            astra.require(result != base, "upload returned the unchanged base")
+            self._check_metadata(attempt, current)
+            return tree
         if result == base and current.get("content_id") != edit.expected:
             raise astra.Conflict("Metadata target changed")
         stamp = edit.mtime if edit.mtime_version and current["mtime"] != edit.mtime else None
@@ -917,21 +932,36 @@ class FileSystem:
         return tree
 
     def _upload_payload(self, attempt):
-        return {"branch": self.ref, "base": attempt.base, "message": attempt.message,
-                "path": attempt.edit.path, "size": attempt.edit.size, "sha256": attempt.sha256}
+        fields = {"branch": self.ref, "base": attempt.base, "message": attempt.message,
+                  "path": attempt.edit.path, "size": attempt.edit.size, "sha256": attempt.sha256}
+        if attempt.atomic_metadata:
+            fields["mode"] = attempt.edit.mode
+            if attempt.edit.mtime_version:
+                fields["mtime"] = attempt.edit.mtime
+        return fields
+
+    @staticmethod
+    def _check_metadata(attempt, row):
+        edit = attempt.edit
+        astra.require(row.get("kind") == "file"
+                      and type(row.get("size")) is int and row["size"] == edit.size
+                      and type(row.get("mode")) is int and row["mode"] == edit.mode
+                      and (not edit.mtime_version or type(row.get("mtime")) is int and row["mtime"] == edit.mtime),
+                      "published file does not match the requested metadata")
 
     def _receipt(self, attempt, child):
         """Recover a full upload by its owner-bound request and original SHA-256."""
         size = attempt.edit.size
         try:
-            state = astra.position(self.remote.json("uploads", self._upload_payload(attempt)), size)
+            payload = self._upload_payload(attempt)
+            state = astra.position(self.remote.json("uploads", payload), size, metadata=payload)
             if child["message"] != attempt.message + "\n\nAstra-Upload: " + state["id"]:
                 return False
             if state["commit"] is None and state["offset"] == size:
                 # The branch has advanced. A lost CAS acknowledgment can only
                 # be recovered by the gateway after checking the staged bytes.
                 reply = self.remote.json("uploads/" + state["id"] + "/commit", {}, repeat=False)
-                state = astra.position(reply, size, state["id"])
+                state = astra.position(reply, size, state["id"], metadata=payload)
             return state["commit"] == child["id"]
         except astra.Conflict:
             return False
@@ -987,6 +1017,8 @@ class FileSystem:
         row = next((r for r in saved["entries"] if r["path"] == attempt.edit.path), None)
         if not row or row["kind"] != "file" or row["size"] != attempt.edit.size:
             return None
+        if attempt.atomic_metadata:
+            self._check_metadata(attempt, row)
         if not attempt.sha256 and not self._verified_patch(attempt, tip):
             return None
         return tip, row

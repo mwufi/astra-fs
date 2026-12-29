@@ -46,6 +46,36 @@ def wait_for(check, workers):
     raise TimeoutError("timed out waiting for cross-machine visibility")
 
 
+def check_desktop(output, status, origin, token):
+    """Preserve the actual failing counters and bounded, path-free peer evidence."""
+    report = {key: status[key] for key in (
+        "commit", "pending", "conflicts", "retained", "writable", "publications", "received",
+    )}
+    settled = status["conflicts"] == status["pending"] == 0
+    if not settled:
+        # Keep diagnostics out of the live race and never mask the assertion
+        # with a lost tunnel, a private path or a raw gateway error.
+        report["history"] = []
+        try:
+            with contextlib.closing(astra.Gateway.session(origin, token)) as api:
+                tip = astra.commit(status["commit"])
+                for child in api.json(f"log?ref={tip}&limit=10")["commits"][:10]:
+                    pin = astra.commit(child["id"])
+                    rows = {row["path"]: row for row in api.tree(pin)["entries"]}
+                    report["history"].append({
+                        "commit": pin,
+                        "request": "Shared/request.txt" in rows,
+                        "done": "Shared/done.txt" in rows,
+                        "answer_mode": rows.get("Shared/answer.txt", {}).get("mode"),
+                        "conflict_copies": sum(" (conflict " in path for path in rows),
+                    })
+        except (astra.Error, OSError, ValueError, TypeError, KeyError):
+            report["history_incomplete"] = True
+    (output / "drive-mac.json").write_text(json.dumps(report, sort_keys=True) + "\n")
+    expect(settled, f"unresolved peer edits (pending={status['pending']}, "
+           f"conflicts={status['conflicts']}, publications={status['publications']})")
+
+
 @contextlib.contextmanager
 def mac_drive(origin, token):
     scratch = Path(tempfile.mkdtemp(prefix="astra-peers-", dir="/private/tmp")).resolve()
@@ -218,7 +248,7 @@ def exercise(lab, guests, boat, stop_process):
                          and not answer.exists() and fs.status()["pending"] == 0, workers)
                 results = [task.result(timeout=70) for task in workers]
             status = fs.status()
-            expect(status["conflicts"] == status["pending"] == 0, "unresolved peer edits")
+            check_desktop(lab.output, status, url, desktop)
         with contextlib.closing(astra.Gateway.session(url, desktop)) as check:
             tree = check.tree("main")
             paths = {row["path"] for row in tree["entries"]}

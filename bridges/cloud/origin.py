@@ -101,18 +101,24 @@ class Upload:
     sha256: str
     message: str
     move_from: str | None = None
+    mode: int | None = None
+    mtime: int | None = None
 
     @classmethod
     def parse(cls, fields):
-        if fields.keys() | {"move_from"} != cls.__annotations__.keys():
-            raise Error(
-                400, "expected branch, base, path, size, sha256, message and optional move_from"
-            )
+        if fields.keys() | {"move_from", "mode", "mtime"} != cls.__annotations__.keys():
+            raise Error(400, "expected branch, base, path, size, sha256, message and optional move_from, mode, mtime")
         spec = cls(**fields)
         branch_name(spec.branch)
         file_path(spec.path)
         if "move_from" in fields:
             file_path(spec.move_from)
+        if "mode" in fields and (type(spec.mode) is not int or not 0 <= spec.mode <= 0o777):
+            raise Error(400, "expected permission bits from 0 through 511")
+        if "mtime" in fields and (
+            spec.mode is None or type(spec.mtime) is not int or not -(1 << 63) <= spec.mtime < 1 << 63
+        ):
+            raise Error(400, "an explicit mtime requires mode and a signed nanosecond timestamp")
         if type(spec.size) is not int or not 0 <= spec.size < 1 << 63:
             raise Error(400, "invalid file size")
         if not all(isinstance(s, str) and ID.fullmatch(s) for s in (spec.base, spec.sha256)):
@@ -127,7 +133,12 @@ class Upload:
             raise Error(403, "write outside grant")
 
     def echo(self):
-        return {} if self.move_from is None else {"move_from": self.move_from, "path": self.path}
+        fields = {} if self.move_from is None else {"move_from": self.move_from, "path": self.path}
+        if self.mode is not None:
+            fields.update(path=self.path, mode=self.mode)
+            if self.mtime is not None:
+                fields["mtime"] = self.mtime
+        return fields
 
     def receipt_message(self, upload_id):
         return self.message + "\n\nAstra-Upload: " + upload_id
@@ -710,6 +721,10 @@ class Origin:
                     if spec.move_from is not None and lookup(candidate, spec.move_from):
                         raise Conflict()
                     entry = lookup(candidate, spec.path)
+                    if spec.mode is not None and entry.get("mode") != spec.mode:
+                        raise Conflict()
+                    if spec.mtime is not None and entry.get("mtime") != spec.mtime:
+                        raise Conflict()
                     if entry.get("kind") == "file" and entry["size"] == spec.size:
                         with data.open("rb") as stream:
                             if all(
@@ -850,6 +865,12 @@ class Origin:
             ops = self.plan(spec, actor)
             message = spec.receipt_message(upload_id)
             if self.engine:
+                # The final put/replace and any explicit timestamp belong to
+                # the same Blood apply and therefore the same conditional ref.
+                if spec.mode is not None:
+                    ops[-1]["mode"] = spec.mode
+                if spec.mtime is not None:
+                    ops.append({"op": "timestamp", "path": spec.path, "mtime": spec.mtime})
                 return self._native_apply(spec, ops, message, data.parent)
             base = self.repo.snapshot(spec.base).entries
             if spec.move_from is not None:
@@ -861,7 +882,7 @@ class Origin:
             entries[spec.path] = {
                 "kind": "file",
                 "size": spec.size,
-                "mtime": data.stat().st_mtime_ns,
-                "mode": entries.get(spec.path, {}).get("mode", 0o644),
+                "mtime": data.stat().st_mtime_ns if spec.mtime is None else spec.mtime,
+                "mode": entries.get(spec.path, {}).get("mode", 0o644) if spec.mode is None else spec.mode,
             }
             return self.repo.publish(spec.branch, spec.base, entries, {spec.path: data}, message).id

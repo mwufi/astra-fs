@@ -141,6 +141,19 @@ class ExplicitTime(unittest.TestCase):
             fs.synchronize()
         self.assertEqual(fs.status()["pending"], 1)
 
+    def interrupt_upload(self):
+        # A new file now publishes mode and timestamp in the same transaction
+        # as its bytes. Lose that acknowledgement before writing the receipt.
+        transfer = astra.transfer
+
+        def interrupt(*args):
+            transfer(*args)
+            raise astra.Interrupted("interrupted atomic upload")
+
+        with patch.object(astra, "transfer", interrupt), self.assertRaises(astra.Interrupted):
+            self.fs.synchronize()
+        self.assertEqual(self.fs.status()["pending"], 1)
+
     def test_receipt_retries_only_timestamp_and_preserves_a_peer_chmod(self):
         fs = self.fs
         ino = self.create()
@@ -162,7 +175,7 @@ class ExplicitTime(unittest.TestCase):
         fs = self.fs
         ino = self.create(publish=False)
         fs.setattr(ino, mtime=STAMP, mode=0o600)
-        self.interrupt_metadata(after=True)
+        self.interrupt_upload()
         head = fs.api.head("main")
         fs = self.reopen(0)
         self.assertFalse(fs.synchronize())
@@ -195,7 +208,7 @@ class ExplicitTime(unittest.TestCase):
         fs = self.fs
         ino = self.create(publish=False)
         fs.setattr(ino, mtime=STAMP)
-        self.interrupt_metadata(after=True)
+        self.interrupt_upload()
         fs.setattr(ino, mode=0o640)
         peer = self.connect("peer")
         peer.setattr(peer.lookup(1, "asset"), mtime=123)

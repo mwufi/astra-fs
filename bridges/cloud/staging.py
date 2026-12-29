@@ -196,10 +196,9 @@ class Staging:
         spec.authorize(actor)
         if spec.size > self.max_file:
             raise Error(413, "file exceeds the configured upload limit")
-        # Preserve the exact pre-move wire shape and deterministic receipt key.
-        fields = asdict(spec)
-        if spec.move_from is None:
-            del fields["move_from"]
+        # Preserve old request bytes and upload IDs. New metadata is part of
+        # the owner's durable request, including an explicit zero mode/time.
+        fields = {name: value for name, value in asdict(spec).items() if value is not None}
         request = encode(fields)
         key = hashlib.sha256(actor.id.encode() + b"\x00" + request).hexdigest()[:32]
         with self._lease(actor, key, new=True) as (record, _):
