@@ -532,6 +532,21 @@ class Folder:
                 and stamp(os.fstat(stream.fileno())) == stamp(old)
             )
 
+    def commit_install(self, job, row):
+        # Retire the source in the same transaction that records its verified
+        # replacement. Keep its baseline until install() can safely remove it.
+        with self.ledger.db:
+            for source in job.get("reused", ()):
+                key = "F" + checked(source)
+                old = self.ledger.get(key)
+                require(
+                    row and old and old["id"] == row["id"] and old["sha"] == row["sha"],
+                    "changed move baseline",
+                )
+                self.ledger.put(key, dict(old, moved_to=job["path"]))
+            self.ledger.put("F" + job["path"], row)
+            self.ledger.put("local", dict(job, done=True))
+
     def recover(self):
         """Undo an interrupted displacement or finish removing our own staging links."""
         job = self.ledger.get("local")
@@ -603,9 +618,7 @@ class Folder:
                         # A missing target after saving a sibling is not a delete.
                         # Persist this before removing either recovery link.
                         os.fsync(fd)
-                        with self.ledger.db:
-                            self.ledger.put("F" + path, job.get("incoming") if installed else None)
-                            self.ledger.put("local", dict(job, done=True))
+                        self.commit_install(job, job.get("incoming") if installed else None)
                     if old is not None:
                         if job.get("verified"):
                             current = info(tmp, "old")
@@ -625,7 +638,7 @@ class Folder:
         with self.ledger.db:
             self.ledger.put("local", None)
 
-    def install(self, path, local, remote=None, download=None, copy=None):
+    def install(self, path, local, remote=None, download=None, copy=None, *, reused=None):
         """Publish without overwriting a racing writer. Capture only the scanned inode."""
         name = path.rpartition("/")[2]
         stage = ".astra-sync-" + secrets.token_hex(16)
@@ -677,6 +690,8 @@ class Folder:
                         return False
                     if remote:
                         job["incoming"] = row
+                        if reused:
+                            job["reused"] = reused
                         with self.ledger.db:
                             self.ledger.put("local", job)
                     if local:
@@ -697,9 +712,7 @@ class Folder:
                     if remote:
                         os.link("new", name, src_dir_fd=tmp, dst_dir_fd=fd)
                     os.fsync(fd)
-                    with self.ledger.db:
-                        self.ledger.put("F" + path, row)
-                        self.ledger.put("local", dict(job, done=True))
+                    self.commit_install(job, row)
             finally:
                 self.recover()
         return bool(copy)
@@ -812,11 +825,21 @@ class Plan:
         for path in files | self.dirs:
             self.dirs.update(ancestors(path))
         self.reuse = {}
+        self.predecessors = {}
         self.carry = set()
         if not self.remove_here:
             return
-        available = {base[p]["id"]: p for p in sorted(self.remove_here)}
-        sources = Counter(base[p]["id"] for p in self.remove_here)
+        # A retry can see both sides of an unfinished move. Prefer its installed
+        # successor, while still treating unrelated identical files as ambiguous.
+        available, sources = {}, Counter()
+        for path in sorted(self.remove_here):
+            content = base[path]["id"]
+            target = base[path].get("moved_to")
+            if target in self.remove_here and base[target]["id"] == content:
+                self.predecessors.setdefault(target, []).append(path)
+            else:
+                available[content] = path
+                sources[content] += 1
         # The cap limits network downloads. A clean local source can follow a
         # peer move without downloading, even when the new name is over the cap.
         candidates = {
@@ -949,9 +972,10 @@ class Sync:
                 self.ledger.put("U" + path, None)
 
     def fetch(self, path, local, remote, plan, *, batch=None):
+        source = plan.reuse.get(path)
+
         def download(stream):
-            if path in plan.reuse:
-                source = plan.reuse[path]
+            if source:
                 self.folder.unchanged(source, local[source])
                 with self.folder.parent(source) as fd, astra.regular(
                     source.rpartition("/")[2], directory=fd
@@ -981,7 +1005,10 @@ class Sync:
         if path in plan.conflicts:
             copy = conflict_name(path, local[path]["sha"], plan.aliases)
             self.remote(copy)
-        if self.folder.install(path, local.get(path), remote[path], download, copy):
+        # Point any earlier leftovers directly at the new copy. The intermediate
+        # name might be cleaned up before its predecessors on the next restart.
+        reused = [source, *plan.predecessors.get(source, ())] if source else None
+        if self.folder.install(path, local.get(path), remote[path], download, copy, reused=reused):
             with self.folder.parent(copy) as fd:
                 saved = info(fd, copy.rpartition("/")[2])
             require(
@@ -1007,6 +1034,12 @@ class Sync:
         self.recover_uploads(remote)
         base = self.ledger.rows("F")
         local, guarded_local = self.folder.scan(base, self.api.token_stat)
+        # A leftover source disappearing finishes the local move. It cannot
+        # authorize deleting or overwriting a peer's later reuse of that name.
+        absent = base.keys() - local.keys()
+        retired = {p for p in absent if base[p].get("moved_to")}
+        for path in retired:
+            del base[path]
         plan = Plan(local, remote, base, self.args.max_file_bytes)
         # Never interpret the absence of an unhydrated file as a deletion.
         local_dirs = {p for p, row in local.items() if row["sha"] == DIR}
@@ -1034,7 +1067,7 @@ class Sync:
                 self.ledger.put("binding", self.folder.binding)
 
         with self.ledger.db:
-            for path in base.keys() - local.keys() - remote.keys():
+            for path in retired | (absent - remote.keys()):
                 self.ledger.put("F" + path, None)
             for path in (local.keys() & remote.keys()) - plan.put - plan.pull - plan.skipped:
                 if base.get(path) != dict(local[path], id=remote[path]["id"]):

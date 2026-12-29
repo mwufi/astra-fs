@@ -472,7 +472,6 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(list(folder.iterdir()), [folder / "next.mov"])
             self.assertEqual((folder / "next.mov").read_bytes(), b"late edit")
 
-    @unittest.expectedFailure  # A stale source row can delete the peer's reverted rename.
     def test_removing_stale_copy_during_interrupted_move_cannot_delete_both_names(self):
         self.invoke(self.a)
         original = self.a / "first.mov"
@@ -498,9 +497,45 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.paths(), {"work", "work/first.mov"})
         self.assertEqual(list(self.a.iterdir()), [original])
         self.assertEqual(original.read_bytes(), b"x" * 4097)
+        original.unlink()
+        self.assertEqual(self.invoke(self.a, *limited)["deleted_remote"], 1)
+
+    def test_reuse_transaction_rollback_and_deferred_revert(self):
+        self.seed(b"large")
+        limited = ["--max-file-bytes", "4"]
+        (self.b / "note.txt").rename(self.b / "next.mov")
+        self.invoke(self.b)
+        code = """
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+from scripts import astra_sync
+put = astra_sync.Ledger.put
+def interrupt(self, key, value):
+    put(self, key, value)
+    if key == "Fnext.mov":
+        os._exit(67)
+astra_sync.Ledger.put = interrupt
+sys.exit(astra_sync.main())
+"""
+        self.invoke(self.a, *limited, status=67, target=["-c", code, ROOT])
+        with self.session(self.a) as (sync, _):
+            self.assertEqual(set(sync.ledger.rows("F")), {"note.txt"})
+            self.assertNotIn("moved_to", sync.ledger.get("Fnote.txt"))
+            sync.folder.recover()
+            self.assertEqual(sync.ledger.get("Fnote.txt")["moved_to"], "next.mov")
+            self.assertIsNotNone(sync.ledger.get("Fnext.mov"))
+
+        for path in ("note.txt", "next.mov"):
+            (self.a / path).unlink()
+        (self.b / "next.mov").rename(self.b / "note.txt")
+        tip = self.invoke(self.b)["commit"]
+        self.assertEqual(self.invoke(self.a, *limited)["skipped"], ["note.txt"])
+        (self.a / "note.txt").write_bytes(b"new local footage")
+        result = self.invoke(self.a, *limited)
+        self.assertEqual(result["commit"], tip)
+        self.assertEqual(result["deferred_conflicts"], ["note.txt"])
 
     @unittest.skipUnless(sys.platform == "darwin", "local Finder tags")
-    @unittest.expectedFailure  # Two ledger rows for one interrupted move suppress metadata carry.
     def test_second_peer_rename_after_interrupted_reuse_keeps_tags_and_mode(self):
         self.seed(b"x" * 4097)
         limited = ["--max-file-bytes", "4096"]
@@ -523,6 +558,24 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(list(self.a.iterdir()), [final])
         self.assertEqual(final.read_bytes(), b"x" * 4097)
         self.assertEqual((stat.S_IMODE(final.stat().st_mode), self.read_xattr(final, key)), (0o400, tag))
+
+    def test_move_chain_survives_cleanup_of_intermediate_name_first(self):
+        self.seed()
+        limited = ["--max-file-bytes", "1"]
+        (self.a / "note.txt").chmod(0o400)
+        before = self.meter()
+        for old, new, stop in (("note.txt", "a", "new"), ("a", "b", "old")):
+            (self.b / old).rename(self.b / new)
+            self.invoke(self.b)
+            self.interrupt_operation("unlink", stop, *limited)
+        self.assertFalse((self.a / "a").exists())
+        self.assertTrue((self.a / "note.txt").exists())
+        (self.b / "b").rename(self.b / "c")
+        tip = self.invoke(self.b)["commit"]
+        self.assertEqual(self.invoke(self.a, *limited)["commit"], tip)
+        self.assertEqual(self.meter(), before)
+        self.assertEqual(list(self.a.iterdir()), [self.a / "c"])
+        self.assertEqual(stat.S_IMODE((self.a / "c").stat().st_mode), 0o400)
 
     def interrupt_operation(self, method, trigger, *options):
         code = f"""
