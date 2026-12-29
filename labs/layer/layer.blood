@@ -24,29 +24,46 @@ priv struct Piece {
     data: u64
 }
 
+// First piece that could overlap a read or write starting at this offset.
+priv fn first_piece(parts: Vec<Piece>, start: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = parts.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if parts[mid].end <= start { lo = mid+1 } else { hi = mid }
+    }
+    lo
+}
+
 // Keep only disjoint, ordered live ranges per page. Splitting a range
 // changes its offset into the WAL, never the immutable payload itself.
+priv fn replace(mut parts: Vec<Piece>, part: Piece) {
+    if part.end-part.start == PAGE { parts.clear() }
+    let i = first_piece(parts,part.start)
+    if i == parts.len() { parts.push(part); return }
+    let first = parts[i]
+    if first.start == part.start && first.end == part.end { parts[i] = part; return }
+    let next = parts.slice(0,i)
+    if first.start < part.start {
+        next.push(Piece {start:first.start,end:part.start,data:first.data})
+    }
+    next.push(part)
+    for j in first_piece(parts,part.end)..parts.len() {
+        let p = parts[j]
+        let right = std.num.max(p.start,part.end)
+        next.push(Piece {start:right,end:p.end,data:p.data+(right-p.start)})
+    }
+    parts = move next
+}
+
 priv fn index_write(mut pages: Map<Page, Vec<Piece>>, id: u32, start: u64, size: u64, data: u64) {
     let at = start
     while at < start+size {
         let key = Page {id, number:at/PAGE}
         let end = std.num.min(start+size,(key.number+1)*PAGE)
         let part = Piece {start:at,end,data:data+(at-start)}
-        let next: Vec<Piece> = []
-        let added = false
-        if end-at < PAGE && pages.get_view(key) is .Some(old) {
-            for p in old {
-                if p.end <= at { next.push(p); continue }
-                if p.start < at { next.push(Piece {start:p.start,end:at,data:p.data}) }
-                if !added { next.push(part); added = true }
-                if p.end > end {
-                    let right = std.num.max(p.start,end)
-                    next.push(Piece {start:right,end:p.end,data:p.data+(right-p.start)})
-                }
-            }
-        }
-        if !added { next.push(part) }
-        pages.insert(key,move next)
+        let i = pages.ensure(key,[])
+        pages.with_value_mut(i) { mut parts => replace(mut parts,part) }
         at = end
     }
 }
@@ -55,6 +72,7 @@ pub struct Layer {
     base: str
     bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     pages: Map<Page, Vec<Piece>> = Map.new()
+    files: Map<u32, std.sys.Stat> = Map.new()
     records: u64 = 0
     end: u64 = START
     pending: u64 = 0
@@ -87,6 +105,9 @@ pub fn Layer.stage(mut l: Layer, id: u32, st: std.sys.Stat, start: u64, data: [u
     if data.is_empty() { return 0 }
     let extra: u64 = if l.pending == 0 { HEADER } else { 0 }
     if l.records >= MAX_EDITS || l.bytes.len()+extra+RECORD+data.len()+FOOTER > MAX_LOG { return 28 }
+    if l.files.lookup(id) is .Some(known) {
+        if known != st { return 5 }
+    } else { l.files.insert(id,st) }
     if l.pending == 0 { l.bytes.push_bytes([0u8; 64]) }
     l.bytes.push_u32_le(id)
     l.bytes.push_u32_le(data.len().to_u32())
@@ -132,7 +153,6 @@ pub fn Layer.sync(mut l: Layer, fd: std.os.Fd) needs { std.sys.Fs } fails { std.
 pub fn Layer.replay(mut l: Layer) needs { std.sys.Fs } fails { std.sys.IoError } {
     let raw = l.bytes.view_of()
     if raw.len() < START || raw.len() > MAX_LOG || !std.bytes.eq(raw[0..8], MAGIC) { fail corrupt() }
-    let files: Map<u32, std.sys.Stat> = Map.new()
     while l.end < raw.len() {
         let at = l.end
         if raw.len()-at < HEADER+FOOTER || !std.bytes.eq(raw[at..at+8], "BATCH/1\n") ||
@@ -152,9 +172,9 @@ pub fn Layer.replay(mut l: Layer) needs { std.sys.Fs } fails { std.sys.IoError }
             let id = std.bytes.load_u32_le(raw, pos)
             let n = std.bytes.load_u32_le(raw, pos+4).to_u64()
             let start = std.bytes.load_u64_le(raw, pos+8)
-            let st = if files.lookup(id) is .Some(cached) { cached } else {
+            let st = if l.files.lookup(id) is .Some(cached) { cached } else {
                 let info = metadata(l.base,id)?
-                files.insert(id,info)
+                l.files.insert(id,info)
                 info
             }
             if n == 0 || n > stop-pos-RECORD || !fits(st,start,n) ||
@@ -188,10 +208,11 @@ pub fn Layer.read(l: Layer, id: u32, st: std.sys.Stat, start: u64, n: u64, mut o
     let filled = start
     for number in start/PAGE..(stop-1)/PAGE+1 {
         let .Some(parts) = l.pages.get_view(Page {id,number}) else { continue }
-        for p in parts {
+        for i in first_piece(parts,start)..parts.len() {
+            let p = parts[i]
+            if p.start >= stop { break }
             let lo = std.num.max(start,p.start)
             let hi = std.num.min(stop,p.end)
-            if lo >= hi { continue }
             // The first uncovered gap needs a single read of the remaining base.
             if filled < lo {
                 read_base(l.base,id,st,filled,stop-filled,mut out)?

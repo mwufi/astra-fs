@@ -11,12 +11,10 @@ priv fn receive(mut buffer: std.bytes.Bytes, n: u64) -> bool needs { std.sys.Std
     true
 }
 
-priv fn reply(status: u32, data: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let header = std.bytes.Bytes.with_capacity(12)
-    header.push_u32_le(status)
-    header.push_u64_le(data.len())
+priv fn reply(status: u32) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let header = [0u8; 12]
+    std.bytes.store_u32_le_slice(mut header,0,status)
     std.sys.Stdio.write_out_no_sigpipe(header)?
-    if !data.is_empty() { std.sys.Stdio.write_out_no_sigpipe(data)? }
 }
 
 priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
@@ -31,18 +29,18 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
         let n = std.bytes.load_u64_le(raw,16)
         let stop = std.bytes.eq(op,"STOP")
         if stop || std.bytes.eq(op,"SYNC") {
-            if id != 0 || start != 0 || n != 0 { reply(22,[])?; continue }
+            if id != 0 || start != 0 || n != 0 { reply(22)?; continue }
             if !observer {
-                l.sync(fd) catch { e => { reply(5,[])?; fail e } }
+                l.sync(fd) catch { e => { reply(5)?; fail e } }
             }
-            reply(0,[])?
+            reply(0)?
             if stop { return }
             continue
         }
         let write = std.bytes.eq(op,"WRIT")
         let stat = std.bytes.eq(op,"STAT")
         if n > MAX_IO {
-            reply(22,[])?
+            reply(22)?
             // Reject oversized writes without allocating their declared length.
             let left = n
             while write && left > 0 {
@@ -54,23 +52,26 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
         }
         if write {
             if !receive(mut data,n)? { fail std.sys.io(.UnexpectedEof,"write data") }
-            if observer { reply(30,[])?; continue }
+            if observer { reply(30)?; continue }
         } else if !std.bytes.eq(op,"READ") && !(stat && start == 0 && n == 0) {
-            reply(22,[])?
+            reply(22)?
             continue
         }
-        if id == 0 || id > 1_000_000 { reply(22,[])?; continue }
-        let st = metadata(l.base,id) catch {
-            std.sys.IoError {kind:.NotFound,..} => { reply(2,[])?; continue },
-            _ => { reply(5,[])?; continue }
-        }
-        if write { reply(l.stage(id,st,start,data),[])?; continue }
+        if id == 0 || id > 1_000_000 { reply(22)?; continue }
+        let st = if !write && !stat && l.files.lookup(id) is .Some(known) { known }
+        else { metadata(l.base,id) catch {
+            std.sys.IoError {kind:.NotFound,..} => { reply(2)?; continue },
+            _ => { reply(5)?; continue }
+        } }
+        if write { reply(l.stage(id,st,start,data))?; continue }
         data.clear()
+        data.push_bytes([0u8; 12])
         if stat { data.push_u64_le(st.len) }
         else {
-            l.read(id,st,start,n,mut data) catch { _ => { reply(5,[])?; continue } }
+            l.read(id,st,start,n,mut data) catch { _ => { reply(5)?; continue } }
         }
-        reply(0,data)?
+        data.put_u64_le(4,data.len()-12)
+        std.sys.Stdio.write_out_no_sigpipe(data)?
     }
 }
 

@@ -2,6 +2,7 @@
 
 Each observation is a fresh process. Child CPU includes replay, STAT, reads
 and STOP. Read wall time includes client IPC and byte-for-byte verification.
+Add --saturated to instead compare pipelined single-byte writes and replay.
 """
 
 import json
@@ -115,5 +116,48 @@ def main(old, new):
                               spread_4k=SPREAD, hot_4k=1, hot_32b=TINY, runs=runs), indent=2))
 
 
+def saturated(binaries):
+    rng = random.Random(65536)
+    request = struct.Struct("<4sIQQ").pack
+    reply = struct.Struct("<IQ").pack
+    stream = bytearray()
+    page = bytearray(BLOCK)
+    for i in range(65536):
+        at = i if i < BLOCK else rng.randrange(BLOCK)
+        page[at] = rng.randrange(256)
+        stream.extend(request(b"WRIT", 1, at, 1) + page[at:at+1])
+    # Overflow must be rejected without changing the page or poisoning STOP.
+    page_read = request(b"READ", 1, 0, BLOCK) + request(b"STOP", 0, 0, 0)
+    stream.extend(request(b"WRIT", 1, 0, 1) + bytes([page[0] ^ 255]) + page_read)
+    result = reply(0, BLOCK) + page + reply(0, 0)
+    written = reply(0, 0) * 65536 + reply(28, 0) + result
+
+    def run(cmd, requests, expected):
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        out = subprocess.run(cmd, input=requests, stdout=subprocess.PIPE,
+                             timeout=60, check=True, env={}).stdout
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        if out != expected:
+            raise ValueError("incorrect saturation or replay result")
+        return 1000 * (after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime)
+
+    runs = []
+    order = list(enumerate(binaries))
+    for pair in range(2):
+        for i, binary in order:
+            with tempfile.TemporaryDirectory(prefix="layer-byte-") as tmp:
+                root = Path(tmp)
+                (root / "base").mkdir(mode=0o700)
+                (root / "base/1").write_bytes(bytes(BLOCK))
+                write = run([binary, root], stream, written)
+                replay = run([binary, root, "--read-only"], page_read, result)
+                runs.append(dict(pair=pair, binary=i, writer_cpu_ms=write, replay_cpu_ms=replay))
+        order.reverse()
+    print(json.dumps(runs, indent=2))
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[-1] == "--saturated":
+        saturated(sys.argv[1:-1])
+    else:
+        main(*sys.argv[1:])
