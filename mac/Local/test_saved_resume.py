@@ -210,6 +210,55 @@ offline.main()
             self.assertEqual(self.mac.wait(proc)["skipped"], 0)
         self.assert_movie(final, tip)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS open-file guard and Finder tags")
+    def test_peer_revert_with_both_names_retains_newer_metadata_across_a_crash(self):
+        original, moved, pin = self.start_movie_move()
+        with original.open("rb"), self.mac.helper(resumeKey=self.key, commit=pin) as proc:
+            self.mac.wait(proc, "retrying")
+        self.lab.put_xattr(moved, TAG_KEY, NEW_TAG)
+        moved.chmod(0o400)
+        restored = self.peer_move(moved, original)
+        review = self.resume("review")
+        self.assertEqual((review["deletesHere"], review["deletesThere"]), (1, 0))
+        # The read-only, retagged copy is still present alongside the old name.
+        self.assertNotEqual(self.lab.read_xattr(original, TAG_KEY), NEW_TAG)
+        self.interrupt("link", "new", original.name)
+        self.assertEqual(self.resume("review")["deletesHere"], 1)
+        self.assertEqual(self.movie_rows()[moved.name]["moved_to"], original.name)
+        with self.mac.helper(commit=restored, notifyChanges=True) as proc:
+            self.mac.wait(proc)
+            self.assertEqual(proc.wait(timeout=5), 0)
+        self.assert_movie(original, restored)
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder tags")
+    def test_peer_revert_preserves_divergent_metadata_for_manual_review(self):
+        original, moved = self.folder / "note.txt", self.folder / "edit"
+        self.peer_move(original, moved)
+        self.interrupt("link", "new", moved.name, resumeKey=self.key)
+        self.lab.put_xattr(original, TAG_KEY, NEW_TAG)
+        moved.chmod(0o400)
+        restored = self.peer_move(moved, original)
+        with self.mac.helper(commit=restored) as proc:
+            self.mac.wait(proc, "blocked")
+        self.assertEqual(self.lab.api.head("shots"), restored)
+        self.assertEqual(original.read_bytes(), moved.read_bytes())
+        self.assertEqual(self.lab.read_xattr(original, TAG_KEY), NEW_TAG)
+        self.assertEqual(stat.S_IMODE(moved.stat().st_mode), 0o400)
+        # Even if A already has the desired metadata, B can change before cleanup.
+        moved.chmod(0o600)
+        with moved.open("rb"), self.mac.helper(commit=restored) as proc:
+            self.mac.wait(proc, "retrying")
+        moved.chmod(0o400)
+        with self.mac.helper(commit=restored) as proc:
+            self.mac.wait(proc, "blocked")
+        self.assertEqual(stat.S_IMODE(moved.stat().st_mode), 0o400)
+        moved.chmod(0o600)
+        with self.mac.helper(commit=restored, notifyChanges=True) as proc:
+            self.mac.wait(proc)
+            self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertEqual(self.lab.read_xattr(original, TAG_KEY), NEW_TAG)
+        self.assertFalse(moved.exists())
+
     def test_interrupted_manual_removal_is_restored_before_resume_review(self):
         (self.lab.a / "note.txt").unlink()
         head = self.lab.invoke(self.lab.a)["commit"]

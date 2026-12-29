@@ -115,7 +115,7 @@ def same(a, b):
     return a is not None and b is not None and os.path.samestat(a, b)
 
 
-def finder_metadata(source, target, path, *, replacing=False):
+def finder_metadata(source, target, path, *, replacing=False, snapshot=False):
     """Darwin's Python os module lacks descriptor-based xattr functions."""
     try:
         import ctypes
@@ -131,7 +131,10 @@ def finder_metadata(source, target, path, *, replacing=False):
     libc.fsetxattr.argtypes = read.argtypes
     protected = (b"com.apple.ResourceFork", b"com.apple.quarantine")
     tags = (b"com.apple.metadata:_kMDItemUserTags", b"com.apple.metadata:kMDItemFinderComment")
-    keys = protected + tags if target is not None else protected[:2 if replacing else 1]
+    if snapshot:
+        # Record only the metadata we actually carry. A missing tag differs from an empty tag.
+        digest = hashlib.sha256((os.fstat(source).st_mode & 0o600).to_bytes(2, "big"))
+    keys = protected + tags if target is not None or snapshot else protected[:2 if replacing else 1]
     for key in keys:
         size = read(source, key, None, 0, 0, 0)
         if size < 0:
@@ -144,20 +147,26 @@ def finder_metadata(source, target, path, *, replacing=False):
         buf = ctypes.create_string_buffer(size)
         if read(source, key, buf, size, 0, 0) != size:
             raise astra.Conflict("Finder metadata changed during sync")
-        if libc.fsetxattr(target, key, buf, size, 0, 0) != 0:
+        if snapshot:
+            digest.update(key + size.to_bytes(4, "big") + buf.raw)
+        if target is not None and libc.fsetxattr(target, key, buf, size, 0, 0) != 0:
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code))
+    if snapshot:
+        return digest.hexdigest()
 
 
-def local_metadata(source, target, path, *, keep_tags=True):
+def local_metadata(source, target, path, *, keep_tags=True, snapshot=False):
     """Never grant executable or shared access, or promote a trust decision to new bytes."""
+    digest = None
     if keep_tags and sys.platform == "darwin":
-        finder_metadata(source, target, path)
+        digest = finder_metadata(source, target, path, snapshot=snapshot)
     elif keep_tags and target is not None and hasattr(os, "listxattr"):
         for key in set(os.listxattr(source)) & {"user.xdg.tags", "user.xdg.comment"}:
             os.setxattr(target, key, os.getxattr(source, key))
     if target is not None:
         os.fchmod(target, os.fstat(source).st_mode & 0o600)
+    return digest
 
 
 class Digest:
@@ -524,15 +533,37 @@ class Folder:
                 raise
             os.fsync(fd)
 
-    def replicated(self, path, tmp, old, replacing, *, conflict=None):
+    def move_metadata(self, path, row):
+        with self.parent(path) as fd, astra.regular(path.rpartition("/")[2], directory=fd) as src:
+            digest = finder_metadata(src.fileno(), None, path, snapshot=True)
+            if stamp(os.fstat(src.fileno())) != row["stamp"]:
+                raise astra.Conflict("move metadata changed during sync")
+            return digest
+
+    def replicated(self, path, tmp, old, job, *, conflict=None):
         """Check displaced bytes against the baseline or the planned conflict copy."""
         previous = conflict or self.ledger.get("F" + path)
         if previous is None or old.st_nlink != 1:
             return False
+        replacing = bool(job.get("incoming"))
+        reverting = job.get("reused")
         with astra.regular("old", directory=tmp) as stream:
             if not conflict and sys.platform == "darwin":
-                finder_metadata(stream.fileno(), None, path, replacing=replacing)
-            if replacing and not conflict:
+                # Recheck after displacement, including cleanup after a busy retry.
+                check = bool(reverting or (not replacing and previous.get("move_meta")))
+                meta = finder_metadata(stream.fileno(), None, path, replacing=replacing, snapshot=check)
+                require(
+                    not check or meta == previous.get("move_meta"),
+                    "local metadata changed during a move, keep both files for review",
+                )
+            if reverting:
+                # Only a verified successor may change the stale copy's owner mode.
+                if sys.platform != "darwin" or previous.get("moved_to") != reverting[0]:
+                    return False
+                with astra.regular("new", directory=tmp) as new:
+                    if finder_metadata(new.fileno(), None, path, snapshot=True) != job.get("move_meta"):
+                        return False
+            elif replacing and not conflict:
                 new = info(tmp, "new")
                 if new is None or new.st_mode & 0o600 != old.st_mode & 0o600:
                     return False
@@ -554,6 +585,10 @@ class Folder:
                     row and old and old["id"] == row["id"] and old["sha"] == row["sha"],
                     "changed move baseline",
                 )
+                if source == job["reused"][0]:
+                    old.pop("move_meta", None)
+                    if "move_meta" in job:
+                        old["move_meta"] = job["move_meta"]
                 self.ledger.put(key, dict(old, moved_to=job["path"]))
             self.ledger.put("F" + job["path"], row)
             self.ledger.put("local", dict(job, done=True))
@@ -618,7 +653,7 @@ class Folder:
                                 safe = (
                                     job.get("verified") == stamp(old) if job.get("done")
                                     else target is not None and stat.S_ISREG(target.st_mode)
-                                    and not saved and self.replicated(path, tmp, old, bool(job.get("incoming")))
+                                    and not saved and self.replicated(path, tmp, old, job)
                                 )
                                 require(safe, f"concurrent file in {stage}/old, manual recovery required")
                                 job["verified"] = stamp(old)
@@ -687,10 +722,12 @@ class Folder:
                                 # A link changes ctime. Use this stamp only to
                                 # detect further edits during this transfer.
                                 local = dict(local, stamp=stamp(current))
-                            if local:
+                            if local and not reused:
                                 retain(stream.fileno())
                             sink = Digest(stream)
-                            download(sink)
+                            metadata = download(sink)
+                            if reused and metadata:
+                                job["move_meta"] = metadata
                             stream.flush()
                             os.fsync(stream.fileno())
                             require(stream.tell() == remote["size"], "incorrect download size")
@@ -703,7 +740,7 @@ class Folder:
                     elif local and sys.platform == "darwin":
                         retain(None)
                     self.unchanged(path, local)
-                    if local and row and local["sha"] == row["sha"]:
+                    if local and row and not reused and local["sha"] == row["sha"]:
                         with self.ledger.db:
                             mark = local["stamp"][:2] if self.guard_open_files else local["stamp"]
                             self.ledger.put("F" + path, dict(row, stamp=mark))
@@ -725,7 +762,7 @@ class Folder:
                         if stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1:
                             raise astra.Conflict("local file changed during replacement")
                         if (not copy or self.guard_open_files) and not self.replicated(
-                            path, tmp, captured, bool(remote), conflict=local if copy else None
+                            path, tmp, captured, job, conflict=local if copy else None
                         ):
                             raise astra.Conflict("local file changed during replacement")
                         if not copy:
@@ -994,18 +1031,50 @@ class Sync:
                 self.remember(path, local[path], published[path])
                 self.ledger.put("U" + path, None)
 
-    def fetch(self, path, local, remote, plan, *, batch=None):
-        source = plan.reuse.get(path)
+    def reverse_moves(self, matched, plan, local, remote, base):
+        # A peer restored A while A and its installed successor B both exist.
+        # Compare both copies with their shared metadata before retiring either.
+        restore = {}
+        if sys.platform != "darwin" or not plan.remove_here:
+            return restore
+        used = set(plan.reuse.values())
+        for path in matched:
+            old = base.get(path, {})
+            source = old.get("moved_to")
+            if (source not in plan.remove_here or local[path]["sha"] != old["sha"]
+                    or remote[path]["id"] != old["id"] or base[source]["id"] != old["id"]):
+                continue
+            here = self.folder.move_metadata(path, local[path])
+            there = self.folder.move_metadata(source, local[source])
+            if here == there or there == old.get("move_meta"):
+                # Even without a replacement, cleanup of B can be interrupted.
+                # Switch its provenance in the same transaction that accepts A.
+                if source not in used:
+                    self.ledger.put("F" + source, dict(base[source], moved_to=path, move_meta=there))
+                    used.add(source)
+                continue
+            require(
+                here == old.get("move_meta") and source not in used
+                and all(local[p]["stamp"][:2] == base[p]["stamp"][:2] for p in (path, source)),
+                "conflicting local metadata after a reverted move, keep both files for review",
+            )
+            restore[path] = source
+            used.add(source)
+        return restore
+
+    def fetch(self, path, local, remote, plan, *, batch=None, restore=None):
+        source = restore or plan.reuse.get(path)
 
         def download(stream):
+            metadata = None
             if source:
                 self.folder.unchanged(source, local[source])
                 with self.folder.parent(source) as fd, astra.regular(
                     source.rpartition("/")[2], directory=fd
                 ) as inp:
                     require(stamp(os.fstat(inp.fileno())) == local[source]["stamp"], "changed move")
-                    if path in plan.carry:
-                        local_metadata(inp.fileno(), stream.output.fileno(), source)
+                    if restore or path in plan.carry:
+                        metadata = local_metadata(inp.fileno(), stream.output.fileno(), source, snapshot=True)
                     shutil.copyfileobj(inp, stream, astra.BLOCK)
                 self.folder.unchanged(source, local[source])
                 require(stream.sha.hexdigest() == local[source]["sha"], "changed move contents")
@@ -1023,6 +1092,7 @@ class Sync:
                     require(stream.write(data) == len(data), "short local write")
             # A pause during a download must precede displacement of the local file.
             self.checkpoint()
+            return metadata
 
         copy = None
         if path in plan.conflicts:
@@ -1089,16 +1159,21 @@ class Sync:
             with self.ledger.db:
                 self.ledger.put("binding", self.folder.binding)
 
+        matched = (local.keys() & remote.keys()) - plan.put - plan.pull - plan.skipped
         with self.ledger.db:
+            restore = self.reverse_moves(matched, plan, local, remote, base)
             for path in retired | (absent - remote.keys()):
                 self.ledger.put("F" + path, None)
-            for path in (local.keys() & remote.keys()) - plan.put - plan.pull - plan.skipped:
-                if base.get(path) != dict(local[path], id=remote[path]["id"]):
+            for path in matched:
+                if path not in restore and base.get(path) != dict(local[path], id=remote[path]["id"]):
                     self.remember(path, local[path], remote[path])
 
         for path in sorted(make_here):
             self.checkpoint()
             local[path] = self.folder.mkdir(path)
+        for path, source in sorted(restore.items()):
+            self.checkpoint()
+            self.fetch(path, local, remote, plan, restore=source)
         for path in pulls:
             self.checkpoint()
             try:
