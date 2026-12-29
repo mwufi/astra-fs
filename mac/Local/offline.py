@@ -81,7 +81,8 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
     args = sync.arguments([str(root / NAME), "--branch", branch, "--subtree", subtree,
                            "--state-dir", str(root / "state")])
     args.max_file_bytes = limit or None
-    state = {"key": key, "commit": pin, "skipped": 0, "conflicts": 0, "phase": "starting"}
+    state = {"key": key, "commit": pin, "skipped": 0, "conflicts": 0, "deferredConflicts": 0,
+             "phase": "starting"}
     last = None
 
     def send(**changes):
@@ -94,12 +95,15 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
     def stopped():
         return stop.is_set() or os.getppid() != parent
 
+    def checkpoint():
+        if stopped():
+            raise Paused("stopping")
+
     reviewed = False
     with sync.workspace(args, identity, pipe_token=True, require_binding=resume) as folder:
         def check_plan(commit, plan, remote, missing):
             nonlocal reviewed
-            if stopped():
-                raise Paused("stopping")
+            checkpoint()
             if missing:
                 # A remote rename of the selected directory must never look
                 # like a request to erase its local contents.
@@ -117,10 +121,11 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             if required and required > space.f_bavail * space.f_frsize:
                 raise Paused("space")
             if (plan.put or plan.pull or plan.moves or plan.remove_here or plan.remove_there):
-                send(phase="syncing", skipped=len(plan.skipped))
+                send(phase="syncing", skipped=len(plan.skipped), deferredConflicts=len(plan.deferred_conflicts))
 
         send()
-        worker = sync.Sync(args, folder, before_apply=check_plan)
+        worker = sync.Sync(args, folder, before_apply=check_plan, checkpoint=checkpoint,
+                           batch_small=config["personal"] is True)
         failures = 0
         while not stopped():
             try:
@@ -130,6 +135,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     result = worker.once(api)
                 resume = False
                 send(phase="ready", commit=result["commit"], skipped=len(result["skipped"]),
+                     deferredConflicts=len(result["deferred_conflicts"]),
                      conflicts=state["conflicts"] + len(result["conflicts"]))
                 failures = 0
             except (astra.Conflict, astra.Interrupted):

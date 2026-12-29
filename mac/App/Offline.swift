@@ -39,13 +39,14 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
     var phase: Phase
     let skipped: Int
     let conflicts: Int
+    let deferredConflicts: Int
     var deletesHere: Int?
     var deletesThere: Int?
 
     static func parse(_ data: Data, key: String? = nil) throws -> Self {
         let state = try JSONDecoder().decode(Self.self, from: data)
         guard validID(state.key), key == nil || key == state.key, validID(state.commit),
-              state.skipped >= 0, state.conflicts >= 0 else { throw AstraError("Invalid folder status.") }
+              state.conflicts >= 0, state.deferredConflicts >= 0, state.skipped >= state.deferredConflicts else { throw AstraError("Invalid folder status.") }
         if state.phase == .review {
             guard let here = state.deletesHere, here >= 0, let there = state.deletesThere, there >= 0,
                   here > 0 || there > 0 else { throw AstraError("Invalid folder review.") }
@@ -66,7 +67,10 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         switch phase {
         case .starting: return "Checking files…"
         case .syncing: return "Syncing changes…"
-        case .ready: return conflicts > 0 ? "Check conflict copies" : (skipped > 0 ? "Synced with limits" : "Up to date")
+        case .ready:
+            if deferredConflicts > 0 { return "Unsent edits" }
+            if conflicts > 0 { return "Check conflict copies" }
+            return skipped > 0 ? "Synced with limits" : "Up to date"
         case .retrying: return "Reconnecting folder…"
         case .stopping: return "Pausing folder…"
         case .review: return "Review deletions"

@@ -559,6 +559,9 @@ final class Workspace: ObservableObject {
                 var opening = true
                 for await state in events {
                     guard let self, self.copier === helper, !Task.isCancelled else { return }
+                    if state.deferredConflicts > (self.offline?.status.deferredConflicts ?? 0) {
+                        self.notify("Some local edits clash with larger files. Check folder sync.")
+                    }
                     if state.conflicts > (self.offline?.status.conflicts ?? 0) {
                         self.notify("Check the conflict copies in your local folder.")
                     }

@@ -78,7 +78,7 @@ class Offline(unittest.TestCase):
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             row = receive(proc)
-            expected = {"key", "commit", "skipped", "conflicts", "phase"}
+            expected = {"key", "commit", "skipped", "conflicts", "deferredConflicts", "phase"}
             if phase == "review" and row["phase"] == phase:
                 expected.update({"deletesHere", "deletesThere"})
             self.assertEqual(set(row), expected)
