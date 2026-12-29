@@ -1,0 +1,176 @@
+"""Linux live metadata must reflect the current index and unflushed writes."""
+
+import ctypes
+import errno
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_astra_live as local
+import test_astra_mount as gateway
+
+
+class Metadata(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ops = local.connect(Path(tmp.name).resolve())
+        self.addCleanup(self.ops.fs.close)
+        self.addCleanup(self.ops.close)
+        self.refresh("1")
+
+    def refresh(self, revision, name="cli.js"):
+        tree = {"commit": revision * 64, "entries": [
+            dict(path="work", kind="dir", mode=0o755, mtime=1),
+            dict(path="work/café", kind="dir", mode=0o755, mtime=1),
+            dict(path=f"work/café/{name}", kind="file", mode=0o755, mtime=1,
+                 size=int(revision), content_id=revision * 64),
+            dict(path="work/bin", kind="link", target=f"café/{name}", mode=0o777, mtime=1),
+        ]}
+        local.live.astra.validate_tree(tree)
+        fs = self.ops.fs
+        fs.remote.head.return_value = tree["commit"]
+        fs.remote.tree.return_value = tree
+        fs.refresh()
+
+    def error(self, number, fn, *args):
+        with self.assertRaises(OSError) as caught:
+            fn(*args)
+        self.assertEqual(caught.exception.errno, number)
+
+    def test_exact_hits_use_current_index_and_live_attributes(self):
+        ops = self.ops
+        path = "/work/café/cli.js"
+        with patch.object(ops.fs, "lookup", side_effect=AssertionError("component walk")):
+            self.assertTrue(stat.S_ISDIR(ops.getattr("/")["st_mode"]))
+            self.assertTrue(stat.S_ISLNK(ops.getattr("/work/bin")["st_mode"]))
+            self.assertEqual(ops.readlink("/work/bin"), "café/cli.js")
+            d = ops.opendir("/work/café")
+            self.assertEqual(ops.readdir(None, d), [".", "..", "cli.js"])
+            ops.releasedir(None, d)
+            h = ops.open(path, os.O_RDWR)
+            ops.write(None, b"hello", 0, h)
+            row = ops.getattr(path)
+            self.assertEqual(row["st_size"], 5)
+            self.assertGreater(row["st_mtime"], 1)
+            self.assertEqual(ops.getattr(None, h), row)
+            ops.release(None, h)
+
+    def test_refresh_replaces_file_and_listing_without_retargeting_handles(self):
+        ops = self.ops
+        path = "/work/café/cli.js"
+        old = ops.getattr(path)["st_ino"]
+        h = ops.open(path, os.O_RDONLY)
+        d = ops.opendir("/work/café")
+        self.refresh("2")
+        self.assertNotEqual(ops.getattr(path)["st_ino"], old)
+        self.assertEqual(ops.getattr(path)["st_size"], 2)
+        self.error(errno.ESTALE, ops.getattr, path, h)
+        self.refresh("3", name="main.js")
+        self.error(errno.ENOENT, ops.getattr, path)
+        self.assertEqual(ops.readdir(None, d), [".", "..", "main.js"])
+        self.assertEqual(ops.readlink("/work/bin"), "café/main.js")
+        ops.release(None, h)
+        ops.releasedir(None, d)
+
+    def test_directory_types_and_inodes_follow_refresh_without_stat_per_child(self):
+        ops = self.ops
+        d = ops.opendir("/work")
+        with patch.object(ops.fs, "getattr", side_effect=AssertionError("child stat")):
+            items = ops.dirents(None, d)
+        self.assertEqual(items, [
+            (".", stat.S_IFDIR, ops.getattr("/work")["st_ino"]),
+            ("..", stat.S_IFDIR, ops.getattr("/")["st_ino"]),
+            ("bin", stat.S_IFLNK, ops.getattr("/work/bin")["st_ino"]),
+            ("café", stat.S_IFDIR, ops.getattr("/work/café")["st_ino"]),
+        ])
+        ops.releasedir(None, d)
+        d = ops.opendir("/work/café")
+        self.refresh("2", name="main.js")
+        ino = ops.getattr("/work/café/main.js")["st_ino"]
+        self.assertEqual(ops.dirents(None, d)[2:], [
+            ("main.js", stat.S_IFREG, ino)
+        ])
+        ops.releasedir(None, d)
+        self.error(errno.EBADF, ops.dirents, None, d)
+
+    def test_unicode_fallback_and_path_errors(self):
+        ops = self.ops
+        self.assertEqual(ops.getattr("/work/cafe\u0301/cli.js"), ops.getattr("/work/café/cli.js"))
+        for path in ("work", "//work", "/work/", "/work/.", "/work/../work", "/work/\0"):
+            self.error(errno.EINVAL, ops.getattr, path)
+        self.error(errno.ENOTDIR, ops.getattr, "/work/bin/child")
+        self.error(errno.ENOTDIR, ops.getattr, "/work/café/cli.js/child")
+        self.error(errno.ENOENT, ops.getattr, "/work/missing/cli.js")
+        self.error(errno.ENAMETOOLONG, ops.getattr, "/work/" + "é" * 128)
+        self.error(errno.EILSEQ, ops.getattr, "/work/\udcff")
+        ops.fs.close()
+        self.error(errno.ESTALE, ops.getattr, "/work/café/cli.js")
+
+    def test_scope_and_read_only_modes_still_apply(self):
+        ops = self.ops
+        path = "/work/café/cli.js"
+        ops.fs.scope = "elsewhere"
+        self.assertFalse(ops.getattr(path)["st_mode"] & 0o222)
+        self.error(errno.EACCES, ops.open, path, os.O_WRONLY)
+        ops.fs.scope = "work"
+        self.assertEqual(ops.getattr(path)["st_mode"], stat.S_IFREG | 0o755)
+        ops.fs.writable = False
+        self.assertFalse(ops.getattr(path)["st_mode"] & 0o222)
+        self.error(errno.EROFS, ops.open, path, os.O_WRONLY)
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
+    def test_linux_stat_matches_mfusepy_including_padding_and_nanoseconds(self):
+        with patch.dict(os.environ, FUSE_LIBRARY_NAME="fuse3"):
+            import mfusepy
+            with patch.object(mfusepy.FUSE, "__init__", autospec=True, return_value=None) as init:
+                local.live.serve(self.ops, Path("unused"))
+        bridge = init.call_args.args[0]
+        bridge.encoding, bridge.errors = "utf-8", "strict"
+        fh = self.ops.create("/clock", 0o640)
+        self.ops.write(None, b"x", 1024, fh)
+        self.ops.utimens(None, (None, -123456789), fh)
+        fi = ctypes.pointer(mfusepy.fuse_file_info(fh=fh))
+        for path in ("/", "/work", "/work/café/cli.js", "/work/bin", None):
+            row = self.ops.getattr(path, fh if path is None else None)
+            expected, actual = mfusepy.c_stat(), mfusepy.c_stat()
+            mfusepy.set_st_attrs(expected, row, use_ns=True)
+            buf = ctypes.pointer(actual)
+            ctypes.memset(buf, 0xAA, ctypes.sizeof(actual))
+            bridge.getattr_fuse_3(path.encode() if path else None, buf, fi if path is None else None)
+            self.assertEqual(bytes(actual), bytes(expected), path)
+        self.ops.release(None, fh)
+
+
+@unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
+class KernelMetadata(unittest.TestCase):
+    def test_scandir_reports_real_inodes_and_dangling_link_type(self):
+        lab = gateway.Mount()
+        self.addCleanup(lab.doCleanups)
+        lab.setUp()
+        with lab.kernel() as point:
+            lab.client(point, """
+directory = point / "work"
+directory.mkdir()
+(directory / "src").mkdir()
+(directory / "index.js").write_bytes(b"ok")
+(directory / "bin").symlink_to("absent")
+check = unittest.TestCase()
+with os.scandir(directory) as entries:
+    rows = {e.name: e for e in entries}
+check.assertEqual(set(rows), {"bin", "index.js", "src"})
+check.assertTrue(rows["src"].is_dir(follow_symlinks=False))
+check.assertTrue(rows["index.js"].is_file(follow_symlinks=False))
+check.assertTrue(rows["bin"].is_symlink())
+for e in rows.values():
+    check.assertEqual(e.inode(), os.lstat(e.path).st_ino)
+""")
+
+
+if __name__ == "__main__":
+    unittest.main()

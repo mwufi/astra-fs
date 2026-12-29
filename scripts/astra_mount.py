@@ -39,6 +39,8 @@ from filesystem import fail, local_name
 from journal import PAGE, private_folder
 from linux_handles import FuseRequests, Unlinked
 
+FILE_TYPES = {"dir": stat.S_IFDIR, "file": stat.S_IFREG, "link": stat.S_IFLNK}
+
 
 @dataclass
 class Handle:
@@ -104,10 +106,17 @@ class Operations:
             return opened.ino
         if not path or not path.startswith("/"):
             fail(errno.EINVAL)
+        if path == "/":
+            return ROOT_INO
+        # The drive indexes validated paths and swaps the index under the
+        # same lock held by this callback. Only bypass the component walk on
+        # an exact hit. Misses need NFC matching and precise path errors.
+        ino = self.fs.paths.get(path[1:])
+        if ino is not None and not self.fs.closed:
+            return ino
         ino = ROOT_INO
-        if path != "/":
-            for part in astra_path(path):
-                ino = self.fs.lookup(ino, part)
+        for part in astra_path(path):
+            ino = self.fs.lookup(ino, part)
         return ino
 
     def _parent(self, path):
@@ -147,8 +156,7 @@ class Operations:
             ino = self._lookup(path, fh)
         row = self._backend(ino).getattr(ino)
         directory = row["kind"] == "dir"
-        kind = {"dir": stat.S_IFDIR, "file": stat.S_IFREG, "link": stat.S_IFLNK}[row["kind"]]
-        mode = row["mode"] | kind
+        mode = row["mode"] | FILE_TYPES[row["kind"]]
         # Permit mkdir for the exact grant root. Every mutation still
         # checks its full path against the grant.
         if (directory and self.fs.writable and self.fs.scope
@@ -180,6 +188,18 @@ class Operations:
     @locked
     def readdir(self, path, fh):
         return [".", "..", *(name for name, _ in self.fs.readdir(self._lookup(path, fh)))]
+
+    @locked
+    def dirents(self, path, fh):
+        # Snapshot the type and inode with each name. scandir can classify
+        # children without a second lookup, even for dangling symlinks.
+        ino = self._lookup(path, fh)
+        children = self.fs.readdir(ino)
+        parent = self.fs.paths[self.fs.nodes[ino].path.rpartition("/")[0]]
+        items = [(".", stat.S_IFDIR, ino), ("..", stat.S_IFDIR, parent)]
+        for name, child in children:
+            items.append((name, FILE_TYPES[self.fs.nodes[child].kind], child))
+        return items
 
     @locked
     def readlink(self, path):
@@ -373,6 +393,37 @@ def serve(ops, point):
     class Linux(mfusepy.FUSE):
         # mfusepy 3.2 otherwise drops renameat2 flags and some file handles.
         truncate_fuse_3 = mfusepy.FUSE.ftruncate
+
+        def getattr_fuse_3(self, path, buf, fip):
+            fh = fip.contents.fh if fip else None
+            name = path.decode(self.encoding, self.errors) if path is not None else None
+            row = ops.getattr(name, fh)
+            ctypes.memset(buf, 0, ctypes.sizeof(mfusepy.c_stat))
+            st = buf.contents
+            st.st_mode = row["st_mode"]
+            st.st_ino = row["st_ino"]
+            st.st_nlink = row["st_nlink"]
+            st.st_uid = row["st_uid"]
+            st.st_gid = row["st_gid"]
+            st.st_size = row["st_size"]
+            st.st_blksize = row["st_blksize"]
+            st.st_blocks = row["st_blocks"]
+            # All three clocks reflect the same revision. Split it once.
+            stamp = st.st_mtimespec
+            stamp.tv_sec, stamp.tv_nsec = divmod(int(row["st_mtime"]), 10**9)
+            st.st_atimespec = st.st_ctimespec = stamp
+            return 0
+
+        def readdir_fuse_3(self, path, buf, filler, offset, fip, flags):
+            # Zero offsets let libfuse handle partial buffers. Without
+            # FUSE_FILL_DIR_PLUS only d_type and d_ino are consumed.
+            name = path.decode(self.encoding, self.errors) if path is not None else None
+            st = mfusepy.c_stat()
+            for child, mode, ino in ops.dirents(name, fip.contents.fh):
+                st.st_mode, st.st_ino = mode, ino
+                if filler(buf, child.encode(self.encoding, self.errors), st, 0, 0):
+                    break
+            return 0
 
         def rename_fuse_3(self, old, new, flags):
             return ops.rename(os.fsdecode(old), os.fsdecode(new), flags)
