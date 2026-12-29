@@ -32,19 +32,14 @@ def session(stream):
     return data
 
 
-def run(binary, command, grant):
+@contextlib.contextmanager
+def workspace(grant):
+    """Share a single pinned SDK client and prefix-bound socket for this grant."""
     import boto3
     import r2_native
 
     from reference.driftfs.store import S3Store, s3_config
 
-    binary = binary.resolve(strict=True)
-    if not command or not re.fullmatch(r"[a-z][a-z-]*", command[0]):
-        raise ValueError("expected a Blood command")
-    # The worker only speaks to our local socket for this exact workspace. Never
-    # let command options select a second local or remote store or read stdin.
-    if any(arg == "--store" or arg.startswith("--store=") for arg in command):
-        raise ValueError("store is fixed by the grant")
     endpoint = grant["endpoint"]
     sdk = boto3.session.Session(
         aws_access_key_id=grant["accessKeyId"],
@@ -59,16 +54,40 @@ def run(binary, command, grant):
         if not request.url.startswith(endpoint + "/"):
             raise ValueError("unexpected R2 endpoint")
 
-    client.meta.events.register("before-send.s3", check_host)
     with contextlib.closing(client):
+        client.meta.events.register("before-send.s3", check_host)
         store = S3Store(grant["bucket"], grant["prefix"], client=client)
         uri = f"s3://{store.bucket}/{store.prefix}"
-        with r2_native.transport(store):
-            return subprocess.run(
-                [str(binary), "--store", uri, *command],
-                stdin=subprocess.DEVNULL,
-                check=False,
-            ).returncode
+        with r2_native.transport(store) as path:
+            yield store, uri, path
+
+
+def run(binary, command, grant):
+    binary = binary.resolve(strict=True)
+    if not command or not re.fullmatch(r"[a-z][a-z-]*", command[0]):
+        raise ValueError("expected a Blood command")
+    # The worker only speaks to our local socket for this exact workspace. Never
+    # let command options select a second local or remote store or read stdin.
+    if any(arg == "--store" or arg.startswith("--store=") for arg in command):
+        raise ValueError("store is fixed by the grant")
+    with workspace(grant) as (_, uri, _):
+        return subprocess.run(
+            [str(binary), "--store", uri, *command],
+            stdin=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+
+
+def isolate():
+    os.umask(0o077)
+    os.environ.clear()
+    os.environ.update(
+        HOME=os.devnull,
+        AWS_CONFIG_FILE=os.devnull,
+        AWS_SHARED_CREDENTIALS_FILE=os.devnull,
+        BOTO_CONFIG=os.devnull,
+        AWS_EC2_METADATA_DISABLED="true",
+    )
 
 
 def main(argv=None):
@@ -81,15 +100,7 @@ def main(argv=None):
         command = command[1:]
     if not command or sys.stdin.isatty():
         parser.error("pipe an astra-grant session and supply -- COMMAND [ARGS]")
-    os.umask(0o077)
-    os.environ.clear()
-    os.environ.update(
-        HOME=os.devnull,
-        AWS_CONFIG_FILE=os.devnull,
-        AWS_SHARED_CREDENTIALS_FILE=os.devnull,
-        BOTO_CONFIG=os.devnull,
-        AWS_EC2_METADATA_DISABLED="true",
-    )
+    isolate()
     try:
         return run(args.bin, command, session(sys.stdin.buffer))
     except ImportError:
