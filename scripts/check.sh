@@ -82,6 +82,7 @@ if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
     fi
     python3 tests/s3_faults.py "$DRIFT_BIN"
     python3 tests/gateway_s3.py "$DRIFT_BIN"
+    DRIFT_BIN="$DRIFT_BIN" python3 -IB tests/test_collaborative_edits.py
     if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
         python3 store/s3_test.py "$DRIFT_BIN" --mount
     else
