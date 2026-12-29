@@ -39,11 +39,16 @@ priv const MAX_PAGE: u64 = 67_108_864
 priv const MAX_PACK: u64 = 16_777_216
 priv const FRAME: u64 = 131_072
 
-priv fn is_hex(s: str, length: u64) -> bool {
+// V1 digests (64 bytes) and nonces (32) both fill whole 16-byte vectors.
+// Check the exact byte count before any load, including for non-ASCII input.
+priv fn is_hex(s: str, length: u64) -> bool requires length % 16 == 0 {
     if s.len() != length { return false }
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    let at: u64 = 0
+    while at < length {
+        let v = std.simd.u8x16.load(s, at)
+        let valid = std.simd.u8x16.in_range(v, '0', '9') | std.simd.u8x16.in_range(v, 'a', 'f')
+        if !std.simd.boolx16.all(valid) { return false }
+        at += 16
     }
     true
 }

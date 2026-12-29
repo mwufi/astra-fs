@@ -1,0 +1,20 @@
+namespace drift.format
+
+test "v1 object IDs and commit nonces accept only exact-width lowercase ASCII hex" {
+    let data = std.bytes.Bytes.new()
+    data.resize(64, 'a')
+    for i in 0..64 {
+        for b in 0..128 {
+            data.set(i, b.to_u8())
+            let id = std.text.from_utf8_slice(data.view_of())?
+            assert is_hex(id, 64) == std.enc.is_lower_hex(id)
+            if i < 32 { assert is_hex(id[0..32], 32) == std.enc.is_lower_hex(id[0..32]) }
+        }
+        data.set(i, 'a')
+    }
+    assert !is_hex(std.text.repeat("é", 32), 64)
+    assert !is_hex(std.text.repeat("f", 63), 64)
+    assert !is_hex(std.text.repeat("0", 65), 64)
+    assert !is_hex(std.text.repeat("0", 31), 32)
+    assert !is_hex(std.text.repeat("f", 33), 32)
+}
