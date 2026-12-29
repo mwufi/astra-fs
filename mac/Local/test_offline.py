@@ -199,7 +199,7 @@ class Offline(unittest.TestCase):
         self.lab.invoke(self.lab.a)
         before = self.api.json("meter")
         sources = [HERE.parent / "App" / f"{name}.swift"
-                   for name in ("Helpers", "Offline", "Workspace", "WorkspaceAPI")]
+                   for name in ("Helpers", "Offline", "Workspace", "WorkspaceAPI", "R2Account", "FolderClient")]
         subprocess.run(
             ["xcrun", "swiftc", "-swift-version", "5", "-warnings-as-errors", "-parse-as-library",
              "-target", f"{platform.machine()}-apple-macosx14.0", *sources, HERE / "OfflineChecks.swift",

@@ -221,6 +221,10 @@ final class Companion: DriveConnection, @unchecked Sendable {
         Bundle.main.url(forResource: "local", withExtension: "py", subdirectory: "Workspace")
     }
 
+    static var r2: URL? {
+        Bundle.main.url(forResource: "r2", withExtension: "py", subdirectory: "Workspace")
+    }
+
     static var finder: URL? {
         let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/astra-finder")
         return FileManager.default.isExecutableFile(atPath: file.path) ? file : nil
@@ -264,7 +268,7 @@ final class Companion: DriveConnection, @unchecked Sendable {
     init(local: Bool) { self.local = local }
 
     func start(_ executable: URL, _ arguments: [String], token: String? = nil,
-               failure: String? = nil) async throws -> Data {
+               failure: String? = nil, configuration: Data? = nil) async throws -> Data {
         process.executableURL = executable
         process.arguments = arguments
         process.standardInput = input
@@ -273,6 +277,10 @@ final class Companion: DriveConnection, @unchecked Sendable {
         process.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin",
                                "TMPDIR": NSTemporaryDirectory(), "LANG": "en_US.UTF-8"]
         try process.run()
+        if let configuration {
+            // Keep stdin open for the lifetime of the local server.
+            try input.fileHandleForWriting.write(contentsOf: configuration)
+        }
         if let token {
             try input.fileHandleForWriting.write(contentsOf: Data((token + "\n").utf8))
             try input.fileHandleForWriting.close()
@@ -320,6 +328,24 @@ final class Companion: DriveConnection, @unchecked Sendable {
         let ready = try JSONDecoder().decode(Ready.self, from: data)
         let token = try Credentials.read(home.appendingPathComponent("access/agent.token"))
         return try SessionOrigin(address: "http://127.0.0.1:\(ready.port)", token: token)
+    }
+
+    func openR2(_ location: R2Location, secret: R2Secret, initialize: Bool,
+                home: URL? = nil) async throws -> SessionOrigin {
+        guard let script = Self.r2, let python = await Self.supportedPython() else {
+            throw AstraError("Install Astra FS with R2 support and Python 3.10+ with SQLite from python.org or Homebrew.")
+        }
+        self.python = python
+        let root = home ?? location.home
+        struct Ready: Decodable { let port: Int?; let error: String? }
+        let data = try await start(python, ["-ISB", script.path, "--home", root.path],
+                                   failure: "Couldn’t start R2. Check the network and reconnect without creating a new workspace.",
+                                   configuration: secret.request(location, initialize: initialize))
+        let reply = try JSONDecoder().decode(Ready.self, from: data)
+        if let problem = reply.error { throw AstraError(problem) }
+        guard let port = reply.port, (1...65535).contains(port) else { throw AstraError("Invalid R2 startup reply.") }
+        let token = try Credentials.read(root.appendingPathComponent("access/agent.token"))
+        return try SessionOrigin(address: "http://127.0.0.1:\(port)", token: token)
     }
 
     private static var sidebar: URL {

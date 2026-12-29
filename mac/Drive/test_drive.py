@@ -128,7 +128,7 @@ class Desktop(unittest.TestCase):
                     "xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-warnings-as-errors",
                     "-D", "ASTRA_DRIVE_LIFECYCLE_TEST",
                     app / "WorkspaceAPI.swift", app / "Helpers.swift", app / "Offline.swift",
-                    app / "Workspace.swift", HERE / "LifecycleChecks.swift", "-o", binary,
+                    app / "R2Account.swift", app / "FolderClient.swift", app / "Workspace.swift", HERE / "LifecycleChecks.swift", "-o", binary,
                 ],
                 check=True, timeout=180,
             )

@@ -198,6 +198,7 @@ class WorkspaceClient(unittest.TestCase):
                     f"{platform.machine()}-apple-macosx14.0",
                     ROOT / "mac/App/WorkspaceAPI.swift",
                     ROOT / "mac/App/Helpers.swift",
+                    ROOT / "mac/App/R2Account.swift",
                     ROOT / "mac/Tests/WorkspaceAPIChecks.swift",
                     "-o",
                     "checks",
