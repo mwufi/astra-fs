@@ -171,6 +171,9 @@ class FileSystem:
         root = self._directory(parent)
         check_name(name)
         name = name_key(name)
+        if new:
+            # NFC can expand a valid input past the gateway's component limit.
+            check_name(name)
         child = self.children[parent].get(name)
         if child is not None:
             return self._node(child).path
@@ -567,6 +570,12 @@ class FileSystem:
             self.system[dest] = self.system.pop(source)
             self._reload()
             return
+        if node.kind == "dir" and len(dest.encode()) > len(source.encode()):
+            # Check clean descendants and local sidecars as well as queued edits
+            # before asking the gateway to move any part of the tree.
+            for path in self.paths:
+                if path.startswith(source + "/"):
+                    self._check(dest + path[len(source):])
         ops = []
         if source in self.entries:
             if dest in self.entries:

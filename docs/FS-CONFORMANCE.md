@@ -34,9 +34,9 @@ The runner creates and cleans up a unique child per case. It never mounts or unm
 
 ## Test matrix
 
-The baseline below is for macOS, Python 3.12.8 and source `52441c9`. The direct run had **7 passes and 7 gaps**. All 14 cases passed against an ordinary native temporary directory. The direct and native targets also completed 1,000 randomized steps with seed `88071`. No Finder volume was involved.
+On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The truncate and path-validation fixes bring the direct run to **9 passes and 5 gaps**. All 14 cases passed against an ordinary native temporary directory. The direct and native targets also completed 1,000 randomized steps with seed `88071`. No Finder volume was involved.
 
-| Case | Required observation | Direct baseline |
+| Case | Required observation | Direct result |
 | --- | --- | --- |
 | `rename` | Fsync a temporary save, replace a published document across directories, preserve its mode, reopen, then replace another published file and rename to itself. | PASS |
 | `directories` | Replace an empty directory with a tree containing both dirty and new files. Preserve descendants through reopen and publication. | PASS |
@@ -45,25 +45,22 @@ The baseline below is for macOS, Python 3.12.8 and source `52441c9`. The direct 
 | `fsync` | Fsync two edits, recover both from the same journal before publishing and verify them with an empty journal afterwards. | PASS |
 | `open-move` | Read, edit, truncate and fsync the original handle after rename. The moved file reflects the changes. | PASS |
 | `open-replace`, `open-unlink` | A retained descriptor continues to access the old bytes. Writes through it leave the replacement or recreated name alone. | GAP × 2. The retained inode returns `ESTALE` on read. |
-| `negative-truncate` | Reject negative lengths on pending and published files with `EINVAL`. Preserve the original bytes and reserve `EFBIG` for lengths above the configured upload limit. | Fixed since baseline. The direct case requires both error codes. |
+| `negative-truncate` | Reject negative lengths on pending and published files with `EINVAL`. Preserve the original bytes and reserve `EFBIG` for lengths above the configured upload limit. | PASS |
 | `mtime` | Preserve an explicit modification time across fsync and reopen. | GAP. The clean file reverts to the publication time. |
 | `hardlink` | Share an inode and edits, decrement link count on unlink, and keep recreated names independent. | GAP. NFSv3 LINK returns 10004. |
 | `symlink` | Read the relative target, write through it, observe a dangling link after deletion and follow the recreated name. | GAP. NFSv3 SYMLINK and READLINK return 10004. |
-| `normalized-name` | A successfully created and synced name should remain addressable and publishable. | GAP. A queued file cannot publish after normalization. |
+| `normalized-name` | Validate component and descendant byte limits before accepting a create or rename. Preserve existing work across rejection, reopen and publication. | PASS against the drive's source and NFC byte limits. |
 | `random` | Compare names, types, modes, lengths, bytes, EOF and selected read ranges after every seeded operation and again from a fresh client. | PASS |
 
-### Reproduce an unpublishable edit
+### Regression boundaries
 
 ```sh
-python3 -IB tests/fs_conformance/run.py --case normalized-name --strict
+python3 -IB tests/fs_conformance/run.py --case normalized-name --case negative-truncate --strict
 ```
 
-1. Create a file named `"\u0958" * 43` and write four bytes. The spelling supplied to `create` is 129 UTF-8 bytes.
-2. Fsync, close and reopen the same journal. The bytes are readable by inode.
-3. The NFC spelling from `readdir` is 258 bytes. Passing that spelling to `lookup` returns `ENAMETOOLONG`.
-4. Forced publication returns HTTP 400 with `invalid relative path`. One edit remains pending.
+A file named `"\u0958" * 43` takes 129 UTF-8 bytes on input and 258 after NFC normalization. Native temporary files can preserve the shorter spelling. The drive stores the expanded spelling. Previously it could acknowledge the save, return an unusable name from `readdir` and leave the journal blocked by a gateway HTTP 400. The drive must reject an overlong component with `ENAMETOOLONG` before creating or moving a file or directory. An exactly 255-byte normalized component must survive publication.
 
-This can block publication of an accepted save. Successful round-trip is the native outcome. If the drive must enforce its 255-byte component limit, rejecting the expanded spelling at create time must leave the queue empty. The case reports that outcome separately from the blocked save.
+The direct case also builds a 4,091-byte relative file path by inode, avoiding the host's absolute path limit. A directory rename that expands the descendant to 4,096 bytes must leave the branch head, queued edits, names and bytes intact, whether the file is pending or published. A 4,095-byte result must survive publication. Path mode tests the native spelling round trip without imposing drive-specific limits.
 
 ## Replay and qualification
 

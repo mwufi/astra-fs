@@ -303,49 +303,77 @@ def links(t, symbolic):
 
 
 def normalized_name(t):
-    # U+0958 canonically decomposes into two three-byte code points even in NFC.
-    name = "\u0958" * 43
-    t.step = "create 129-byte name expanding to 258 bytes in NFC"
-    put(t.oracle, name, b"data")
-    with t.oracle.handle(name) as fd:
-        t.oracle.fsync(fd)
-        check(t.oracle.read(fd, 5, 0) == b"data", "native name lost data")
+    # Each U+0958 expands to two three-byte code points even in NFC.
+    long_name = "\u0958" * 43
     if not isinstance(t.target, Drive):
-        put(t.target, name, b"data")
-        t.do("fsync", name)
+        t.do("put", long_name, b"data")
+        t.do("fsync", long_name)
         return
-    import astra
 
     drive = t.target
-    try:
-        drive.create(name)
-    except OSError as exc:
-        if exc.errno == errno.ENAMETOOLONG:
-            drive.check_queue(0)
-            check(not drive.fs.readdir(1), "rejected name created an entry")
-            raise Gap("NFC name exceeds the drive limit, rejected at create") from exc
-        raise
-    with drive.handle(name) as ino:
-        check(drive.write(ino, b"data", 0) == 4, "short write")
-        drive.fsync(ino)
-    drive.restart()
-    [(listed, ino)] = drive.fs.readdir(1)
-    check(drive.read(ino, 5, 0) == b"data", "lost queued bytes")
-    try:
-        drive.lookup(listed)
-    except OSError as exc:
-        if exc.errno != errno.ENAMETOOLONG or listed != unicodedata.normalize("NFC", name):
-            raise
-        try:
-            drive.restart(publish=True)
-        except astra.Error as error:
-            if str(error) != 'gateway returned HTTP 400 "invalid relative path"':
-                raise
-            drive.check_queue(1)
-            raise Gap("accepted and fsynced name becomes unpublishable, lookup ENAMETOOLONG, "
-                      "gateway HTTP 400, one edit pending") from error
-        raise
+    t.do("put", "doc", b"data")
+    t.do("mkdir", "folder")
+    for pending in (1, 0):
+        fs = drive.fs
+        pin = fs.pin
+        for name in (long_name, "\u0958" * 42 + "abcd", "e\u0301" * 86):
+            t.step = f"reject overlong component with {pending} pending edits"
+            rejected(errno.ENAMETOOLONG, drive.create, name)
+            rejected(errno.ENAMETOOLONG, drive.mkdir, name)
+            rejected(errno.ENAMETOOLONG, drive.rename, "doc", name)
+            rejected(errno.ENAMETOOLONG, drive.rename, "folder", name)
+        drive.check_queue(pending)
+        check(fs.api.head("main") == pin, "rejected name changed the branch")
+        t.do("reopen")
+        t.do("publish")
+
+    t.step = "publish and rename an exactly 255-byte NFC component"
+    boundary = "\u0958" * 42 + "abc"
+    canonical = unicodedata.normalize("NFC", boundary)
+    check(len(canonical.encode()) == 255, "invalid component fixture")
+    put(t.oracle, canonical, b"edge")
+    put(drive, boundary, b"edge")
+    t.do("fsync", canonical)
     t.do("publish")
+    t.do("remove", canonical)
+    t.oracle.rename("doc", canonical)
+    drive.rename("doc", boundary)
+    t.do("publish")
+    descendant_limits(t)
+
+
+def descendant_limits(t):
+    # Exercise the drive's relative path limit independently of host PATH_MAX.
+    t.step = "build a 4091-byte relative path"
+    drive = t.target
+    drive.mkdir("r")
+    parent = "r"
+    for _ in range(15):
+        parent += "/" + "d" * 255
+        drive.mkdir(parent)
+    leaf = parent + "/" + "f" * 249
+    check(len(leaf.encode()) == 4091, "invalid path fixture")
+    put(drive, leaf, b"edge")
+    for pending in (1, 0):
+        t.step = f"reject 4096-byte descendant with {pending} pending edits"
+        fs = drive.fs
+        pin = fs.pin
+        before = snapshot(drive)
+        # U+0958 takes three bytes on input and six after normalization.
+        rejected(errno.ENAMETOOLONG, drive.rename, "r", "\u0958")
+        drive.check_queue(pending)
+        check(fs.api.head("main") == pin, "rejected move changed the branch")
+        compare(before, snapshot(drive))
+        drive.restart()
+        compare(before, snapshot(drive))
+        drive.restart(publish=True)
+        compare(before, snapshot(drive))
+
+    t.step = "rename to an exactly 4095-byte descendant"
+    drive.rename("r", "valid")
+    drive.restart(publish=True)
+    with drive.handle("valid" + leaf[1:]) as ino:
+        check(drive.read(ino, 5, 0) == b"edge", "boundary rename lost data")
 
 
 def randomized(t, seed, steps):
