@@ -30,6 +30,75 @@ def expect(ok, message):
         raise RuntimeError(message)
 
 
+PEER_STEPS = {
+    "a": ("create_request", "mac_answer", "rename_request", "marker_and_delete"),
+    "b": ("linux_request", "edit_scene", "done_and_answer", "remove_answer"),
+}
+
+
+def peer_report(role, output):
+    """Only retain known step names and bounded measurements from drive_peer."""
+    report = {"role": role, "success": False}
+    code, _, raw = output.partition(b"\n")
+    if not re.fullmatch(rb"[0-9]{1,3}", code) or int(code) > 255:
+        return report
+    report["exit_code"] = int(code)
+    if len(raw) > 4096:
+        return report
+    try:
+        row = json.loads(raw)
+    except (ValueError, RecursionError):
+        return report
+    if not isinstance(row, dict) or row.get("role") != role:
+        return report
+    labels = PEER_STEPS[role]
+    if row.get("failed_step") in ("start", *labels, "unmount"):
+        report["failed_step"] = row["failed_step"]
+    for name in ("retries", "offset", "pread_bytes", "pwrite_bytes"):
+        value = row.get(name)
+        if type(value) is int and 0 <= value <= 16 << 20:
+            report[name] = value
+    if type(row.get("mount_exit")) is int and -255 <= row["mount_exit"] <= 255:
+        report["mount_exit"] = row["mount_exit"]
+
+    def timing(value):
+        return type(value) in (int, float) and 0 <= value <= 460
+
+    if timing(row.get("elapsed_s")):
+        report["elapsed_s"] = row["elapsed_s"]
+    steps = row.get("steps")
+    if isinstance(steps, dict):
+        report["steps"] = {key: steps[key] for key in labels if timing(steps.get(key))}
+    pin = row.get("opened_commit")
+    if (code == b"0" and row.get("success") is True and "failed_step" not in row
+            and report.get("mount_exit") == 0 and isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin)):
+        report.update(success=True, opened_commit=pin)
+    return report
+
+
+def run_peer(lab, vm, role, private, url):
+    actor = {"a": "agent-a", "b": "worker"}[role]
+    # Lab.shell enables pipefail. Preserve the timeout/peer status even on a
+    # failed run, without sending raw stderr or an unbounded report to the log.
+    command = f"""
+        rc=0
+        data=$(ASTRA_TOKEN_FILE={private}/{actor}.token ASTRA_BRANCH=main ASTRA_URL={url} \\
+            timeout -k 15s 7m .venv/bin/python3 -IB scripts/drive_peer.py {role} 2>/dev/null \\
+            | head -c 4097) || rc=$?
+        printf '%s\\n%s' "$rc" "$data"
+    """
+    try:
+        output = lab.shell(vm, command, timeout=460)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        report = {"role": role, "success": False, "failed_step": "transport"}
+    else:
+        report = peer_report(role, output)
+    (lab.output / f"drive-peer-{role}.log").write_text(json.dumps(report, sort_keys=True) + "\n")
+    expect(report["success"], f"peer {role} failed at {report.get('failed_step', 'unknown')} "
+           f"(exit {report.get('exit_code', 'unavailable')}, retries {report.get('retries', 'unknown')})")
+    return report
+
+
 def wait_for(check, workers):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
@@ -174,6 +243,9 @@ def exercise(lab, guests, boat, stop_process):
             stack.callback(lab.cleanup, "ssh", vm,
                            f"rm -f {private}/*.token {private}/clients; "
                            f"rmdir {private}")
+        # Budget 12 minutes for the drives and 16 for the working folder.
+        # Stay inside the 30-minute grants and reserve the hard-stop grace.
+        gateway_deadline = min(time.monotonic() + 28 * 60, lab.deadline - 10)
         lab.shell(a, f"""
             auth() {{ python3 -IB scripts/astra_auth.py "$@" --expires-in 1800 \\
                 --auth-file {private}/clients --output-dir {private}; }}
@@ -188,13 +260,17 @@ def exercise(lab, guests, boat, stop_process):
             return data
 
         lab.shell(b, f"set -C; cat > {private}/worker.token", data=token("worker"))
+        lifetime = int(gateway_deadline - time.monotonic())
+        expect(lifetime > 0, "no time left for the live gateway")
         job = json.loads(lab.call(
-            "exec", "--detach", a, f"cd {lab.work} && umask 077 && exec timeout -k 10s 12m "
+            "exec", "--detach", a, f"cd {lab.work} && umask 077 && exec timeout -k 10s {lifetime}s "
             f".venv/bin/python3 -IB scripts/astra_gateway.py --bin {lab.work}/drift "
             f"--store live-objects --state live-staging --auth-file {private}/clients "
             f"--port {port} --init --trace >test-results/drives.json 2>test-results/drives.log",
         ))
-        expect(int(job["pid"]) > 1, "unexpected gateway process ID")
+        pid = str(job["pid"])
+        expect(re.fullmatch("[1-9][0-9]{0,8}", pid) and int(pid) > 1, "unexpected gateway process ID")
+        stack.callback(lab.cleanup, "exec", "--kill", pid, a)
         for vm in guests:
             log = stack.enter_context((lab.output / f"drives-{'a' if vm == a else 'b'}.tunnel").open("wb"))
             tunnel = subprocess.Popen([
@@ -212,21 +288,12 @@ def exercise(lab, guests, boat, stop_process):
             python3 -IB scripts/astra.py push seed Shared/scene.bin
         """, timeout=85, log="drives-seed.log")
 
-        def run_peer(vm, role, actor):
-            env = f"ASTRA_TOKEN_FILE={private}/{actor}.token ASTRA_BRANCH=main ASTRA_URL={url}"
-            report = json.loads(lab.result(
-                vm, f"{env} timeout -k 15s 7m .venv/bin/python3 -IB scripts/drive_peer.py {role}",
-                log=f"drive-peer-{role}.log", timeout=460,
-            ))
-            expect(report["success"] is True and report["role"] == role, "invalid peer result")
-            return report
-
         desktop = token("desktop").decode().strip()
         with mac_drive(url, desktop) as (fs, shared):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 workers = [
-                    pool.submit(run_peer, a, "a", "agent-a"),
-                    pool.submit(run_peer, b, "b", "worker"),
+                    pool.submit(run_peer, lab, a, "a", private, url),
+                    pool.submit(run_peer, lab, b, "b", private, url),
                 ]
                 request = shared / "request.txt"
                 scene = shared / "scene.bin"
