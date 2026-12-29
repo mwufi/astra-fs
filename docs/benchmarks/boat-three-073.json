@@ -1,0 +1,170 @@
+{
+  "revision": "b4013ba3243f9dc384cc42fc41ae9e6a3efd2865",
+  "archive_sha256": "8207af6f7443a40cabb23d42722c5ffe7dbe0bb9cabcf257830e261c2d0b09a4",
+  "passed": true,
+  "binary_sha256": "f6761130826313f615f532743f6dbf60f24488c8a1383a5d19e6e7ab57cc505e",
+  "peers": [
+    {
+      "peer": "a",
+      "base": "9dd8f516a2bd362d9d28b8423af7af8af42ad62b6691e64c63ecff10115e88d2",
+      "binary_sha256": "f6761130826313f615f532743f6dbf60f24488c8a1383a5d19e6e7ab57cc505e",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "afaadf072a05250804a6169223ed4c0580c26ae21f00ce0ad7a74b08bac92873",
+      "main": "396f8125c82c871d97f6d71d3e14faa1ef4992691f924353dfcba9c849d155c3",
+      "rescue": "1d259f8b470c4dba42c8f7fe4207d2c6bc35f5794f5a03e234281226bc24d3f1",
+      "integrated": "059f61775603808f5622553015103b30a363a3f4376a0d890d6cca44dd735047"
+    },
+    {
+      "peer": "b",
+      "base": "9dd8f516a2bd362d9d28b8423af7af8af42ad62b6691e64c63ecff10115e88d2",
+      "binary_sha256": "f6761130826313f615f532743f6dbf60f24488c8a1383a5d19e6e7ab57cc505e",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "afaadf072a05250804a6169223ed4c0580c26ae21f00ce0ad7a74b08bac92873",
+      "main": "396f8125c82c871d97f6d71d3e14faa1ef4992691f924353dfcba9c849d155c3",
+      "rescue": "1d259f8b470c4dba42c8f7fe4207d2c6bc35f5794f5a03e234281226bc24d3f1",
+      "integrated": "059f61775603808f5622553015103b30a363a3f4376a0d890d6cca44dd735047"
+    }
+  ],
+  "storage_check": {
+    "bytes_left": 132741,
+    "create_http": 200,
+    "duplicate_http": 412,
+    "loser_http": 412,
+    "missing_http": 404,
+    "objects_left": 10,
+    "ok": true,
+    "previous_ref_bytes": 64,
+    "put_http": {
+      "candidate_1": [
+        200
+      ],
+      "candidate_2": [
+        412
+      ],
+      "create": [
+        200
+      ],
+      "duplicate": [
+        412
+      ],
+      "immutable_puts": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "stale": [
+        412
+      ]
+    },
+    "range_bytes": 8,
+    "range_http": 206,
+    "run": "astra-check-fe3f5e6dc3cab34821a063ef28c24e66",
+    "stale_http": 412,
+    "step": "complete",
+    "winner_http": 200,
+    "winners": 1
+  },
+  "selfhost": {
+    "source": "dc055664e10a40e1f10fcb820a8da6c3f868de812a67fbbe75b4b79677c2ceb2",
+    "candidate": "6f4732f4419b4fba178c57ceee5f2de3c21a56510fdeae47947d27c95194257d",
+    "published": "040dea1124e43b59d38bdac5ace6cc24ef791336d29a10ffb76858ecdb007f03"
+  },
+  "live_mounts": {
+    "linux": [
+      {
+        "role": "a",
+        "success": true,
+        "exit_code": 0,
+        "retries": 42,
+        "mount_exit": 0,
+        "elapsed_s": 12.265,
+        "steps": {
+          "create_request": 0.144,
+          "mac_answer": 8.576,
+          "rename_request": 8.593,
+          "marker_and_delete": 12.229
+        },
+        "opened_commit": "fb8869a8b75562fb76dd89b1c290a07272f3c6e1d75e1b4f11502a9fa556b12f"
+      },
+      {
+        "role": "b",
+        "success": true,
+        "exit_code": 0,
+        "retries": 39,
+        "offset": 16777088,
+        "pread_bytes": 10,
+        "pwrite_bytes": 10,
+        "mount_exit": 0,
+        "elapsed_s": 11.987,
+        "steps": {
+          "linux_request": 1.711,
+          "edit_scene": 2.069,
+          "done_and_answer": 10.61,
+          "remove_answer": 11.55
+        },
+        "opened_commit": "9955b0c632fe8b736b4ac9f2d322b10e6fc7332a5910f3dad3a2b04d8be76d15"
+      }
+    ],
+    "mac": {
+      "commit": "2729928c23d8dd74584051b88617de82f709a448915a1ab9a89afe688d15618f",
+      "pending": 0,
+      "conflicts": 0,
+      "retained": 0,
+      "writable": true,
+      "publications": 1,
+      "received": 262160
+    },
+    "meter": {
+      "file_bytes": 262240,
+      "patch_bytes": 10,
+      "patch_pack_gets": 1,
+      "patch_pack_puts": 1,
+      "patch_read_bytes": 131072,
+      "patch_write_bytes": 131072,
+      "patches": 1,
+      "ranges": 13,
+      "upload_bytes": 16777243,
+      "whole_files": 0
+    },
+    "working_folder": {
+      "first": "bd6b2f9913487488bcb1782f4b52867c9ff577f32014bc94c3d78f424c39de0e",
+      "final": "6d3a7ed0c52f500713d00e135f90a4c97c461c7f60739572f56dfd3ed42b93d7",
+      "save_to_commit_ms": 1338,
+      "deferred_bytes": 33554433,
+      "file_bytes": 72,
+      "both_directions": true,
+      "relaunched": true
+    },
+    "history_verified": true,
+    "asset_bytes": 16777216,
+    "restart": {
+      "commit": "ee630ae94273bcbb8428d6703918865ea1fc488a2d2d7dc91f02fc6232767466",
+      "dirty_pages": 40,
+      "initial_read_bytes": 0,
+      "after_restart": {
+        "patches": 1,
+        "patch_bytes": 40,
+        "upload_bytes": 40,
+        "file_bytes": 0,
+        "whole_files": 0,
+        "patch_read_bytes": 5242880,
+        "patch_write_bytes": 131072,
+        "patch_pack_gets": 1,
+        "patch_pack_puts": 1
+      },
+      "expected_sha256": "c9fe53c45ae30b59e98c784623d5d576b72f1963e1bc3dc4957c4fdb5f56ef69",
+      "verified_sha256": "c9fe53c45ae30b59e98c784623d5d576b72f1963e1bc3dc4957c4fdb5f56ef69"
+    }
+  },
+  "source_tree_sha1": "e628ebb9575331be16ccbcf4c43dbcac0b1fa673",
+  "configuration": "Two disposable Linux Boat guests, one Mac loopback NFS mount, FUSE 3 and private tunnel to synthetic S3-compatible storage. Extended and live-mount checks enabled.",
+  "cli": "python3 -IB scripts/boat-lab.py --new 2 --extended --live-mounts --revision b4013ba3243f9dc384cc42fc41ae9e6a3efd2865"
+}
