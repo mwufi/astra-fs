@@ -1,6 +1,10 @@
 """Profile Git status on the synthetic labs_monorepo fixture through Linux FUSE.
 
 DRIFT_BIN="$PWD/drift" python3 -IB tests/bench_linux_git.py --trials 3 [--profile]
+Add --modes snapshot preload to compare the same pin with and without warmup.
+First rows include mount_ms (launch to ready) and first_total_ms (mount + status).
+The existing ms and traffic counters cover only Git status. Index setup and
+profile markers are outside both timings.
 """
 
 import argparse
@@ -17,6 +21,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import labs_monorepo as lab
+
+DEFAULT_MODES = ("live", "readonly", "uncached", "snapshot")
+PINNED = ("uncached", "snapshot", "preload")
 
 
 def daemon(mode, output, trace, args):
@@ -80,27 +87,32 @@ def daemon(mode, output, trace, args):
 
 
 @contextlib.contextmanager
-def instrumented(gateway, mode, output, trace):
+def instrumented(gateway, mode, output, trace, pin):
     popen = subprocess.Popen
-    pin = gateway.lab.api.head("shots")
+    options = dict(readonly=mode != "live")
+    if mode in PINNED:
+        # The mount fixture checks the ready message against this exact commit.
+        options["pin"] = lab.live.astra.commit(pin)
 
     def launch(cmd, **kwargs):
         if len(cmd) > 2 and cmd[2] == ROOT / "scripts/astra_mount.py":
             cmd = [*cmd[:2], Path(__file__).resolve(), "daemon", mode, output,
                    str(int(trace)), *cmd[3:]]
-            if mode in ("snapshot", "uncached"):
-                cmd += ["--pin", pin]
+            if mode == "preload":
+                cmd.append("--preload-small")
         return popen(cmd, **kwargs)
 
     with contextlib.ExitStack() as stack:
         with patch.object(subprocess, "Popen", launch):
-            point = stack.enter_context(gateway.kernel(readonly=mode != "live"))
-        yield point
+            start = time.perf_counter_ns()
+            point = stack.enter_context(gateway.kernel(**options))
+            mount_ns = time.perf_counter_ns() - start
+        yield point, mount_ns
 
 
-def profile(gateway, env, meta, mode, trace):
+def profile(gateway, env, meta, mode, trace, pin):
     output = gateway.root / (mode + ".jsonl")
-    with instrumented(gateway, mode, output, trace) as point:
+    with instrumented(gateway, mode, output, trace, pin) as (point, mount_ns):
         work = point / "work"
         lab.git(env, work, "read-tree", "HEAD", meta=meta)
 
@@ -120,6 +132,9 @@ def profile(gateway, env, meta, mode, trace):
             traffic = {k: after.get(k, 0) - before.get(k, 0) for k in lab.COUNTERS}
             row = dict(mode=mode, step=step, ms=round(elapsed / 1e6, 2),
                        daemon_cpu_ms=round((current["cpu"] - previous["cpu"]) / 1e6, 2), **traffic)
+            if step == "first":
+                row.update(mount_ms=round(mount_ns / 1e6, 2),
+                           first_total_ms=round((mount_ns + elapsed) / 1e6, 2))
             if trace:
                 calls = current["calls"]
                 lab.check(calls.pop("http_files", 0) == traffic["ranges"], "HTTP count mismatch")
@@ -143,17 +158,18 @@ def trial(modes, trace):
         lab.git(env, work, "add", "-A", meta=meta)
         lab.git(env, work, "commit", "-qm", "Synthetic package fixture", meta=meta)
         lab.drift(env, root, "push", source, "-b", "shots", "--base", gateway.lab.main)
+        pin = gateway.lab.api.head("shots")
         for mode in modes:
             (meta / "index").unlink()
-            yield from profile(gateway, env, meta, mode, trace)
+            yield from profile(gateway, env, meta, mode, trace, pin)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["daemon"]:
         sys.exit(daemon(*sys.argv[2:4], sys.argv[4] == "1", sys.argv[5:]))
     parser = argparse.ArgumentParser(description=__doc__)
-    options = ("live", "readonly", "uncached", "snapshot")
-    parser.add_argument("--modes", choices=options, nargs="+", default=options)
+    parser.add_argument("--modes", choices=(*DEFAULT_MODES, "preload"), nargs="+",
+                        default=DEFAULT_MODES)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--profile", action="store_true", help="trace FUSE and HTTP calls")
     args = parser.parse_args()
