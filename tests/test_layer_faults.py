@@ -1,12 +1,8 @@
-"""Independent v1 range-layer checks against a disposable base.
+"""Independent v1 session and ALOG/02 checks against a disposable base.
 
 Run python3 -IB tests/test_layer_faults.py --bin /path/to/astra-layer [--strict].
-Discovery also accepts ASTRA_LAYER_BIN. The fault probes deliberately violate
-base and WAL immutability. Only exact known symptoms from 385994e + ec4941d
-are reported as skips. Strict mode fails on those too.
-
-The v1 log alone cannot distinguish a rollback to an intact batch boundary
-from an earlier clean stop. The truncation test separates that case from tears.
+Discovery also accepts ASTRA_LAYER_BIN. Strict mode requires a binary. All
+observed failures are regressions, including live base and WAL replacement.
 """
 
 import argparse
@@ -25,9 +21,9 @@ from threading import Barrier
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.getenv("ASTRA_LAYER_BIN") or os.getenv("LAYER_BIN")
-STRICT = False
 MAX_IO = 4 << 20
 MAX_OFFSET = (1 << 64) - 1
+EMPTY_LOG = b"ALOG/02\n" + bytes(32)
 
 
 def frame(op, ident=0, start=0, size=0):
@@ -72,15 +68,12 @@ class Faults(unittest.TestCase):
     def open(self, readonly=False):
         return self.client(self.binary, self.root, readonly=readonly)
 
-    def raw(self, data, *, readonly=False, reject=False):
+    def raw(self, data, *, readonly=False, exits=(0,)):
         cmd = [self.binary, self.root]
         if readonly:
             cmd.append("--read-only")
         run = subprocess.run(cmd, input=data, capture_output=True, env={}, timeout=10)
-        if reject:
-            self.assertGreater(run.returncode, 0, (run.returncode, run.stderr[:200]))
-        else:
-            self.assertEqual(run.returncode, 0, run.stderr[:200])
+        self.assertIn(run.returncode, exits, run.stderr[:200])
         return run.stdout
 
     def verify(self, session, model):
@@ -124,6 +117,60 @@ class Faults(unittest.TestCase):
         for ident, body in source.items():
             self.assertEqual((self.base / str(ident)).read_bytes(), body)
 
+    def test_sparse_64mib_and_2gib_writer_and_observer(self):
+        small, large = 64 << 20, 2 << 30
+        width = 16 << 10
+        sizes = {1: small, 2: large}
+        rng = random.Random(0x640002)
+        # Only materialize three windows. Two share page numbers across files,
+        # one crosses 64 MiB and the last ends exactly at the signed 32-bit limit.
+        original = {(i, start): rng.randbytes(width) for i, start in
+                    ((1, small - width), (2, small - width // 2), (2, large - width))}
+        for ident, size in sizes.items():
+            with (self.base / str(ident)).open("wb") as stream:
+                stream.truncate(size)
+                for (i, start), body in original.items():
+                    if i == ident:
+                        stream.seek(start)
+                        stream.write(body)
+
+        def verify(session, expected):
+            for i, size in sizes.items():
+                self.assertEqual(session.size(i), size)
+                self.assertEqual(session.read(i, size, 1), b"")
+                self.assertEqual(session.read(i, size - 31, 99), expected[i, size - width][-31:])
+                self.assertEqual(session.read(i, size - width - 4096, 4096), bytes(4096))
+            for (i, start), body in expected.items():
+                self.assertEqual(session.read(i, start, width), body, (i, start))
+
+        model = original.copy()
+        with self.open() as writer:
+            for _ in range(2):
+                previous = model.copy()
+                with self.open(True) as pinned:
+                    verify(pinned, previous)
+                    for (i, start), body in previous.items():
+                        changed = bytearray(body)
+                        for pos, n in ((4096, 4096), (8190, 9), (8190, 9), (4095, 7), (width - 3, 3)):
+                            data = rng.randbytes(n)
+                            self.assertEqual(writer.write(i, start + pos, data), n)
+                            changed[pos:pos + n] = data
+                            self.assertEqual(writer.read(i, start + pos, n), data)
+                        model[i, start] = bytes(changed)
+                    verify(writer, model)
+                    with self.open(True) as before:
+                        verify(before, previous)
+                    writer.sync()
+                    verify(pinned, previous)
+                    with self.open(True) as after:
+                        verify(after, model)
+        with self.open() as resumed:
+            verify(resumed, model)
+        for (i, start), body in original.items():
+            with (self.base / str(i)).open("rb") as stream:
+                stream.seek(start)
+                self.assertEqual(stream.read(width), body)
+
     def test_largest_frame_and_rejected_ranges(self):
         data = bytes(range(256)) * (MAX_IO // 256)
         self.seed({1: bytes(MAX_IO)})
@@ -159,7 +206,7 @@ class Faults(unittest.TestCase):
         self.seed({1: bytes(size), 2: bytes(size)})
         with self.open() as writer, ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(writer.size(1), size)
-            self.assertEqual(self.raw(READ + STOP, reject=True), b"")
+            self.assertEqual(self.raw(READ + STOP, exits=(1,)), b"")
             for version in range(1, 9):
                 old = bytes([version - 1]) * size
                 new = bytes([version]) * size
@@ -194,7 +241,7 @@ class Faults(unittest.TestCase):
         previous = self.wal.read_bytes()
         for tail in (READ[:1], READ[:-1], frame(b"WRIT", 2, 0, 5), frame(b"WRIT", 2, 0, 5) + b"1234"):
             with self.subTest(tail=tail):
-                self.assertEqual(self.raw(pending + tail, reject=True), ACK)
+                self.assertEqual(self.raw(pending + tail, exits=(1,)), ACK)
                 self.assertEqual(self.wal.read_bytes(), previous)
         self.assertEqual(self.raw(READ + STOP, readonly=True), reply(b"Xbcdef") + ACK)
 
@@ -204,10 +251,16 @@ class Faults(unittest.TestCase):
                frame(b"WRIT", 1, MAX_OFFSET, 1) + b"x", frame(b"WRIT", 1000001, 0, len(STOP)) + STOP]
         self.assertEqual(self.raw(b"".join(bad) + READ + STOP),
                          INVALID * len(bad) + reply(b"abcdef") + ACK)
-        self.assertEqual(self.raw(frame(b"WRIT", 1, 0, MAX_IO + 1) + STOP), INVALID)
+        oversize = frame(b"WRIT", 1, 0, MAX_IO + 1)
+        # Reject the write but consume the entire announced body before framing again.
+        body = STOP + bytes(MAX_IO + 1 - len(STOP))
+        self.assertEqual(self.raw(oversize + body + READ + STOP), INVALID + reply(b"abcdef") + ACK)
+        # Across v2 builds EOF while discarding rejected bytes exits 0 or 1.
+        # The embedded STOP must never execute, and no success may follow EINVAL.
+        self.assertEqual(self.raw(oversize + STOP, exits=(0, 1)), INVALID)
         self.assertEqual(self.raw(frame(b"WRIT", 1, 0, 4) + b"STOP" + READ + STOP, readonly=True),
                          reply(status=errno.EROFS) + reply(b"abcdef") + ACK)
-        self.assertEqual(self.wal.read_bytes(), b"ALOG/01\n")
+        self.assertEqual(self.wal.read_bytes(), EMPTY_LOG)
 
     def test_partial_corrupt_and_duplicated_batches_are_never_repaired(self):
         with self.open() as writer:
@@ -217,7 +270,9 @@ class Faults(unittest.TestCase):
             writer.write(1, 2, b"next")
             writer.write(2, 0, b"second")
         good = self.wal.read_bytes()
-        for offset in (0, 1, 7, 9, cut - 1, cut + 1, cut + 63, cut + 64 + 48, len(good) - 1):
+        # Include loss of an entire final batch. The retained tip must reject
+        # even an otherwise valid earlier chain.
+        for offset in (0, 1, 7, 9, 39, 40, cut - 1, cut, cut + 1, cut + 63, cut + 64 + 48, len(good) - 1):
             with self.subTest(truncated_at=offset):
                 self.refuse(good[:offset])
         for offset in (0, 8, cut - 1, cut + 8, cut + 32, cut + 64, cut + 64 + 48, len(good) - 1):
@@ -226,46 +281,41 @@ class Faults(unittest.TestCase):
                 damaged[offset] ^= 1
                 self.refuse(damaged)
         self.refuse(good + good[cut:])
-        # A complete earlier prefix is itself a valid log without an external watermark.
-        self.wal.write_bytes(good[:cut])
+        self.wal.write_bytes(good)
         with self.open(True) as reader:
-            self.verify(reader, {1: b"aXcdef", 2: b"012345"})
+            self.verify(reader, {1: b"aXnext", 2: b"second"})
 
     def refuse(self, image):
         self.wal.write_bytes(image)
         for observer in (True, False):
-            self.assertEqual(self.raw(READ + STOP, readonly=observer, reject=True), b"")
+            self.assertEqual(self.raw(READ + STOP, readonly=observer, exits=(1,)), b"")
             self.assertEqual(self.wal.read_bytes(), image)
+
+    def refused_sync(self, writer, image):
+        with self.assertRaises(OSError) as error:
+            writer.sync()
+        self.assertEqual(error.exception.errno, errno.EIO)
+        with self.assertRaises(OSError) as closed:
+            writer.sync()
+        self.assertEqual(closed.exception.errno, errno.EBADF)
+        self.assertEqual(self.wal.read_bytes(), image)
 
     def test_changed_tail_refuses_sync_and_never_retries(self):
         with self.open() as writer:
             writer.write(1, 1, b"X")
             with self.wal.open("ab") as stream:
                 stream.write(b"?")
-            damaged = self.wal.read_bytes()
-            with self.assertRaises(OSError) as error:
-                writer.sync()
-            self.assertEqual(error.exception.errno, errno.EIO)
-            with self.assertRaises(OSError) as closed:
-                writer.sync()
-            self.assertEqual(closed.exception.errno, errno.EBADF)
-        self.assertEqual(self.wal.read_bytes(), damaged)
+            self.refused_sync(writer, self.wal.read_bytes())
 
     def test_startup_refuses_linked_wal(self):
-        image = b"ALOG/01\n"
         target = self.root / "other"
-        target.write_bytes(image)
+        target.write_bytes(EMPTY_LOG)
         for link in (os.link, os.symlink):
             link(target, self.wal)
             for observer in (True, False):
-                self.assertEqual(self.raw(READ + STOP, readonly=observer, reject=True), b"")
-            self.assertEqual(target.read_bytes(), image)
+                self.assertEqual(self.raw(READ + STOP, readonly=observer, exits=(1,)), b"")
+            self.assertEqual(target.read_bytes(), EMPTY_LOG)
             self.wal.unlink()
-
-    def gap(self, reason):
-        if STRICT:
-            self.fail(reason)
-        self.skipTest("reproduced gap: " + reason)
 
     def replace_file(self, path, body):
         other = self.root / "replacement"
@@ -278,7 +328,7 @@ class Faults(unittest.TestCase):
         stable = self.wal.read_bytes()
         self.replace_file(self.base / "1", b"UVWXYZ")
         for observer in (True, False):
-            self.assertEqual(self.raw(READ + STOP, readonly=observer, reject=True), b"")
+            self.assertEqual(self.raw(READ + STOP, readonly=observer, exits=(1,)), b"")
         self.assertEqual(self.wal.read_bytes(), stable)
 
     def check_live_read(self, session):
@@ -287,8 +337,6 @@ class Faults(unittest.TestCase):
         except OSError as exc:
             self.assertIn(exc.errno, (errno.EIO, errno.ESTALE))
             return
-        if body == b"UXWXYZ":
-            self.gap("overlay X was spliced into a different base inode (UXWXYZ)")
         self.assertEqual(body, b"aXcdef")
 
     def test_writer_rejects_mixed_base_read(self):
@@ -314,6 +362,24 @@ class Faults(unittest.TestCase):
             self.base.symlink_to("other", target_is_directory=True)
             self.check_live_read(writer)
 
+    def test_stat_and_hot_read_use_the_same_base(self):
+        with self.open() as writer:
+            writer.write(1, 4, b"XX")
+            writer.sync()
+            with self.open(True) as reader:
+                self.assertEqual(reader.read(1, 4, 2), b"XX")
+                self.replace_file(self.base / "1", b"a")
+                for name, session in (("writer", writer), ("observer", reader)):
+                    with self.subTest(role=name):
+                        try:
+                            size = session.size(1)
+                        except OSError as exc:
+                            self.assertIn(exc.errno, (errno.EIO, errno.ESTALE))
+                            continue
+                        # STAT may retain the old size. It cannot expose the
+                        # replacement's EOF while READ serves the original edit.
+                        self.assertEqual((size, session.read(1, 4, 2)), (6, b"XX"))
+
     def test_one_replaced_base_cannot_poison_synced_peer(self):
         with self.open() as writer:
             writer.write(2, 0, b"good")
@@ -321,63 +387,32 @@ class Faults(unittest.TestCase):
             stable = self.wal.read_bytes()
             writer.write(1, 1, b"X")
             self.replace_file(self.base / "1", b"UVWXYZ")
-            try:
-                writer.sync()
-            except OSError as exc:
-                self.assertIn(exc.errno, (errno.EIO, errno.ESTALE))
-                self.assertEqual(self.wal.read_bytes(), stable)
-        try:
-            with self.open(True) as reader:
-                self.assertEqual(reader.read(2, 0, 6), b"good45")
-        except OSError as exc:
-            self.assertIn(exc.errno, (errno.EIO, errno.EPIPE))
-            current = self.wal.read_bytes()
-            if current.startswith(stable) and len(current) > len(stable):
-                self.assertEqual(self.raw(READ + STOP, readonly=True, reject=True), b"")
-                self.gap("SYNC acknowledged an unreplayable batch and blocked the earlier good inode")
-            raise
+            self.refused_sync(writer, stable)
+        with self.open(True) as reader:
+            self.assertEqual(reader.read(2, 0, 6), b"good45")
 
     def test_sync_cannot_succeed_on_an_unlinked_wal(self):
         with self.open() as writer:
             writer.write(1, 1, b"X")
             old = self.wal.read_bytes()
             self.replace_file(self.wal, old)
-            try:
-                writer.sync()
-            except OSError as exc:
-                self.assertIn(exc.errno, (errno.EIO, errno.ESTALE))
-                self.assertEqual(self.wal.read_bytes(), old)
-                return
+            self.refused_sync(writer, old)
         with self.open(True) as reader:
-            seen = reader.read(1, 0, 6)
-            if seen == b"abcdef" and self.wal.read_bytes() == old:
-                self.gap("SYNC and STOP succeeded on a detached WAL but fresh READ lost X")
-            self.assertEqual(seen, b"aXcdef")
+            self.verify(reader, self.original)
 
     def test_in_place_damage_before_sync(self):
         with self.open() as writer:
             writer.write(1, 1, b"X")
             writer.sync()
+            writer.write(2, 0, b"new")
             with self.wal.open("r+b", buffering=0) as stream:
                 stream.seek(-33, os.SEEK_END)  # Last payload byte before the 32-byte seal.
                 self.assertEqual(stream.read(1), b"X")
                 stream.seek(-1, os.SEEK_CUR)
                 stream.write(b"Y")
                 os.fsync(stream.fileno())
-            damaged = self.wal.read_bytes()
-            try:
-                writer.write(2, 0, b"new")
-                writer.sync()
-            except OSError as exc:
-                self.assertIn(exc.errno, (errno.EIO, errno.ESTALE))
-                self.assertEqual(self.wal.read_bytes(), damaged)
-                return
-        current = self.wal.read_bytes()
-        if current.startswith(damaged) and len(current) > len(damaged):
-            self.assertEqual(self.raw(READ + STOP, readonly=True, reject=True), b"")
-            self.gap("SYNC appended to an in-place damaged batch and fresh replay failed")
-        with self.open(True) as reader:
-            self.verify(reader, {1: b"aXcdef", 2: b"new345"})
+            self.refused_sync(writer, self.wal.read_bytes())
+        self.assertEqual(self.raw(READ + STOP, readonly=True, exits=(1,)), b"")
 
 
 if __name__ == "__main__":
@@ -387,5 +422,5 @@ if __name__ == "__main__":
     args, remaining = parser.parse_known_args()
     if args.strict and not args.bin:
         parser.error("strict layer tests require --bin or ASTRA_LAYER_BIN")
-    BINARY, STRICT = args.bin, args.strict
+    BINARY = args.bin
     unittest.main(argv=[sys.argv[0], *remaining], verbosity=2)
