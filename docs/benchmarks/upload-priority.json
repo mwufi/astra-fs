@@ -1,0 +1,183 @@
+{
+  "candidate_revision": "ff8bcaa",
+  "engine": "native Blood via loopback gateway",
+  "editor": "ordinary APFS files",
+  "render_bytes": 34603008,
+  "project_bytes": 4096,
+  "trials_per_condition": 3,
+  "source_delta": "Sync.publish changed lexical order to one-upload-block files first",
+  "conditions": {
+    "closed_0ms": {
+      "lexical": {
+        "peer_visible_ms": [
+          311.5,
+          351.66,
+          300.62
+        ],
+        "commits": [
+          [
+            "render",
+            "project"
+          ],
+          [
+            "render",
+            "project"
+          ],
+          [
+            "render",
+            "project"
+          ]
+        ],
+        "median_peer_ms": 311.5
+      },
+      "small_first": {
+        "peer_visible_ms": [
+          79.77,
+          69.57,
+          76.58
+        ],
+        "commits": [
+          [
+            "project",
+            "render"
+          ],
+          [
+            "project",
+            "render"
+          ],
+          [
+            "project",
+            "render"
+          ]
+        ],
+        "median_peer_ms": 76.58
+      }
+    },
+    "closed_50ms": {
+      "lexical": {
+        "peer_visible_ms": [
+          557.45,
+          588.8,
+          615.33
+        ],
+        "commits": [
+          [
+            "render",
+            "project"
+          ],
+          [
+            "render",
+            "project"
+          ],
+          [
+            "render",
+            "project"
+          ]
+        ],
+        "median_peer_ms": 588.8
+      },
+      "small_first": {
+        "peer_visible_ms": [
+          77.94,
+          77.03,
+          77.45
+        ],
+        "commits": [
+          [
+            "project",
+            "render"
+          ],
+          [
+            "project",
+            "render"
+          ],
+          [
+            "project",
+            "render"
+          ]
+        ],
+        "median_peer_ms": 77.45
+      }
+    },
+    "open_50ms": {
+      "lexical": {
+        "peer_visible_ms": [
+          576.32,
+          614.64,
+          602.25
+        ],
+        "commits": [
+          [
+            "render",
+            "project"
+          ],
+          [
+            "render",
+            "project"
+          ],
+          [
+            "render",
+            "project"
+          ]
+        ],
+        "median_peer_ms": 602.25
+      },
+      "small_first": {
+        "peer_visible_ms": [
+          77.08,
+          123.23,
+          81.07
+        ],
+        "commits": [
+          [
+            "project",
+            "render"
+          ],
+          [
+            "project",
+            "render"
+          ],
+          [
+            "project",
+            "render"
+          ]
+        ],
+        "median_peer_ms": 81.07
+      }
+    },
+    "changing_50ms": {
+      "lexical": {
+        "peer_visible_ms": [
+          null,
+          null,
+          null
+        ],
+        "commits": [
+          [],
+          [],
+          []
+        ],
+        "median_peer_ms": null
+      },
+      "small_first": {
+        "peer_visible_ms": [
+          134.02,
+          114.34,
+          107.63
+        ],
+        "commits": [
+          [
+            "project"
+          ],
+          [
+            "project"
+          ],
+          [
+            "project"
+          ]
+        ],
+        "median_peer_ms": 114.34
+      }
+    }
+  }
+}

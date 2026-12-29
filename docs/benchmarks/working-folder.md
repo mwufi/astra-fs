@@ -47,7 +47,7 @@ The desktop test made five groups of three rapid atomic replacements under a sub
 
 ## Publishing a small edit beside a render
 
-The [upload-order harness](../../tests/bench_sync_upload_order.py) put a 4 KiB project edit and a 33 MiB render in the same sync pass. The render's name sorted first. It used the native Blood gateway on loopback. Each condition ran three fresh trials with the render named first and three with the project named first. The table shows the median for the render-first cases, measured from the start of the pass until an independent client read the project edit.
+The [upload-order harness](../../tests/bench_sync_upload_order.py) put a 4 KiB project edit and a 33 MiB render in the same sync pass. The [trial values](upload-priority.json) record all three peer-visible times per condition. The render's name sorted first. It used the native Blood gateway on loopback. Each condition ran three fresh trials with the render named first and three with the project named first. The table shows the median for the render-first cases, measured from the start of the pass until an independent client read the project edit.
 
 | Render state | Original path order | Small files first |
 | --- | ---: | ---: |
