@@ -224,14 +224,12 @@ class GatewayTest(unittest.TestCase):
             {"op": "mkdir", "path": "dir/file/sub"},
             {"op": "mkdir", "path": "link/new"},
             {"op": "delete", "path": "link/file"},
-            {"op": "delete", "path": "link"},
             {"op": "delete", "path": "dir"},
             {"op": "delete", "path": "missing"},
             {"op": "chmod", "path": "link", "mode": 0o777},
             {"op": "rename", "path": "dir", "to": "dir/sub"},
             {"op": "rename", "path": "dir/file", "to": "dir"},
             {"op": "rename", "path": "dir/file", "to": "link/new"},
-            {"op": "rename", "path": "link", "to": "new"},
         ):
             with self.subTest(op=op):
                 batch = self.batch(
@@ -242,6 +240,51 @@ class GatewayTest(unittest.TestCase):
                 )
                 self.request("POST", "/v1/apply", batch, status=409)
                 self.assertEqual(before, self.json("GET", "/v1/tree"))
+
+    def test_apply_package_links_move_and_remove_only_the_link(self):
+        self.credentials("add", "--name", "sync", "--branch", "main", "--subtree", "pkg",
+                         "--output-dir", str(self.tokens))
+        mkdir = lambda name: {"op": "mkdir", "path": name}
+        alias = {"op": "symlink", "path": "pkg/.bin/tool", "target": "../src/cli.js"}
+        base = self.json("POST", "/v1/apply", self.batch(
+            self.base, mkdir("pkg"), mkdir("pkg/src"), mkdir("pkg/.bin"), alias
+        ), actor="sync")["commit"]
+        old = self.json("GET", "/v1/tree")
+        self.assertEqual(next(e for e in old["entries"] if e["kind"] == "link")["target"], alias["target"])
+        for op, actor, status in (
+            ({"op": "rename", "path": "pkg/.bin/tool", "to": "escape"}, "agent", 409),
+            ({"op": "rename", "path": "pkg/.bin/tool", "to": "pkg/escape"}, "sync", 403),
+            ({"op": "symlink", "path": "pkg/escape", "target": "../outside"}, "sync", 403),
+            ({"op": "symlink", "path": "pkg", "target": "other"}, "sync", 409),
+            (alias, "agent", 409),
+        ):
+            self.request("POST", "/v1/apply", self.batch(base, op), actor=actor, status=status)
+            self.assertEqual(self.json("GET", "/v1/tree"), old)
+        moved = self.json("POST", "/v1/apply", self.batch(base,
+            {"op": "rename", "path": "pkg/.bin/tool", "to": "pkg/.bin/app"}
+        ), actor="sync")["commit"]
+        self.json("POST", "/v1/apply", self.batch(moved,
+            {"op": "delete", "path": "pkg/.bin/app"}
+        ), actor="sync")
+        self.assertEqual({e["path"] for e in self.json("GET", "/v1/tree")["entries"]},
+                         {"pkg", "pkg/src", "pkg/.bin"})
+        self.assertEqual(self.json("GET", "/v1/tree?ref=" + base), old)
+
+    def test_apply_links_rechecked_on_directory_move(self):
+        self.credentials("add", "--name", "scope", "--branch", "main", "--subtree", "pkg",
+                         "--output-dir", str(self.tokens))
+        self.request("POST", "/v1/apply", self.batch(self.base,
+            {"op": "symlink", "path": "pkg", "target": "outside"}
+        ), actor="scope", status=403)
+        base = self.json("POST", "/v1/apply", self.batch(self.base,
+            {"op": "mkdir", "path": "pkg"}, {"op": "mkdir", "path": "pkg/a"},
+            {"op": "mkdir", "path": "pkg/a/b"},
+            {"op": "symlink", "path": "pkg/a/b/alias", "target": "../../other"},
+        ), actor="scope")["commit"]
+        for name, actor, status in [("pkg/b", "scope", 403), ("b", "agent", 409)]:
+            move = {"op": "rename", "path": "pkg/a/b", "to": name}
+            self.request("POST", "/v1/apply", self.batch(base, move), actor=actor, status=status)
+            self.assertEqual(self.json("GET", "/v1/head")["commit"], base)
 
     def test_apply_rejects_malformed_and_local_source_fields(self):
         mkdir = {"op": "mkdir", "path": "safe"}
@@ -267,7 +310,12 @@ class GatewayTest(unittest.TestCase):
             {"op": "delete"},
             {"op": "chmod", "path": "a"},
             {"op": "put", "path": "a", "source": "data"},
-            {"op": "symlink", "path": "a", "target": "safe"},
+            {"op": "symlink", "path": "a", "target": "../escape"},
+            {"op": "symlink", "path": "a", "target": "/etc/hosts"},
+            {"op": "symlink", "path": "a", "target": "name/../exit"},
+            {"op": "symlink", "path": "a", "target": "a" * 4096},
+            {"op": "symlink", "path": "a", "target": []},
+            {"op": "symlink", "path": "a"},
             {"op": "rename", "path": "a", "to": "../b"},
             {"op": "delete", "path": "a", "mode": 0},
             mkdir | {"source": "data"},

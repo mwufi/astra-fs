@@ -45,6 +45,30 @@ def local_name(path):
     return any(name in FINDER or name.startswith("._") for name in path.split("/"))
 
 
+def validate_link(path, target, scope=None):
+    # READLINK lets the kernel continue path resolution. Never return a host
+    # path, or a target that climbs above its mounted root or write grant.
+    if not isinstance(target, str) or not target or "\0" in target or target.startswith("/"):
+        fail(errno.EINVAL)
+    if len(target.encode()) > 4095:
+        fail(errno.ENAMETOOLONG)
+    if scope:
+        if not path.startswith(scope + "/"):
+            fail(errno.EACCES)
+        path = path[len(scope) + 1:]
+    depth = path.count("/")
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not depth:
+                fail(errno.EACCES if scope else errno.EINVAL)
+            depth -= 1
+        else:
+            # A named component might be a symlink. Never cancel it with '..'.
+            depth = 0
+
+
 def changed_part(offset, data, previous):
     """Trim unchanged page edges without another remote read or a byte-by-byte scan."""
     if previous is None or not data:
@@ -210,8 +234,10 @@ class FileSystem:
         now = time.time_ns()
         for item in tree["entries"]:
             path = item["path"]
-            if item["kind"] == "link" or local_name(path):
+            if local_name(path):
                 continue
+            if item["kind"] == "link":
+                validate_link(path, item.get("target"))
             if item["kind"] == "file":
                 astra.commit(item["content_id"])
             entries[path] = item
@@ -301,8 +327,11 @@ class FileSystem:
             else:
                 obj = entries[path]
                 kind, mode, mtime = obj["kind"], obj["mode"], obj["mtime"]
-                size = obj.get("size", 4096)
+                size = len(obj["target"].encode()) if kind == "link" else obj.get("size", 4096)
                 old = prior.get(path)
+                if (old and old.kind == kind == "link"
+                        and self.entries[old.path]["target"] != obj["target"]):
+                    old = None
                 # A recovered save may already have been replaced by a later
                 # peer commit. Reuse the writer's inode only for its own bytes.
                 if old and old.edit and (old.edit.key in dirty or old.edit.key not in accepted):
@@ -362,10 +391,29 @@ class FileSystem:
         return [(self.nodes[child].path.rpartition("/")[2], child) for child in self.children[ino].values()]
 
     @operation
+    def readlink(self, ino):
+        node = self._node(ino)
+        if node.kind != "link":
+            fail(errno.EINVAL)
+        return self.entries[node.path]["target"]
+
+    @operation
+    def symlink(self, parent, name, target):
+        path = self._child(parent, name, new=True)
+        self._check(path)
+        if path in self.paths:
+            fail(errno.EEXIST)
+        if local_name(path):
+            fail(errno.EACCES)
+        validate_link(path, target, self.scope)
+        self._load(self._apply([{"op": "symlink", "path": path, "target": target}]))
+        return self.paths[path]
+
+    @operation
     def read(self, ino, offset, count):
         node = self._node(ino)
         if node.kind != "file":
-            fail(errno.EISDIR)
+            fail(errno.EISDIR if node.kind == "dir" else errno.EINVAL)
         if offset < 0 or not 0 <= count <= 1 << 20:
             fail(errno.EINVAL)
         if offset >= node.size or count == 0:
@@ -379,7 +427,7 @@ class FileSystem:
     def _edit(self, node):
         self._check(node.path)
         if node.kind != "file":
-            fail(errno.EISDIR)
+            fail(errno.EISDIR if node.kind == "dir" else errno.EINVAL)
         if node.edit:
             return node.edit
         content = self.entries[node.path]["content_id"]
@@ -404,7 +452,7 @@ class FileSystem:
         node = self._node(ino)
         self._check(node.path)
         if node.kind != "file":
-            fail(errno.EISDIR)
+            fail(errno.EISDIR if node.kind == "dir" else errno.EINVAL)
         if offset < 0 or len(data) > 1 << 20:
             fail(errno.EINVAL)
         if not data:
@@ -452,8 +500,8 @@ class FileSystem:
             if directory or exclusive:
                 fail(errno.EEXIST)
             node = self._node(self.paths[path])
-            if node.kind == "dir":
-                fail(errno.EISDIR)
+            if node.kind != "file":
+                fail(errno.EISDIR if node.kind == "dir" else errno.EEXIST)
             return node.ino
         if local_name(path):
             # Finder sidecars live only in this mount and never enter history.
@@ -480,6 +528,8 @@ class FileSystem:
         self._check(node.path)
         if not node.path:
             fail(errno.EPERM)
+        if node.kind == "link":
+            fail(errno.ENOTSUP)
         if size is not None:
             if node.kind == "dir":
                 fail(errno.EISDIR)
@@ -559,9 +609,19 @@ class FileSystem:
         self._check_move_or_remove(dest)
         node = self._node(self.paths[source])
         target = self.nodes.get(self.paths.get(dest))
+        if node.kind == "link":
+            validate_link(dest, self.entries[source]["target"], self.scope)
+        if node.kind == "dir":
+            for path, entry in self.entries.items():
+                if entry["kind"] == "link" and path.startswith(source + "/"):
+                    validate_link(dest + path[len(source):], entry["target"], self.scope)
         if target:
-            if node.kind != target.kind:
+            if (node.kind == "dir") != (target.kind == "dir"):
                 fail(errno.ENOTDIR if node.kind == "dir" else errno.EISDIR)
+            if target.kind == "link" and source not in self.entries:
+                # A new file's deferred upload must never follow a link or
+                # remove it before the replacement has been published.
+                fail(errno.ENOTSUP)
             if target.kind == "dir" and self.children[target.ino]:
                 fail(errno.ENOTEMPTY)
         if local_name(source) or local_name(dest):

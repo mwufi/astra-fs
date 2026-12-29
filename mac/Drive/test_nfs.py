@@ -76,6 +76,9 @@ class MemoryFS:
         self.attrs[parent]["mtime"] = time.time_ns()
         return ino
 
+    def readlink(self, ino):
+        raise OSError(errno.EINVAL, "Not a link")
+
     def rename(self, parent, name, to_parent, to_name):
         ino = self.children[parent].pop(name)
         self.children[to_parent][to_name] = ino
@@ -192,7 +195,9 @@ class ProtocolTests(unittest.TestCase):
         for name in (b"\xff", b"", b"../file", b".", b"..", b"a\x00b"):
             self.call(12, self.root + _opaque(name), status=22)
         self.call(12, self.root + _opaque(b"x" * 256), status=63)
-        for proc in (5, 10, 11, 15):
+        self.call(5, self.file, status=22)
+        self.assertEqual(self.rpc(10, self.file), _u(0, 0, 0, 4))
+        for proc in (11, 15):
             self.call(proc, self.file, status=10004)
         self.assertFalse(self.fs.writes)
         self.assertEqual(self.fs.readdir(1), [(MOVIE, 2)])

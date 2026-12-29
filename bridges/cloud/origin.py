@@ -26,7 +26,7 @@ from pathlib import Path
 
 from bridges.mount import Engine, Snapshot, revision_id
 from reference.driftfs.cache import Corrupt, digest
-from reference.driftfs.layout import FRAME, MAX_PAGE, Packer, check_path, encode, key
+from reference.driftfs.layout import FRAME, MAX_PAGE, Packer, check_path, check_target, encode, key
 from reference.driftfs.repo import Repo
 from reference.driftfs.store import Conflict, LocalStore, Missing
 from store.s3_bridge import execute
@@ -133,6 +133,25 @@ class Upload:
         return self.message + "\n\nAstra-Upload: " + upload_id
 
 
+def link_target(path, target, scope=None, *, moved=False):
+    """Check a stored target lexically, without opening anything on the host."""
+    try:
+        check_target(target, path)
+        if len(target.encode()) > 4095:
+            raise ValueError
+    except (ValueError, UnicodeError):
+        raise Error(409 if moved else 400, "unsafe link target at this path") from None
+    if scope:
+        # A link at the grant root would redirect the entire subtree. Count
+        # parent hops from the grant so a move cannot point into a sibling.
+        try:
+            if not path.startswith(scope + "/"):
+                raise ValueError
+            check_target(target, path[len(scope) + 1 :])
+        except ValueError:
+            raise Error(403, "link target outside write grant") from None
+
+
 @dataclass(frozen=True)
 class NamespaceEdit:
     branch: str
@@ -151,6 +170,7 @@ class NamespaceEdit:
         for op in spec.ops:
             if not isinstance(op, dict) or op.get("op") not in (
                 "mkdir",
+                "symlink",
                 "chmod",
                 "rename",
                 "delete",
@@ -158,6 +178,9 @@ class NamespaceEdit:
                 raise Error(400, "unknown namespace operation")
             keys = {"op", "path"}
             file_path(op.get("path"))
+            if op["op"] == "symlink":
+                keys.add("target")
+                link_target(op["path"], op.get("target"))
             if op["op"] == "rename":
                 keys.add("to")
                 file_path(op.get("to"))
@@ -169,7 +192,7 @@ class NamespaceEdit:
                 raise Error(400, "unexpected operation fields")
         return spec
 
-    def plan(self, base):
+    def plan(self, base, scope=None):
         """Preflight Blood's ordered edits and build the equivalent reference tree."""
         # A validated tree has a directory at each ancestor. Never resolve links or
         # modify a row in the shared pinned snapshot, even for an aborted batch.
@@ -186,15 +209,21 @@ class NamespaceEdit:
         for op in self.ops:
             action, path = op["op"], op["path"]
             row = entries.get(path)
-            if action == "mkdir":
+            if action in ("mkdir", "symlink"):
                 if row is not None:
                     raise Error(409, "path already exists")
                 touch_parent(path)
-                entries[path] = {"kind": "dir", "mode": op.get("mode", 0o755), "mtime": now}
+                if action == "symlink":
+                    link_target(path, op["target"], scope)
+                    entries[path] = {"kind": "link", "mode": 0o777, "mtime": now, "target": op["target"]}
+                else:
+                    entries[path] = {"kind": "dir", "mode": op.get("mode", 0o755), "mtime": now}
                 continue
-            if not row or row["kind"] not in ("dir", "file"):
-                raise Error(409, "expected an existing file or directory")
+            if not row or row["kind"] not in ("dir", "file", "link"):
+                raise Error(409, "expected an existing path")
             if action == "chmod":
+                if row["kind"] == "link":
+                    raise Error(409, "cannot change link permissions")
                 entries[path] = dict(row, mode=op["mode"])
                 continue
             touch_parent(path)
@@ -207,7 +236,11 @@ class NamespaceEdit:
                 if row["kind"] == "dir":
                     for child in [name for name in entries if name.startswith(prefix)]:
                         new_path = file_path(target + child[len(path) :])
+                        if entries[child]["kind"] == "link":
+                            link_target(new_path, entries[child]["target"], scope, moved=True)
                         entries[new_path] = entries.pop(child)
+                elif row["kind"] == "link":
+                    link_target(target, row["target"], scope, moved=True)
                 entries[target] = row
             elif row["kind"] == "dir" and any(name.startswith(prefix) for name in entries):
                 raise Error(409, "directory is not empty")
@@ -600,6 +633,7 @@ class Origin:
                     "path": path,
                     **{k: info[k] for k in ("kind", "mode", "mtime", "size") if k in info},
                     **({"content_id": content_id(info)} if info["kind"] == "file" else {}),
+                    **({"target": info["target"]} if info["kind"] == "link" else {}),
                 }
                 for path, info in view.entries.items()
                 if path
@@ -707,7 +741,7 @@ class Origin:
             if self.repo.head(spec.branch)[0] != spec.base:
                 raise Conflict()
             with self.view(spec.base) as view:
-                entries = spec.plan(view.entries)
+                entries = spec.plan(view.entries, actor.subtree)
             if self.engine:
                 with tempfile.TemporaryDirectory(prefix="astra-apply-") as private:
                     return self._native_apply(spec, spec.ops, spec.message, Path(private))

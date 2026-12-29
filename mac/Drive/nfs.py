@@ -193,7 +193,7 @@ class _Protocol:
         directory = attr["kind"] == "dir"
         return (
             _u(
-                2 if directory else 1,
+                2 if directory else 5 if attr["kind"] == "link" else 1,
                 self._mode(attr),
                 2 if directory else 1,
                 os.geteuid(),
@@ -320,6 +320,10 @@ class _Protocol:
             requested = args.u()
             args.done()
             return self._access(ino, requested)
+        if proc == 5:  # READLINK
+            args.done()
+            target = self.fs.readlink(ino)
+            return self._post(ino) + _opaque(target.encode("utf-8"))
         if proc == 6:  # READ
             pos, count = args.q(), min(args.u(), _READ)
             args.done()
@@ -346,6 +350,19 @@ class _Protocol:
             return self._wcc(ino) + _u(n, 2) + self.verifier
         if proc in (8, 9):  # CREATE or MKDIR
             return self._create(ino, args, proc == 9)
+        if proc == 10:  # SYMLINK
+            name = args.name()
+            attrs = args.attributes()
+            raw = args.opaque(4095)
+            args.done()
+            if attrs["size"] is not None:
+                raise _Status(22)
+            try:
+                target = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                raise _Status(22) from None
+            child = self.fs.symlink(ino, name, target)
+            return _u(1) + _opaque(self.handle(child)) + self._post(child) + self._wcc(ino)
         if proc in (12, 13):  # REMOVE or RMDIR
             name = args.name()
             args.done()
@@ -372,7 +389,7 @@ class _Protocol:
                 self._post(ino, self.fs.getattr(ino))
                 + _u(_READ, _READ, 4096, _WRITE, _WRITE, 4096, 16384)
                 + _q(_MAX_SIZE)
-                + _u(0, 1, 0x18)
+                + _u(0, 1, 0x1A)
             )
         if proc == 20:  # PATHCONF
             args.done()
@@ -383,7 +400,7 @@ class _Protocol:
             args.done()
             self.fs.fsync(ino)
             return self._wcc(ino) + self.verifier
-        raise _Status(10004)  # No links, devices, pipes or special nodes.
+        raise _Status(10004)  # No hard links, devices, pipes or special nodes.
 
     def _mount(self, proc, args):
         if proc not in (1, 3):
