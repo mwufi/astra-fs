@@ -74,9 +74,16 @@ def lab(home, args, modes):
 
         def run(engine, *argv, receipt=False):
             nonlocal live
-            check(receipt and engine.store == STORE and argv[:-1] == (
+            check(engine.store == STORE, "unexpected worker store")
+            # The prototype only understands this fixed v1 fixture. Choose the
+            # ordinary CLI before handing off any bytes, never on worker error.
+            if not receipt or len(argv) != 10 or argv[:-1] != (
                 "patch", "--base", argv[2], "-b", "main", "-m", "snapshot", "--", "image"
-            ), "unexpected worker command")
+            ):
+                return cli(engine, *argv, receipt=receipt)
+            with open(argv[-1], "rb") as src:
+                if src.read(8) != b"PATCH/1\n":
+                    return cli(engine, *argv, receipt=receipt)
             mode = next(dispatch)
             if mode == "cli":
                 return cli(engine, *argv, receipt=receipt)
