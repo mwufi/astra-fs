@@ -26,7 +26,7 @@ from pathlib import Path
 
 from bridges.mount import Engine, Snapshot, revision_id
 from reference.driftfs.cache import Corrupt, digest
-from reference.driftfs.layout import FRAME, Packer, check_path, encode, key
+from reference.driftfs.layout import FRAME, MAX_PAGE, Packer, check_path, encode, key
 from reference.driftfs.repo import Repo
 from reference.driftfs.store import Conflict, LocalStore, Missing
 from store.s3_bridge import execute
@@ -35,6 +35,9 @@ ID = re.compile("[a-f0-9]{64}")
 BRANCH = re.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 PATCH_MAX = 4 << 20
 PATCH_READ_MAX = 64 << 20
+# Each promoted frame adds under 100 bytes to the decoded v1 index. Allow
+# up to 1 GiB of frame locators per file before reverting to whole chunks.
+PATCH_FRAME_LIMIT = (1 << 30) // FRAME
 
 
 def content_id(entry):
@@ -269,35 +272,76 @@ class Patch:
         if not self.parts and self.keep == self.size == entry["size"]:
             raise Error(400, "empty patch")
         ends = [offset + len(data) for offset, data in self.parts]
-        chunks, edits = [], []
-        start = touched = 0
-        for loc in entry["chunks"]:
-            if start >= self.keep:
-                break
-            end = min(start + loc[1], self.keep)
+        chunks, edits, splits = [], [], []
+        budget = _frame_budget(entry)
+
+        def span(start, n, regrow):
+            end = start + n if regrow else min(start + n, self.keep)
             # Consolidate tiny appends so repeated writes don't add a locator per byte.
             if end == self.keep and end - start < FRAME:
                 end = self.size
             first = bisect_right(ends, start)
-            if (
-                end > self.keep
-                or end < start + loc[1]
-                or (first < len(self.parts) and self.parts[first][0] < end)
+            if end > self.keep or end < start + n or (
+                first < len(self.parts) and self.parts[first][0] < end
             ):
-                touched += loc[1]
-                if touched > PATCH_READ_MAX:
-                    raise Error(413, "patch touches too many source bytes")
-                edits.append((len(chunks), start, end, first))
+                return (start, end, first)
+            return None
+
+        start = touched = 0
+        for loc in entry["chunks"]:
+            if start >= self.keep:
+                break
+            _, n, pack, off, total, frames = loc
+            # If the zero-filled suffix ends at this same chunk boundary,
+            # verify it frame by frame too. Identical regrowth can reuse it.
+            regrow = self.keep < self.size == start + n
+            edit = span(start, n, regrow)
+            if edit is None:
+                chunks.append(loc)
+                start += n
+                continue
+            # Charge the original chunks, irrespective of the cheaper physical plan.
+            touched += n
+            if touched > PATCH_READ_MAX:
+                raise Error(413, "patch touches too many source bytes")
+            if n == total and loc[0] != pack:
+                raise Corrupt("inconsistent whole-pack locator")
+
+            # v1 has no hash of an arbitrary run of untouched frames. Each
+            # retained frame can stand alone using the pinned digest and offset.
+            if frames and len(frames) <= budget:
+                pieces = []
+                for j, h in enumerate(frames):
+                    pos = start + j * FRAME
+                    if pos >= self.keep and not regrow:
+                        break
+                    size = min(FRAME, n - j * FRAME)
+                    unit = [h, size, pack, off + j * FRAME, total, []]
+                    pieces.append((unit, span(pos, size, regrow)))
+                # Keep a single locator and verify both levels on dense edits.
+                if len(pieces) < len(frames) or any(part is None for _, part in pieces):
+                    begin = len(chunks)
+                    for unit, part in pieces:
+                        if part is not None:
+                            edits.append((len(chunks), *part))
+                        chunks.append(unit)
+                    budget -= len(pieces)
+                    if len(pieces) == len(frames):
+                        splits.append((begin, len(chunks), loc))
+                    last_edit = pieces[-1][1]
+                    start = last_edit[1] if last_edit else min(start + n, self.keep)
+                    continue
+            edits.append((len(chunks), *edit))
             chunks.append(loc)
-            start = end
+            start = edit[1]
         if start < self.size:
             edits.append((len(chunks), start, self.size, bisect_right(ends, start)))
             chunks.append(None)
-        return chunks, edits, touched
+        return chunks, edits, splits
 
     def rewrite(self, repo, entry):
-        chunks, edits, touched = self.plan(entry)
-        gets = puts = written = 0
+        chunks, edits, splits = self.plan(entry)
+        gets = puts = read = written = 0
 
         def submit(name, data):
             nonlocal written, puts
@@ -308,47 +352,95 @@ class Patch:
         # Unchanged locators come from a verified pinned index. Only deduplicate
         # fresh writes against this request, never against unverified parent data.
         packer = Packer({}, submit)
-        for index, start, end, first in edits:
-            data = bytearray(end - start)
-            loc = chunks[index]
-            original = _read_chunk(repo, loc) if loc is not None else None
-            if original is not None:
+        changed = set()
+        for run in _runs(chunks, edits):
+            first_index = run[0][0]
+            raw = memoryview(b"")
+            if chunks[first_index] is not None:
+                raw = _read_run(repo, chunks[first_index : first_index + len(run)])
                 gets += 1
-                kept = min(self.keep, end) - start
-                data[:kept] = memoryview(original)[:kept]
-            for offset, payload in self.parts[first:]:
-                if offset >= end:
-                    break
-                lo, hi = max(start, offset), min(end, offset + len(payload))
-                data[lo - start : hi - start] = memoryview(payload)[lo - offset : hi - offset]
-            unchanged = original == data
-            del original
-            if not unchanged:
-                chunks[index] = packer.add(data)
+                read += len(raw)
+            cursor = 0
+            for index, start, end, first in run:
+                loc = chunks[index]
+                size = loc[1] if loc else 0
+                original = raw[cursor : cursor + size]
+                cursor += size
+                kept = max(0, min(self.keep, end) - start)
+                data = bytearray(end - start)
+                data[:kept] = original[:kept]
+                for offset, payload in self.parts[first:]:
+                    if offset >= end:
+                        break
+                    lo, hi = max(start, offset), min(end, offset + len(payload))
+                    data[lo - start : hi - start] = memoryview(payload)[lo - offset : hi - offset]
+                if original != data:
+                    changed.add(index)
+                    chunks[index] = packer.add(data)
         packer.flush()
-        changed = dict(entry, chunks=chunks, size=self.size, mtime=time.time_ns())
+        # A byte-identical edit must preserve the old chunk sequence/content_id,
+        # even when a different chunk in the same request really did change.
+        for begin, end, loc in reversed(splits):
+            if changed.isdisjoint(range(begin, end)):
+                chunks[begin:end] = [loc]
+        result = dict(entry, chunks=chunks, size=self.size, mtime=time.time_ns())
         # Count only this patch's pack operations. A process-wide delta would
         # also pick up concurrent range reads and unrelated uploads.
-        return changed, {
-            "patch_read_bytes": touched,
+        return result, {
+            "patch_read_bytes": read,
             "patch_write_bytes": written,
             "patch_pack_gets": gets,
             "patch_pack_puts": puts,
         }
 
 
-def _read_chunk(repo, loc):
-    """Read the exact source span at the origin, bypassing potentially warm readers."""
-    chunk, size, pack, offset, _, frames = loc
+def _frame_budget(entry):
+    """Limit fragmentation across patches and leave space on the v1 page."""
+    locs = entry["chunks"]
+    slots = PATCH_FRAME_LIMIT - sum(loc[1] <= FRAME for loc in locs)
+    # At most 166 bytes per locator plus 67 per frame hash. Reserve room
+    # for a path (including JSON escapes), attributes and a new 4 MiB suffix.
+    used = 166 * len(locs) + 67 * sum(len(loc[5]) for loc in locs)
+    return min(slots, (MAX_PAGE - used - (64 << 10)) // 100)
+
+
+def _runs(chunks, edits):
+    """Read physically adjacent edits in one request, never bridging gaps."""
+    run = []
+    for edit in edits:
+        i = edit[0]
+        if run:
+            prev, loc = chunks[run[-1][0]], chunks[i]
+            if (
+                i != run[-1][0] + 1
+                or loc is None
+                or loc[2] != prev[2]
+                or loc[3] != prev[3] + prev[1]
+            ):
+                yield run
+                run = []
+        run.append(edit)
+    if run:
+        yield run
+
+
+def _read_run(repo, locs):
+    """Bypass caches and authenticate every source unit, even on full overwrite."""
+    _, _, pack, offset, total, _ = locs[0]
+    size = sum(loc[1] for loc in locs)
     try:
-        raw = repo.io.get(key("packs", pack), offset, size)
-    except Missing:
-        raise Corrupt("missing patch input") from None
-    if len(raw) != size or digest(raw) != chunk:
-        raise Corrupt("invalid patch input")
-    for i, expected in enumerate(frames):
-        if digest(memoryview(raw)[i * FRAME : (i + 1) * FRAME]) != expected:
-            raise Corrupt("invalid patch frame")
+        raw = memoryview(repo.io.get(key("packs", pack), offset, size))
+    except (Missing, EOFError):
+        raise Corrupt("missing or short patch input") from None
+    if len(raw) != size:
+        raise Corrupt("invalid patch input length")
+    for chunk, n, _, pos, length, frames in locs:
+        block = raw[pos - offset : pos - offset + n]
+        if length != total or digest(block) != chunk:
+            raise Corrupt("invalid patch input")
+        for i, expected in enumerate(frames):
+            if digest(block[i * FRAME : (i + 1) * FRAME]) != expected:
+                raise Corrupt("invalid patch frame")
     return raw
 
 

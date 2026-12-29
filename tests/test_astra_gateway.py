@@ -368,18 +368,24 @@ class GatewayTest(unittest.TestCase):
             self.request("POST", "/v1/patch", spec, status=409)
             reads = [c.args[1:] for c in get.call_args_list if c.args[0].startswith("packs/")]
             writes = [len(c.args[1]) for c in put.call_args_list if c.args[0].startswith("packs/")]
-        self.assertEqual(reads, [(0, chunk)])
-        self.assertEqual(writes, [chunk])
+        self.assertEqual(reads, [(0, FRAME)])
+        self.assertEqual(writes, [FRAME])
         self.assertEqual(reply.keys(), {"commit"})
         pin = reply["commit"]
         new = repo.snapshot(pin).entry("file")
         self.assertEqual((new["size"], new["mode"]), (size, 0o640))
         self.assertGreater(new["mtime"], 1)
-        self.assertEqual(len(new["chunks"]), 128)
-        self.assertEqual([i for i, c in enumerate(new["chunks"]) if c != loc], [103])
+        self.assertEqual(new["chunks"][:103], [loc] * 103)
+        self.assertEqual(new["chunks"][-24:], [loc] * 24)
+        frames = new["chunks"][103:-24]
+        self.assertEqual(len(frames), chunk // FRAME)
+        self.assertEqual(frames[0][1], FRAME)
+        self.assertNotEqual(frames[0][2], loc[2])
+        for j, frame in enumerate(frames[1:], 1):
+            self.assertEqual(frame, [loc[5][j], FRAME, loc[2], j * FRAME, chunk, []])
         meter = self.json("GET", "/v1/meter")
         self.assertEqual((meter["patches"], meter["upload_bytes"], meter["patch_bytes"]), (1, 6, 6))
-        self.assertEqual((meter["patch_read_bytes"], meter["patch_write_bytes"]), (chunk, chunk))
+        self.assertEqual((meter["patch_read_bytes"], meter["patch_write_bytes"]), (FRAME, FRAME))
         self.assertEqual((meter["patch_pack_gets"], meter["patch_pack_puts"]),
                          (len(reads), len(writes)))
         self.assertEqual(meter["file_bytes"], 0)

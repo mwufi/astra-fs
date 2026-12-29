@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import threading
 from bisect import bisect_right
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -39,8 +38,6 @@ class Snapshot:
         self.ids = [check_id(h) for _, h in commit["pages"]]
         if not self.starts or self.starts[0] != "" or sorted(set(self.starts)) != self.starts:
             raise Corrupt("invalid page index")
-        self.misses = {}
-        self.lock = threading.Lock()
 
     def _page(self, i, *, verify=False):
         load = self.repo.origin if verify else self.repo.blob
@@ -73,13 +70,20 @@ class Snapshot:
         cache = self.repo.cache
         data = cache.peek(pack)
         if data is not None:
+            if len(data) != total:
+                raise Corrupt("bad pack length")
             return self._slice(data, off, n, chunk_id, lo, hi)
         data = cache.peek(chunk_id)
         if data is not None:
+            if len(data) != n:
+                raise Corrupt("bad chunk length")
             return data[lo:hi]
 
         def extent(h, start, count):
-            return cache.get(h, lambda: self.repo.io.get(key("packs", pack), start, count))
+            block = cache.get(h, lambda: self.repo.io.get(key("packs", pack), start, count))
+            if len(block) != count:
+                raise Corrupt("bad extent length")
+            return block
 
         if frames and hi - lo < n // 2:
             # Sparse reads verify the smallest aligned region(s) they touch.
@@ -90,23 +94,67 @@ class Snapshot:
                 pieces.append(frame[max(0, lo - start) : hi - start])
             return b"".join(pieces)
 
-        if n <= FRAME and n < total:
-            # Repeated cold misses in one pack suggest a tree walk.
-            with self.lock:
-                self.misses[pack] = count = self.misses.get(pack, 0) + 1
-            if count >= 3:
-                data = self.repo.blob("packs", pack)
-                return self._slice(data, off, n, chunk_id, lo, hi)
+        # A history of misses says nothing about the next request's coverage.
         return extent(chunk_id, off, n)[lo:hi]
 
     @staticmethod
     def _slice(data, off, n, chunk_id, lo, hi):
-        # A verified pack authenticates every byte. Verify its locator on
-        # complete chunk reads too, without rehashing MiBs per small pread.
+        # Check small locators even on partial reads from a verified pack.
+        # Avoid rehashing MiBs on every small pread of a framed chunk.
         view = memoryview(data)[off : off + n]
-        if len(view) != n or (lo == 0 and hi == n and digest(view) != chunk_id):
+        if len(view) != n or ((n <= FRAME or (lo == 0 and hi == n)) and digest(view) != chunk_id):
             raise Corrupt("bad chunk locator")
         return bytes(view[lo:hi])
+
+    def _blocks(self, locs):
+        """Sorted locators in one pack. Join adjacent cold spans without reading gaps."""
+        cache = self.repo.cache
+        pack = locs[0][2]
+        total = locs[0][4]
+        if any(loc[4] != total for loc in locs):
+            raise Corrupt("inconsistent pack length")
+        data = cache.peek(pack)
+        if data is not None:
+            if len(data) != total:
+                raise Corrupt("bad pack length")
+            for sha, n, _, off, _, _ in locs:
+                yield self._slice(data, off, n, sha, 0, n)
+            return
+        i = 0
+        while i < len(locs):
+            h, n, _, start, _, _ = locs[i]
+            hit = cache.peek(h)
+            if hit is not None:
+                if len(hit) != n:
+                    raise Corrupt("bad chunk length")
+                yield hit
+                i += 1
+                continue
+            end = start + n
+            j = i + 1
+            while j < len(locs):
+                other, size, _, pos, _, _ = locs[j]
+                # A cached frame inside an uncached parent doesn't split its range.
+                if pos > end or (pos + size > end and cache.peek(other) is not None):
+                    break
+                end = max(end, pos + size)
+                j += 1
+            if j == i + 1:
+                yield self._piece((locs[i], 0, n))
+            else:
+                raw = self.repo.io.get(key("packs", pack), start, end - start)
+                if len(raw) != end - start:
+                    raise Corrupt("short pack range")
+                for sha, size, _, pos, _, _ in locs[i:j]:
+                    block = self._slice(raw, pos - start, size, sha, 0, size)
+                    yield cache.get(sha, lambda block=block: block)
+            i = j
+
+    def _run(self, pieces):
+        if len(pieces) == 1:
+            return self._piece(pieces[0])
+        blocks = self._blocks([loc for loc, _, _ in pieces])
+        return b"".join(block[lo:hi] for block, (_, lo, hi) in zip(blocks, pieces, strict=True))
 
     def stream(self, path, offset=0, length=None):
         if offset < 0 or (length is not None and length < 0):
@@ -117,19 +165,27 @@ class Snapshot:
         end = entry["size"] if length is None else min(offset + length, entry["size"])
         if offset >= end:
             return
-        pieces = []
+        runs = []
         begin = 0
         for loc in entry["chunks"]:
             n = loc[1]
             if begin + n > offset:
-                pieces.append((loc, max(0, offset - begin), min(n, end - begin)))
+                # A sequential read of a patched chunk need not issue a GET
+                # per frame. Keep framed locators on the sparse path above.
+                prev = runs[-1][-1][0] if runs else None
+                if (
+                    prev is None or loc[5] or prev[5] or prev[2] != loc[2]
+                    or prev[3] + prev[1] != loc[3]
+                ):
+                    runs.append([])
+                runs[-1].append((loc, max(0, offset - begin), min(n, end - begin)))
             begin += n
             if begin >= end:
                 break
-        if len(pieces) == 1:
-            yield self._piece(pieces[0])
+        if len(runs) == 1:
+            yield self._run(runs[0])
         else:
-            yield from parallel(self.repo.workers, self._piece, pieces)
+            yield from parallel(self.repo.workers, self._run, runs)
 
     def read(self, path, offset=0, length=None):
         return b"".join(self.stream(path, offset, length))
@@ -178,15 +234,26 @@ class Snapshot:
 
             def restore(item):
                 pack, tasks = item
-                # Do not pay for a 4 MiB pack just to extract one selected file.
-                sparse = (
-                    only and len(tasks) <= 2 and sum(t[2][1] for t in tasks) * 2 < tasks[0][2][4]
-                )
-                data = None if sparse else self.repo.blob("packs", pack)
+                # As in the native reader, use physical coverage, counting
+                # duplicates and overlapping parent/frame spans only once.
+                total = tasks[0][2][4]
+                covered = last = 0
+                if only:
+                    tasks.sort(key=lambda t: t[2][3])
+                    for _, _, (_, n, _, off, size, _) in tasks:
+                        if size != total:
+                            raise Corrupt("bad pack length")
+                        covered += max(0, off + n - max(last, off))
+                        last = max(last, off + n)
+                if only and covered * 2 < total:
+                    blocks = self._blocks([loc for _, _, loc in tasks])
+                    data = None
+                else:
+                    data = self.repo.blob("packs", pack)
                 for target, pos, loc in tasks:
                     h, n, _, off, size, _ = loc
                     if data is None:
-                        block = self._piece((loc, 0, n))
+                        block = next(blocks)
                     else:
                         if len(data) != size:
                             raise Corrupt("bad pack length")

@@ -116,7 +116,14 @@ def _compress(page):
         yield from _compress(page[:mid])
         yield from _compress(page[mid:])
     else:
-        data = zlib.compress(raw, 1)
+        # Frame locators repeat long pack IDs around high-entropy hex digests.
+        # Filter short matches on these pages, retaining the usual encoding
+        # (and page reuse) for ordinary Gear chunks and small-file trees.
+        if any(sum(c[1] == FRAME for c in e.get("chunks", ())) >= 2 for _, e in page):
+            encoder = zlib.compressobj(level=4, strategy=zlib.Z_FILTERED)
+            data = encoder.compress(raw) + encoder.flush()
+        else:
+            data = zlib.compress(raw, 1)
         yield [page[0][0], digest(data)], data
 
 
