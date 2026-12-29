@@ -5,7 +5,9 @@ umask 077
 bin=${DRIFT_BIN:-./drift}
 count=${1:-5000}
 [[ $count =~ ^[1-9][0-9]*$ ]] || exit 2
-work=$(mktemp -d)
+# macOS commonly spells the temporary directory through a /var symlink.
+scratch=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+work=$(mktemp -d "$scratch/astra-import.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 unset DRIFT_CACHE DRIFT_CACHE_BYTES
 export DRIFT_STORE="$work/store"
@@ -29,8 +31,14 @@ tip=$(<"$work/tip")
 out=$work/out/apps/web/source
 cmp "$work/base/apps/readme" "$work/out/apps/readme"
 [[ $(readlink "$out/node_modules/.bin/foo") == ../foo/bin.js ]]
-[[ $(stat -c %a "$out/node_modules/foo/bin.js") == 751 ]]
-diff -r --no-dereference "$src" "$out"
+cmd=$out/node_modules/foo/bin.js
+if [[ $(uname -s) == Darwin ]]; then
+    [[ $(stat -f %Lp "$cmd") == 751 ]]
+else
+    [[ $(stat -c %a "$cmd") == 751 ]]
+fi
+cmp "$src/node_modules/foo/bin.js" "$cmd"
+diff -r "$src/lib" "$out/lib"
 
 reject_import() {
     local expected=$1 status=0
@@ -48,6 +56,10 @@ reject_import 1 "$src" apps/web/source -b worker --base "$tip"
 reject_import 1 "$src" ../outside --base "$base"
 reject_import 1 "$src" apps/readme/child --base "$base"
 reject_import 1 "$src" new --base "$base" --cache "$src/lib"
+if [[ -d $work/PACKAGE ]]; then
+    reject_import 1 "$src" new --base "$base" --cache "$work/PACKAGE/LIB"
+    reject_import 1 "$src" new --base "$base" --cache "$work/PACKAGE/missing"
+fi
 reject_import 1 "$DRIFT_STORE" new --base "$base"
 reject_import 1 "$work" new --base "$base"
 reject_import 1 "$src/node_modules/foo/bin.js" new --base "$base"
