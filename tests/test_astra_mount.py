@@ -176,6 +176,86 @@ class Mount(unittest.TestCase):
         self.assertEqual((self.lab.b / "note.txt").read_bytes(), b"peer")
         self.assertEqual([p.read_bytes() for p in self.lab.b.glob("*conflict*")], [b"mine"])
 
+    def test_write_while_fetching_a_replacement_keeps_the_old_base(self):
+        self.lab.seed()
+        ops = self.connect()
+        handle = ops.open("/work/note.txt", os.O_RDWR)
+        (self.lab.a / "note.txt").write_bytes(b"peer")
+        self.lab.invoke(self.lab.a)
+        fetch = ops.fs.remote.tree
+
+        def during_fetch(pin):
+            tree = fetch(pin)
+            # The worker has fetched the new tree but has yet to install it.
+            ops.write(None, b"ca", 0, handle)
+            ops.write(None, b"f", 2, handle)
+            return tree
+
+        with patch.object(ops.fs.remote, "tree", side_effect=during_fetch):
+            ops.fs.refresh()
+        self.assertEqual(ops.read(None, 10, 0, handle), b"cafe")
+        fresh = ops.open("/work/note.txt", os.O_RDONLY)
+        self.assertEqual(ops.read(None, 10, 0, fresh), b"peer")
+        self.assertTrue(ops.fs.synchronize(force=True))
+        self.lab.invoke(self.lab.b)
+        self.assertEqual((self.lab.b / "note.txt").read_bytes(), b"peer")
+        self.assertEqual([p.read_bytes() for p in self.lab.b.glob("*conflict*")], [b"cafe"])
+
+    def test_ack_of_frozen_write_keeps_newer_writes_across_restart(self):
+        self.lab.seed()
+        ops = self.connect()
+        handle = ops.open("/work/note.txt", os.O_RDWR)
+        ops.write(None, b"mine", 0, handle)
+        send = ops.fs.remote.json
+
+        def before_ack(route, *args, **kwargs):
+            reply = send(route, *args, **kwargs)
+            if route == "patch":
+                ops.write(None, b"d_", 0, handle)
+                ops.write(None, b"on", 1, handle)
+            return reply
+
+        with patch.object(ops.fs.remote, "json", side_effect=before_ack):
+            self.assertTrue(ops.fs.synchronize(force=True))
+        self.lab.invoke(self.lab.a)
+        self.assertEqual((self.lab.a / "note.txt").read_bytes(), b"mine")
+        self.assertEqual(ops.read(None, 10, 0, handle), b"done")
+        ops.fsync(None, 0, handle)
+        ops.fs.close()
+        resumed = self.connect()
+        self.assertEqual(resumed.fs.status()["pending"], 1)
+        self.assertEqual(resumed.fs.status()["conflicts"], 0)
+        self.assertTrue(resumed.fs.synchronize(force=True))
+        self.lab.invoke(self.lab.b)
+        self.assertEqual((self.lab.b / "note.txt").read_bytes(), b"done")
+        self.assertEqual(self.lab.paths(), {"work", "work/note.txt"})
+
+    def test_peer_wins_publication_race_while_writer_appends(self):
+        self.lab.seed()
+        ops = self.connect()
+        handle = ops.open("/work/note.txt", os.O_RDWR)
+        ops.write(None, b"mine", 0, handle)
+        send = ops.fs.remote.json
+
+        def before_send(route, *args, **kwargs):
+            if route == "patch":
+                # The outgoing patch still names the old head.
+                (self.lab.a / "note.txt").write_bytes(b"peer")
+                self.lab.invoke(self.lab.a)
+                ops.write(None, b"!", 4, handle)
+            return send(route, *args, **kwargs)
+
+        with (
+            patch.object(ops.fs.remote, "json", side_effect=before_send),
+            self.assertRaises(live.astra.Conflict),
+        ):
+            ops.fs.synchronize(force=True)
+        self.assertEqual(ops.read(None, 10, 0, handle), b"mine!")
+        self.assertTrue(ops.fs.synchronize(force=True))
+        self.lab.invoke(self.lab.b)
+        self.assertEqual((self.lab.b / "note.txt").read_bytes(), b"peer")
+        self.assertEqual([p.read_bytes() for p in self.lab.b.glob("*conflict*")], [b"mine!"])
+
     def test_an_open_writer_cannot_overwrite_a_new_revision_after_own_save(self):
         self.lab.seed()
         ops = self.connect()
@@ -297,8 +377,16 @@ class Mount(unittest.TestCase):
 (point / "work").mkdir()
 with unittest.TestCase().assertRaises(PermissionError):
     (point / "other").mkdir()
-with path.open("wb", buffering=0) as out:
-    out.write(b"first")
+check = unittest.TestCase()
+with (
+    path.open("wb", buffering=0) as out,
+    path.open("ab", buffering=0) as tail,
+    path.open("rb") as reader,
+):
+    check.assertEqual(out.write(b"fi"), 2)
+    check.assertEqual(tail.write(b"rst"), 3)
+    check.assertEqual(os.fstat(reader.fileno()).st_size, 5)
+    check.assertEqual(os.pread(reader.fileno(), 10, 0), b"first")
     os.fsync(out.fileno())
 """)
             eventually(lambda: "work/sample" in self.lab.paths())
@@ -316,7 +404,7 @@ else:
     raise AssertionError("live branch did not refresh")
 with path.open("ab", buffering=0) as out:
     out.write(b"!")
-    os.fsync(out.fileno())
+# Exercise flush on close without a preceding fsync.
 unittest.TestCase().assertEqual(path.read_bytes(), b"other!")
 """)
         # The unmount drain must publish the most recent local write.

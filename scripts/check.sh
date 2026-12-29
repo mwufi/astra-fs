@@ -19,6 +19,7 @@ python3 tests/test_astra_gateway.py
 python3 tests/test_astra_storage_check.py
 python3 tests/test_astra_cli.py
 python3 -IB tests/test_astra_sync.py
+python3 -IB tests/test_astra_live.py
 python3 -IB tests/test_astra_mount.py
 # Journal recovery and concurrent editors use the same engine on Linux and Mac.
 python3 -IB mac/Drive/test_filesystem.py

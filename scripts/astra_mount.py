@@ -26,14 +26,15 @@ from functools import wraps
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "mac/Drive")]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "mac/Drive"), str(ROOT / "bridges")]
 if not (ROOT / "mac/Drive/filesystem.py").is_file():
     raise SystemExit("astra-mount: use the source checkout or the full Linux distribution")
 
 import astra
+from astra_live import FileSystem
 from drive import Sync, journal_folder
 from filesystem import ROOT as ROOT_INO
-from filesystem import FileSystem, fail, local_name
+from filesystem import fail, local_name
 from journal import PAGE, private_folder
 
 
@@ -172,7 +173,8 @@ class Operations:
             append = bool(handle.flags & os.O_APPEND)
         if append:
             offset = self.fs.getattr(ino)["size"]
-        return self.fs.write(ino, offset, data)
+        sync = bool(handle.flags & (os.O_SYNC | os.O_DSYNC))
+        return self.fs.write(ino, offset, data, sync=sync)
 
     @locked
     def truncate(self, path, length, fh=None):
@@ -203,9 +205,21 @@ class Operations:
     fsyncdir = fsync
 
     @locked
-    def release(self, path, fh):
-        if self.handles.pop(fh, None) is None:
+    def flush(self, path, fh):
+        # FUSE can flush a duplicated descriptor several times. Only flush
+        # reports a close error to the caller, and the handle stays usable.
+        handle = self.handles.get(fh)
+        if handle is None:
             fail(errno.EBADF)
+        self.fs.drain(handle.ino)
+        return 0
+
+    @locked
+    def release(self, path, fh):
+        handle = self.handles.pop(fh, None)
+        if handle is None:
+            fail(errno.EBADF)
+        self.fs.drain(handle.ino)
         return 0
 
     releasedir = release
@@ -267,6 +281,11 @@ def serve(ops, point):
 
         def rename_fuse_3(self, old, new, flags):
             return ops.rename(os.fsdecode(old), os.fsdecode(new), flags)
+
+        def create(self, path, mode, fip):
+            fi = fip.contents
+            fi.fh = ops.create(os.fsdecode(path), mode, fi.flags)
+            return 0
 
         def write(self, path, buf, count, offset, fip):
             fi = fip.contents
@@ -392,7 +411,11 @@ def run(args):
             validate()
             serve(Operations(fs, ready), point)
         finally:
-            clean = sync.finish()
+            try:
+                # Commit locally even if the publisher is stuck in a request.
+                fs.drain()
+            finally:
+                clean = sync.finish()
         if not clean:
             print(
                 "astra-mount: save status uncertain, remount with the same state and token",
