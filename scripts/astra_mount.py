@@ -97,6 +97,14 @@ class Operations:
         self.init("/")
 
     def _lookup(self, path, fh=None):
+        # libfuse supplies a private path for fchmod/futimens without an fh,
+        # including the getattr in that SETATTR. Never resolve it on LOOKUP.
+        if not fh and self.requests.aliases and self.requests.opcode == self.requests.SETATTR:
+            ino = self.requests.aliases.get(path)
+            if ino is not None:
+                if ino not in self.unlinked:
+                    fail(errno.ESTALE)
+                return ino
         if fh:
             opened = self.handles.get(fh)
             if opened is None:

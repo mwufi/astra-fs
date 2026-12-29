@@ -27,7 +27,7 @@ class FuseRequests:
     """
 
     # Linux fuse.h opcodes. The receive callback handles one request.
-    GETATTR, UNLINK, RENAME, RELEASE, DESTROY, RENAME2, STATX = 3, 10, 12, 18, 38, 45, 52
+    GETATTR, SETATTR, UNLINK, RENAME, RELEASE, DESTROY, RENAME2, STATX = 3, 4, 10, 12, 18, 38, 45, 52
 
     def __init__(self):
         self.opcode = 0
@@ -260,8 +260,9 @@ class Unlinked:
                     removed[index] = item.pages.pop(index)
             self._discard(removed)
             edit = replace(edit, size=size, keep=min(size, edit.keep))
-        item.edit = replace(edit, mode=mode & 0o777 if mode is not None else edit.mode,
-                            mtime=time.time_ns() if mtime is None else mtime)
+        if mtime is None:
+            mtime = time.time_ns() if size is not None else edit.mtime
+        item.edit = replace(edit, mode=mode & 0o777 if mode is not None else edit.mode, mtime=mtime)
 
     def fsync(self, ino):
         if self.files[ino].pages:

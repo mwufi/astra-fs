@@ -148,6 +148,34 @@ class Handles(unittest.TestCase):
         self.assertIsNone(ops.unlinked.scratch)
         self.assertEqual(ops.read(None, 10, 0, third), b"c")
 
+    def test_hidden_descriptor_setattr_uses_retired_inode_only(self):
+        ops = self.ops
+        old = ops.create("/file", 0o600)
+        hidden = "/.fuse_hidden0000000300000001"
+        ops.requests.opcode = ops.requests.UNLINK
+        ops.rename("/file", hidden)
+        ops.requests.opcode = 0
+        new = ops.create("/file", 0o640)
+        before = ops.getattr(None, new)
+        with self.assertRaises(FileNotFoundError):
+            ops.getattr(hidden)
+        # FUSE_SETATTR can arrive with libfuse's private path and no fh.
+        ops.requests.opcode = ops.requests.SETATTR
+        ops.utimens(hidden, (None, 123456789))
+        ops.chmod(hidden, 0o400)
+        self.assertEqual(ops.getattr(hidden)["st_mtime"], 123456789)
+        self.assertEqual(ops.getattr(None, old)["st_mode"] & 0o777, 0o400)
+        self.assertEqual(ops.getattr(None, new), before)
+        ops.requests.opcode = 0
+        with self.assertRaises(FileNotFoundError):
+            ops.chmod(hidden, 0o600)
+        ops.release(None, old)
+        ops.requests.opcode = ops.requests.SETATTR
+        with self.assertRaises(OSError) as stale:
+            ops.chmod(hidden, 0o600)
+        self.assertEqual(stale.exception.errno, errno.ESTALE)
+        self.assertEqual(ops.getattr(None, new), before)
+
     def test_legacy_page_retained_without_sparse_conversion(self):
         ops = self.ops
         h = ops.create("/old", 0o600)
@@ -346,6 +374,16 @@ with path.open("w+b", buffering=0) as old:
         other.write_bytes(b"third")
         other.replace(path)
         check.assertEqual(os.fstat(target.fileno()).st_nlink, 0)
+        visible = path.stat()
+        stamp = 1700034567891234567
+        for retained in (old, target):
+            fd = retained.fileno()
+            os.utime(fd, ns=(stamp, stamp))
+            os.fchmod(fd, 0o400)
+            check.assertEqual(os.fstat(fd).st_mtime_ns, stamp)
+            check.assertEqual(os.fstat(fd).st_mode & 0o777, 0o400)
+        check.assertEqual(path.stat().st_mtime_ns, visible.st_mtime_ns)
+        check.assertEqual(path.stat().st_mode, visible.st_mode)
         check.assertEqual(os.pwrite(old.fileno(), b"!", 5), 1)
         check.assertEqual(os.fstat(old.fileno()).st_size, 6)
         os.ftruncate(target.fileno(), 3)
