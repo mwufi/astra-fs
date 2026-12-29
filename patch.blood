@@ -406,6 +406,13 @@ priv fn Session.patch_parents(mut s: Session, c: format.Commit, page: u64,
 pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, manifest: str, message: str) -> str
     needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
+    patch_report(mut s, branch, base, path, manifest, message, false)?
+}
+
+priv fn patch_report(mut s: Session, branch: str, base: str, path: str,
+                     manifest: str, message: str, receipt: bool) -> str
+    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
+    fails {std.sys.IoError, format.Invalid, store.Problem} {
     format.check_id(base)?
     format.check_path(path)?
     format.check_portable(path)?
@@ -443,6 +450,11 @@ pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, man
         if i == page { s.write_block(rows, known, mut pages)? }
         else { pages.push(c.pages[i].clone()) }
     }
+    // write_block validated the final locators and mode. Complete fallible
+    // receipt work before committing, and emit nothing until CAS succeeds.
+    let content = if receipt { patch_content_id(rows[index])? } else { "" }
     result.commit = s.publish(branch, base, "", message, move pages)?
-    std.json.encode(result)
+    if !receipt { return std.json.encode(result) }
+    let ack = patch_receipt(branch, base, result.commit, message, spec, raw, rows[index], content)
+    std.json.encode(PatchPublication {report:move result, receipt:move ack})
 }

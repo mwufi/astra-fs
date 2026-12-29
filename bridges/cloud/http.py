@@ -19,6 +19,7 @@ from bridges.cloud.origin import (
     Error,
     NamespaceEdit,
     Patch,
+    PatchReceipt,
     Upload,
     branch_name,
     file_path,
@@ -192,13 +193,13 @@ class Handler(BaseHTTPRequestHandler):
         return obj
 
     def _patch(self, actor):
-        receipt = self.one("X-Astra-Patch-Receipt") == "1"
+        receipt = PatchReceipt() if self.one("X-Astra-Patch-Receipt") == "1" else None
         if not self.server.patch_slots.acquire(blocking=False):
             raise Error(503, "patch requests busy", **{"Retry-After": "2"})
         try:
             spec = Patch.parse(self._body(BLOCK))
             commit, pack_cost = self.server.origin.patch(
-                spec, actor, self.server.staging.max_file
+                spec, actor, self.server.staging.max_file, receipt=receipt
             )
             # The write succeeded even if reading its optional receipt fails.
             count = sum(len(data) for _, data in spec.parts)
@@ -210,8 +211,8 @@ class Handler(BaseHTTPRequestHandler):
                     **pack_cost,
                 )
             reply = {"commit": commit}
-            if receipt:
-                reply["receipt"] = self.server.origin.patch_receipt(spec, commit)
+            if receipt is not None:
+                reply["receipt"] = self.server.origin.patch_receipt(spec, commit, receipt.native)
         finally:
             self.server.patch_slots.release()
         self._json(reply)

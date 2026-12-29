@@ -498,12 +498,33 @@ def _read_run(repo, locs):
     return raw
 
 
+@dataclass
+class PatchReceipt:
+    """One optional native result, scoped to a single HTTP request."""
+
+    native: dict | None = None
+
+
+def _patch_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate native patch field")
+    return fields
+
+
 class Native(Engine):
     """Bound execution time and do not forward user-controlled paths to logs."""
 
-    def run(self, *args, stats=False):
+    def run(self, *args, stats=False, receipt=False):
+        env = None
+        if args[0] == "patch":
+            # Older engines ignore the opt-in and return the original report.
+            # Never change the gateway environment or retry a publication.
+            env = os.environ.copy()
+            env["DRIFT_PATCH_RECEIPT"] = "1" if receipt else "0"
         with subprocess.Popen(
             [*self.command(stats), *args],
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -772,7 +793,7 @@ class Origin:
                     return self._native_apply(spec, spec.ops, spec.message, Path(private))
             return self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
 
-    def patch(self, spec, actor, max_file):
+    def patch(self, spec, actor, max_file, *, receipt=None):
         if not actor.can_write(spec.branch, spec.path):
             raise Error(403, "patch outside write grant")
         if spec.size > max_file:
@@ -795,7 +816,7 @@ class Origin:
                     try:
                         raw = self.engine.run(
                             "patch", "--base", spec.base, "-b", spec.branch, "-m", spec.message,
-                            "--", spec.path, str(path),
+                            "--", spec.path, str(path), receipt=receipt is not None,
                         )
                     except Conflict:
                         # Distinguish a missing branch without a second head
@@ -817,16 +838,24 @@ class Origin:
                         spec.plan(original)
                         raise
                 try:
-                    report = json.loads(raw)
+                    if len(raw) > 1024:
+                        raise ValueError
+                    report = json.loads(raw, object_pairs_hook=_patch_fields)
+                    if (receipt is not None and isinstance(report, dict)
+                            and report.keys() == {"report", "receipt"}):
+                        if not isinstance(report["receipt"], dict):
+                            raise ValueError
+                        receipt.native = report["receipt"]
+                        report = report["report"]
                     fields = {
                         "patch_read_bytes", "patch_write_bytes", "patch_pack_gets", "patch_pack_puts",
                     }
                     if not isinstance(report, dict) or report.keys() != fields | {"commit"}:
                         raise ValueError
                     commit = report.pop("commit")
-                    if not isinstance(commit, str) or not ID.fullmatch(commit):
+                    if not isinstance(commit, str) or not ID.fullmatch(commit) or commit == spec.base:
                         raise ValueError
-                    if any(type(n) is not int or n < 0 for n in report.values()):
+                    if any(type(n) is not int or not 0 <= n < 1 << 64 for n in report.values()):
                         raise ValueError
                 except ValueError:
                     raise OSError("invalid native patch result") from None
@@ -844,21 +873,32 @@ class Origin:
             commit = self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
             return commit, pack_cost
 
-    def patch_receipt(self, spec, commit):
-        """Read just the published descriptor and target page, even if a peer advanced the ref."""
-        saved = self.repo.snapshot(commit)
-        if saved.commit["parents"] != [spec.base] or saved.commit["message"] != spec.message:
-            raise Corrupt("inconsistent patch commit")
-        row = saved.entry(spec.path)
-        if row["kind"] != "file" or row["size"] != spec.size:
-            raise Corrupt("inconsistent patch target")
-        # Bind both changed fields to the exact request, including the same
-        # part hashes Drive retains for lost-ACK recovery. No pack rereads.
-        content = content_id(row)
+    def patch_receipt(self, spec, commit, native=None):
+        """Verify a writer receipt or resolve the legacy report by immutable ID."""
+        if native is None:
+            saved = self.repo.snapshot(commit)
+            if saved.commit["parents"] != [spec.base] or saved.commit["message"] != spec.message:
+                raise Corrupt("inconsistent patch commit")
+            row = saved.entry(spec.path)
+            if row["kind"] != "file" or row["size"] != spec.size:
+                raise Corrupt("inconsistent patch target")
+            content = content_id(row)
+        else:
+            row = native
+            if (row.keys() != {"v", "mode", "mtime", "content_id", "binding"}
+                    or type(row["v"]) is not int or row["v"] != 1
+                    or type(row["mode"]) is not int or not 0 <= row["mode"] <= 0o777
+                    or type(row["mtime"]) is not int or not -(1 << 63) <= row["mtime"] < 1 << 63
+                    or not isinstance(row["content_id"], str) or not ID.fullmatch(row["content_id"])):
+                raise Corrupt("invalid native patch metadata")
+            content = row["content_id"]
         checks = [(offset, len(data), digest(data)) for offset, data in spec.parts]
         binding = [1, spec.branch, spec.base, commit, spec.message, spec.path, spec.keep,
-                   row["size"], row["mode"], row["mtime"], content, checks]
-        return {"v": 1, "mtime": row["mtime"], "content_id": content, "binding": digest(encode(binding))}
+                   spec.size, row["mode"], row["mtime"], content, checks]
+        checksum = digest(encode(binding))
+        if native is not None and native["binding"] != checksum:
+            raise Corrupt("inconsistent native patch receipt")
+        return {"v": 1, "mtime": row["mtime"], "content_id": content, "binding": checksum}
 
     def publish(self, spec, actor, upload_id, data):
         with self._publication():

@@ -1,0 +1,61 @@
+namespace drift
+
+// Private opt-in reply. The gateway checks the binding against the original
+// HTTP request and drops mode before returning the existing v1 receipt.
+@derive(std.Json)
+priv struct PatchPublication {
+    report: PatchResult
+    receipt: PatchReceipt
+}
+
+@derive(std.Json)
+priv struct PatchReceipt {
+    v: u64
+    mode: u64
+    mtime: i64
+    content_id: str
+    binding: str
+}
+
+// Hash the ordered logical chunks, independent of their pack placement.
+priv fn patch_content_id(file: format.Entry) -> str fails {format.Invalid} {
+    let hash = std.crypto.Sha256.new()
+    hash.update("astra-content-v1\0")
+    let id = [0u8; 32]
+    let length = std.bytes.Bytes.with_capacity(8)
+    for loc in file.chunks {
+        let n = std.enc.hex_decode(loc.id, mut id) catch {
+            std.Malformed {..} => fail bad("invalid patch chunk ID")
+        }
+        if n != 32 { fail bad("invalid patch chunk ID length") }
+        length.clear()
+        length.push_u64_be(loc.size)
+        hash.update(id)
+        hash.update(length.view_of())
+    }
+    std.enc.hex_32(hash.finish())
+}
+
+// Match the compact ASCII JSON array in docs/GATEWAY.md. The manifest
+// decoder bounded every slice and verified declared lengths before I/O.
+priv fn patch_receipt(branch: str, base: str, commit: str, message: str, spec: Patch,
+                      raw: [u8], file: format.Entry, content: str) -> PatchReceipt {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[1,")
+    manifest_string(mut out, branch)
+    out.push_str(",\"$base\",\"$commit\",")
+    manifest_string(mut out, message)
+    out.push_str(",")
+    manifest_string(mut out, file.path)
+    out.push_str(",${spec.keep},${file.size},${file.mode},${file.mtime},\"$content\",[")
+    for i in 0..spec.parts.len() {
+        let part = spec.parts[i]
+        let n = part.end - part.start
+        let id = digest(raw[part.data..part.data+n])
+        if i > 0 { out.push_str(",") }
+        out.push_str("[${part.start},$n,\"$id\"]")
+    }
+    out.push_str("]]")
+    PatchReceipt {v:1, mode:file.mode, mtime:file.mtime, content_id:content.clone(),
+                  binding:digest(out.view_of())}
+}

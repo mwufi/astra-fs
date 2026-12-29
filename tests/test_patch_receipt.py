@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import errno
+import json
 import os
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from drive_contention import FileSystem, astra, service
-from bridges.cloud.origin import Origin
+from bridges.cloud.origin import Native, Origin
 from reference.driftfs.repo import Repo
 
 
@@ -60,10 +61,11 @@ class PatchReceipt(unittest.TestCase):
         read_receipt = Origin.patch_receipt
         reads = []
 
-        def measure(origin, spec, commit):
+        def measure(origin, spec, commit, native):
             with patch.object(origin.repo.io, "get", wraps=origin.repo.io.get) as get:
-                reply = read_receipt(origin, spec, commit)
-                reads.append([call.args[0].partition("/")[0] for call in get.call_args_list])
+                reply = read_receipt(origin, spec, commit, native)
+                kinds = [call.args[0].partition("/")[0] for call in get.call_args_list]
+                reads.append((native is not None, kinds))
                 return reply
 
         with (
@@ -77,7 +79,7 @@ class PatchReceipt(unittest.TestCase):
             fs.write(ino, 0, b"Z")
             self.assertTrue(fs.synchronize())
             self.assertEqual(fs.entries["folder/film-π"]["content_id"], content)
-        self.assertEqual(reads, [["commits", "pages"]] * 2)
+        self.assertIn(reads, ([(True, [])] * 2, [(False, ["commits", "pages"])] * 2))
         self.assertEqual(fs.publications, before + 2)
         self.assertEqual(fs.getattr(folder)["mtime"], cookie)
         self.assertIs(fs.nodes[unrelated.ino], unrelated)
@@ -214,9 +216,9 @@ class PatchReceipt(unittest.TestCase):
         peer = self.home / "peer"
         peer.write_bytes(b"new peer")
 
-        def advance(origin, spec, commit):
+        def advance(origin, spec, commit, native):
             self.repo.replace("main", spec.path, peer, commit)
-            return read_receipt(origin, spec, commit)
+            return read_receipt(origin, spec, commit, native)
 
         fs.write(ino, 0, b"mine")
         with patch.object(Origin, "patch_receipt", advance):
@@ -287,6 +289,65 @@ class PatchReceipt(unittest.TestCase):
         self.assertEqual(fs.status()["conflicts"], 1)
         self.assertEqual(fs.read(ino, 0, 8), b"mineefgh")
         self.assertEqual(fs.read(fs.paths["folder/file"], 0, 8), b"peerefgh")
+
+    @unittest.skipUnless(os.getenv("DRIFT_BIN"), "set DRIFT_BIN to the native executable")
+    def test_legacy_native_report_uses_pinned_reads(self):
+        fs, _, ino = self.connect()
+        run = Native.run
+
+        def legacy(engine, *args, **kwargs):
+            if args[0] == "patch":
+                kwargs["receipt"] = False
+            return run(engine, *args, **kwargs)
+
+        fs.write(ino, 0, b"mine")
+        with patch.object(Native, "run", legacy), patch.object(
+            Origin, "patch_receipt", autospec=True, side_effect=Origin.patch_receipt
+        ) as receipt:
+            self.assertTrue(fs.synchronize())
+        self.assertIsNone(receipt.call_args.args[-1])
+        self.assert_pinned(fs)
+
+    @unittest.skipUnless(os.getenv("DRIFT_BIN"), "set DRIFT_BIN to the native executable")
+    def test_corrupt_native_result_after_cas_recovers_without_replay(self):
+        fs, _, ino = self.connect()
+        run = Native.run
+        writes = []
+
+        def corrupt(engine, *args, **kwargs):
+            raw = run(engine, *args, **kwargs)
+            if args[0] != "patch":
+                return raw
+            reply = json.loads(raw)
+            writes.append(reply)
+            if fault == "stale":
+                # A complete earlier report whose commit differs from this base.
+                return astra.encode(writes[0])
+            if fault == "duplicate":
+                return b'{"report":null,' + raw[1:]
+            if fault == "null":
+                reply["receipt"] = None
+            else:
+                reply["receipt"].update(fault)
+            return astra.encode(reply)
+
+        faults = ("duplicate", "null", "stale", {"v": True}, {"mode": False}, {"mode": 512},
+                  {"mtime": 1 << 63}, {"content_id": "A" * 64}, {"binding": "0" * 64},
+                  {"mode": 0o755}, {"extra": 0})
+        with patch.object(Native, "run", corrupt):
+            for i, fault in enumerate(faults):
+                with self.subTest(fault=fault):
+                    before = fs.pin
+                    fs.write(ino, 0, bytes([i]))
+                    with self.assertRaisesRegex(astra.Interrupted, "HTTP 502"):
+                        fs.synchronize()
+                    self.assertEqual(fs.pin, before)
+                    self.assertEqual(fs.status()["pending"], 1)
+                    self.assertFalse(fs.synchronize())
+                    self.assertEqual(len(writes), i + 1)
+                    self.assertEqual(fs.pin, writes[-1]["report"]["commit"])
+                    self.assertEqual(self.repo.snapshot(fs.pin).commit["parents"], [before])
+                    self.assert_pinned(fs)
 
     def test_failed_receipt_read_after_publication_reopens_without_replay(self):
         fs, _, ino = self.connect()

@@ -1,5 +1,16 @@
 namespace drift
 
+test "patch content IDs hash ordered raw digests and big endian lengths" {
+    let file = format.Entry {path:"file", kind:"file", mode:420, mtime:-1}
+    assert patch_content_id(file)? == "6c2ec5ddd9ec00016179b7c095311116cacb04731521331921e79d00c83cd48c"
+    for data in ["x", std.text.repeat("y",65539)] {
+        file.size += data.len()
+        file.chunks.push(format.Locator {id:digest(data), size:data.len(), pack:digest(data),
+                                         offset:0, total:data.len()})
+    }
+    assert patch_content_id(file)? == "c40c3168e3b88e77b04663a4f85ccf563b959d4942f857f9dcd6e3c20ca8913f"
+}
+
 test "a patch receipt needs only the file's content ID and timestamp" {
     provide {std.sys.Host, std.os.Libc} {
         let t = std.r#test.TempDir.with_prefix("drift-receipt")?

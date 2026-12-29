@@ -190,7 +190,11 @@ priv fn dispatch(mut s:Session, a:Args)
         } else { output(s.import_folder(a.branch,a.base,first,a.items[1],a.message)?)? }
         return
     }
-    if a.cmd == "patch" { output(s.patch_file(a.branch,a.base,first,a.items[1],a.message)?)?; return }
+    if a.cmd == "patch" {
+        let receipt = (std.sys.Env.var("DRIFT_PATCH_RECEIPT") ?? "") == "1"
+        output(patch_report(mut s,a.branch,a.base,first,a.items[1],a.message,receipt)?)?
+        return
+    }
     if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
     if a.cmd == "integrate" { output(s.integrate(a.branch,a.base,first,a.dry)?)?; return }

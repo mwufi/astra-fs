@@ -123,7 +123,9 @@ Both gateway modes use the [v1 frame patch writer](PATCHES.md). It verifies touc
 
 ### Optional patch receipt
 
-Send `X-Astra-Patch-Receipt: 1` to request a `receipt` object alongside `commit`. It contains `v` (1), the file's signed nanosecond `mtime`, its `content_id` and a `binding` checksum. The gateway reads the published commit and target metadata page by immutable ID, even if another writer has already advanced the branch. An older gateway can ignore the header. If the field is absent, fetch the tree at the returned commit as usual.
+Send `X-Astra-Patch-Receipt: 1` to request a `receipt` object alongside `commit`. It contains `v` (1), the file's signed nanosecond `mtime`, its `content_id` and a `binding` checksum. An older gateway can ignore the header. If the field is absent, fetch the tree at the returned commit as usual.
+
+For this request the gateway sets `DRIFT_PATCH_RECEIPT=1` on the Blood child. The writer derives the receipt from the final file entry and returns it only after the conditional ref update succeeds. The gateway checks the binding against the request before replying. With the reference writer or an older binary, the gateway reads the published commit and target page by immutable ID. Neither path follows a newer branch head. A malformed native receipt fails the request without a second publication.
 
 To check `binding`, compute the lowercase hexadecimal SHA-256 of the following array encoded as compact ASCII JSON with Python's `json.dumps(values, ensure_ascii=True, separators=(",", ":"))`. Use the file's permission bits from the exact base and one `[offset, decoded_length, lowercase_sha256_of_decoded_data]` triple per part, in request order.
 

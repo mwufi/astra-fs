@@ -14,8 +14,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bridges.cloud.origin import Patch
-from reference.driftfs.layout import FRAME, Packer, key, pages
+from bridges.cloud.origin import Patch, content_id
+from reference.driftfs.cache import digest
+from reference.driftfs.layout import FRAME, Packer, encode, key, pages
 from reference.driftfs.repo import Repo
 
 BIN = os.getenv("DRIFT_BIN")
@@ -118,6 +119,43 @@ class NativePatch(unittest.TestCase):
         self.assertEqual((out / "clone").read_bytes(), old.read("clone"))
         self.assertEqual(Repo(self.store).snapshot(base).read("asset"), original)
         return pin
+
+    def test_opt_in_receipt_matches_pinned_file_and_exact_parts(self):
+        size = 3 * FRAME
+        base = self.seed(b"a" * size)
+        rows = self.repo.snapshot(base).entries
+        name, message = 'π-"\U0001f319', 'edit\n"\x7f \U0001f319'
+        rows[name] = rows.pop("asset")
+        base = self.repo.publish("main", base, rows, {}).id
+        self.env["DRIFT_PATCH_RECEIPT"] = "1"
+        path = self.root / "manifest"
+        parts = [(17, b"z" * 4096), (FRAME + 35, b"abc\x00")]
+        before = None
+        for final, keep, edits in ((size, size, parts), (size, size, parts),
+                                   (0, 0, []), (37, 0, [(9, b"new")])):
+            path.write_bytes(manifest(final, keep, edits))
+            result = self.cli("patch", "--base", base, "-b", "main", "-m", message,
+                              "--", name, path)
+            self.assertLessEqual(len(result.stdout), 1024)
+            reply = json.loads(result.stdout)
+            self.assertEqual(reply.keys(), {"report", "receipt"})
+            saved = Repo(self.store).snapshot("main")
+            self.assertEqual(reply["report"]["commit"], saved.id)
+            self.assertEqual(saved.commit["parents"], [base])
+            row = saved.entry(name)
+            self.assertEqual(row["size"], final)
+            content = content_id(row)
+            checks = [[pos, len(data), digest(data)] for pos, data in edits]
+            binding = [1, "main", base, saved.id, message, name, keep, final,
+                       0o640, row["mtime"], content, checks]
+            self.assertEqual(reply["receipt"], dict(v=1, mode=0o640, mtime=row["mtime"],
+                             content_id=content, binding=digest(encode(binding))))
+            stats = json.loads(result.stderr)
+            self.assertEqual(stats["gets"], 3 + reply["report"]["patch_pack_gets"])
+            if before and final == size:
+                self.assertEqual(content, before)
+            before, base = content, saved.id
+        self.assertEqual(saved.read(name), bytes(9) + b"new" + bytes(25))
 
     def test_one_frame_and_one_page_then_cold_seeks(self):
         data = hashlib.shake_256(b"distinct frames").digest(MAX)
