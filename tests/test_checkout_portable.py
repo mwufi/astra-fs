@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import stat
@@ -124,6 +125,44 @@ class PortableCheckout(unittest.TestCase):
                 rows[parent + "/" + path] = row
         self.pin = self.repo._finish("main", previous, tag, rows, "deep checkout fixture").id
         return components
+
+    def test_destination_itself_can_exceed_host_path_max(self):
+        path = self.root
+        fd = os.open(path, DIRECTORY)
+        try:
+            for i in range(20):
+                name = f"parent{i}-" + "x" * 217
+                os.mkdir(name, 0o700, dir_fd=fd)
+                child = os.open(name, DIRECTORY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+                path /= name
+            self.assertGreater(len(os.fsencode(path)), 4095)
+            self.checkout(path / "out")
+            with os.fdopen(os.open("out/pkg/run", os.O_RDONLY, dir_fd=fd), "rb") as f:
+                self.assertEqual(f.read(), (self.src / "pkg/run").read_bytes())
+        finally:
+            os.close(fd)
+
+    def test_checkout_excludes_store_and_private_cache(self):
+        cache = self.root / "cache"
+        cache.mkdir(mode=0o700)
+        namespace = cache / hashlib.sha256(f"\n{self.store}".encode()).hexdigest()
+        namespace.mkdir(mode=0o700)
+        self.env.update(DRIFT_CACHE=str(cache), DRIFT_CACHE_BYTES="0")
+        for base in (self.store, namespace):
+            self.checkout(base / "out", status=1)
+            alias = base.with_name(base.name.upper())
+            if alias.is_dir() and alias.samefile(base):
+                self.checkout(alias / "out", status=1)
+            self.assertFalse((base / "out").exists())
+        namespace.rmdir()
+        self.checkout(namespace, status=1)
+        self.assertFalse(namespace.exists())
+        self.env["DRIFT_CACHE"] = str(self.root / "new/nested")
+        self.checkout(self.root / "new", status=1)
+        self.assertFalse((self.root / "new").exists())
+        self.checkout(self.root / "safe")
 
     def test_deep_full_and_sparse_package(self):
         parts = self.deep_snapshot()

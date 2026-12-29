@@ -216,9 +216,6 @@ priv fn dispatch(mut s:Session, a:Args)
             for row in rows { output("${row.kind} ${row.size} ${std.json.encode(row.path)}")? }
         },
         "checkout" => {
-            let destination = std.sys.Fs.resolve(a.items[1])?
-            if !s.root.starts_with("s3://") && overlaps(s.root,destination) { fail bad("checkout outside the store") }
-            if !s.cache.is_empty() && overlaps(s.cache,destination) { fail bad("checkout outside the cache") }
             s.checkout(rows,a.items[1],a.only)?
             if !a.only.is_empty() { std.sys.Stdio.eprintln("Partial checkout. Use replace for edits. A full push deletes omitted paths.") }
             output(id)?

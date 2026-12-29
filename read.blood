@@ -296,6 +296,28 @@ priv fn checkout_undo(root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>, e:
     }
 }
 
+// The leaf must be fresh, so it cannot contain an existing store or cache.
+// Compare physical ancestors instead of resolving a potentially long host path.
+priv fn checkout_inside(base:std.os.DirFd, path:str) -> bool
+    needs {std.os.Libc} fails {std.os.Errno,format.Invalid} {
+    let storage = std.os.DirFd.open_dir_nofollow(path)?
+    defer std.os.DirFd.close_quiet(move storage)
+    import_contains(storage,base)?
+}
+
+// Bypassed caches and newly configured local stores might not exist yet.
+// Recheck their nearest existing ancestors once the fresh leaf exists.
+priv fn checkout_covers(dest:std.os.DirFd, path:str) -> bool
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError,std.os.Errno,format.Invalid} {
+    let existing = path.clone()
+    while !std.sys.Fs.exists(existing)? {
+        existing = std.path.parent(existing) catch { _ => fail bad("missing storage ancestor") }
+    }
+    let anchor = std.os.DirFd.open_dir_nofollow(existing)?
+    defer std.os.DirFd.close_quiet(move anchor)
+    import_contains(dest,anchor)?
+}
+
 priv fn Session.checkout_at(mut s:Session, rows:[format.Entry], root:str, only:[str])
     needs {std.sys.Fs,std.sys.Process,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
@@ -304,6 +326,15 @@ priv fn Session.checkout_at(mut s:Session, rows:[format.Entry], root:str, only:[
     let base = std.path.parent(root) ?? ""
     let parent = checkout_anchor(base)?
     defer std.os.DirFd.close_quiet(move parent)
+    let local = !s.root.starts_with("s3://")
+    let store_exists = local && std.sys.Fs.exists(s.root)?
+    if store_exists && checkout_inside(parent,s.root)? {
+        fail bad("checkout outside the store")
+    }
+    let cache_exists = !s.cache.is_empty() && std.sys.Fs.exists(s.cache)?
+    if cache_exists && checkout_inside(parent,s.cache)? {
+        fail bad("checkout outside the cache")
+    }
     parent.mkdir_at_bytes(name,448)?
     let dest = parent.open_dir_at_nofollow(name)?
     defer std.os.DirFd.close_quiet(move dest)
@@ -321,6 +352,12 @@ priv fn Session.checkout_at(mut s:Session, rows:[format.Entry], root:str, only:[
             let _:Option<()> = try checkout_undo(dest.borrow_dir(),ids,rows[j])
         }
         if checkout_same(parent,name,id) { let _ = try parent.unlink_at(name,std.os.AT_REMOVEDIR) }
+    }
+    if local && !store_exists && checkout_covers(dest,s.root)? {
+        fail bad("checkout outside the store")
+    }
+    if !s.cache.is_empty() && !cache_exists && checkout_covers(dest,s.cache)? {
+        fail bad("checkout outside the cache")
     }
     for e in rows {
         if e.path.is_empty() || !selected(e.path,only) { continue }
