@@ -310,8 +310,10 @@ def _open_ledger(stack, state, key, local_wal, require_binding):
 
 
 @contextlib.contextmanager
-def workspace(args, origin, *, pipe_token=False, local_wal=False, require_binding=False):
+def workspace(args, origin, *, pipe_token=False, local_wal=False, require_binding=False,
+              guard_open_files=False):
     """Opt into WAL only for private local Mac state. Back up via SQLite's backup API."""
+    require(not guard_open_files or sys.platform == "darwin", "open-file guard requires macOS")
     work = physical(args.directory)
     state = physical(args.state_dir)
     token = None if pipe_token else os.getenv("ASTRA_TOKEN_FILE")
@@ -352,16 +354,77 @@ def workspace(args, origin, *, pipe_token=False, local_wal=False, require_bindin
             )
         else:
             require(binding == expected, "folder identity, gateway, branch or subtree changed")
-        yield Folder(root, work, ledger, expected, args.import_existing)
+        yield Folder(
+            root, work, ledger, expected, args.import_existing, guard_open_files=guard_open_files
+        )
 
 
 class Folder:
-    def __init__(self, root, work, ledger, binding, allow_import):
+    def __init__(self, root, work, ledger, binding, allow_import, *, guard_open_files=False):
         self.root = root
         self.work = work
         self.ledger = ledger
         self.binding = binding
         self.allow_import = allow_import
+        self.guard_open_files = guard_open_files
+        if guard_open_files:
+            self.check_guard()
+
+    @staticmethod
+    def unlink_idle(fd, name):
+        """Darwin unlinkat(2) with AT_NODELETEBUSY. Readers also count as busy."""
+        require(sys.platform == "darwin", "open-file guard requires macOS")
+        try:
+            import ctypes
+            unlinkat = ctypes.CDLL(None, use_errno=True).unlinkat
+        except (ImportError, AttributeError):
+            raise astra.Error("open-file guard unavailable") from None
+        unlinkat.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int)
+        if unlinkat(fd, os.fsencode(name), 0x4000) == 0:  # AT_NODELETEBUSY in sys/fcntl.h
+            return
+        code = ctypes.get_errno()
+        if code == errno.EBUSY:
+            # Let the desktop back off. An immediate conflict replan would
+            # download the same incoming file up to four times.
+            raise astra.Interrupted("file still open, retrying")
+        if code in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+            raise astra.Error("open-file guard unsupported on this volume")
+        raise OSError(code, os.strerror(code))
+
+    def check_guard(self):
+        # Older kernels can silently ignore an unknown flag. Exercise it on
+        # a disposable file on this volume, never on the last link to user data.
+        name = ".astra-check-" + secrets.token_hex(16)
+        alias = name + "-link"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(name, flags, 0o600, dir_fd=self.root), "wb") as check:
+            st = os.fstat(check.fileno())
+            try:
+                # Test the same two-link case as a real displacement.
+                os.link(
+                    name, alias, src_dir_fd=self.root, dst_dir_fd=self.root, follow_symlinks=False
+                )
+                try:
+                    self.unlink_idle(self.root, alias)
+                except astra.Interrupted:
+                    return
+                raise astra.Error("open-file guard ignored on this volume")
+            finally:
+                for item in (alias, name):
+                    if same(st, info(self.root, item)):
+                        os.unlink(item, dir_fd=self.root)
+
+    def probe_idle(self, tmp, old, previous):
+        # Hide the inode first, then check for open descriptors *before*
+        # hashing. An editor could save and close between a hash and unlink.
+        if (not old or not stat.S_ISREG(old.st_mode) or old.st_nlink != 1
+                or identity(old) != previous[:2]):
+            raise astra.Conflict("local file changed during replacement")
+        os.link("old", "probe", src_dir_fd=tmp, dst_dir_fd=tmp, follow_symlinks=False)
+        self.unlink_idle(tmp, "probe")
+        current = info(tmp, "old")
+        require(same(old, current), "displaced file changed, manual recovery required")
+        return current
 
     def check_root(self):
         with directory(None, self.work.parts[1:]) as current:
@@ -483,6 +546,19 @@ class Folder:
                 require(identity(st) == job["identity"], "sync staging folder changed")
                 with directory(fd, [stage]) as tmp:
                     old, new, target = info(tmp, "old"), info(tmp, "new"), info(fd, name)
+                    guarded = self.guard_open_files or job.get("guard_open_files")
+                    probe = info(tmp, "probe") if job.get("guard_open_files") else None
+                    if probe is not None:
+                        # A crash or EBUSY left the extra link. Never remove an
+                        # unfamiliar file or mistake this alias for an editor save.
+                        require(
+                            not job.get("done") and same(old, probe) and old.st_nlink == 2
+                            and stat.S_ISREG(old.st_mode) and job["previous"]
+                            and identity(old) == job["previous"][:2],
+                            "unexpected sync probe, manual recovery required",
+                        )
+                        os.unlink("probe", dir_fd=tmp)
+                        old = info(tmp, "old")
                     saved = job.get("copy")
                     preserved = saved and same(old, info(fd, saved))
                     installed = same(new, target)
@@ -504,6 +580,12 @@ class Folder:
                                 os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
                                 os.fsync(fd)
                             else:
+                                if guarded and not self.guard_open_files:
+                                    self.check_guard()
+                                if job.get("guard_open_files") and not job.get("done"):
+                                    # A racing save can occupy the name before the
+                                    # original probe finishes. Check before rehashing.
+                                    old = self.probe_idle(tmp, old, job["previous"])
                                 # The published baseline may already have advanced.
                                 # Never drop an unfamiliar inode on restart.
                                 safe = (
@@ -531,7 +613,10 @@ class Folder:
                                 current and stamp(current) == job["verified"] and current.st_nlink == 1,
                                 f"changed file retained in {stage}/old, manual recovery required",
                             )
-                        os.unlink("old", dir_fd=tmp)
+                        if guarded and job.get("verified"):
+                            self.unlink_idle(tmp, "old")
+                        else:
+                            os.unlink("old", dir_fd=tmp)
                     if new is not None:
                         os.unlink("new", dir_fd=tmp)
                     os.fsync(tmp)
@@ -560,6 +645,8 @@ class Folder:
                 "path": path, "stage": stage, "identity": identity(info(fd, stage)),
                 "previous": local and local["stamp"], "copy": copy and copy.rpartition("/")[2],
             }
+            if self.guard_open_files and local and not copy:
+                job["guard_open_files"] = True
             with self.ledger.db:
                 self.ledger.put("local", job)
             try:
@@ -596,6 +683,8 @@ class Folder:
                         os.rename(name, "old", src_dir_fd=fd, dst_dir_fd=tmp)
                         os.fsync(tmp)
                         captured = info(tmp, "old")
+                        if job.get("guard_open_files"):
+                            captured = self.probe_idle(tmp, captured, job["previous"])
                         # A rename changes ctime. Matching size and mtime alone
                         # cannot prove the displaced bytes are still the baseline.
                         if (stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1
