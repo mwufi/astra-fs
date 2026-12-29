@@ -22,6 +22,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   changes REV --since ID [-n COUNT]              Poll a first-parent cursor
   summary REV                                    Inspect logical and stored sizes
   apply MANIFEST --base ID [-b BRANCH] [-m MSG]  Atomically apply file operations
+  patch PATH MANIFEST --base ID [-b BRANCH]     Publish verified byte ranges and report pack I/O
   replace PATH FILE --base ID [-b BRANCH]        Publish one replacement
   revert REV --base ID [-b BRANCH]               Restore a snapshot
   prefetch REV --cache DIR [--only PATH]         Warm packs, or use --metadata
@@ -120,14 +121,14 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     let n:u64 = match a.cmd {
         "branches" | "cache" | "audit" => 0,
         "promote" | "integrate" | "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
-        "import" | "mirror" | "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
+        "import" | "mirror" | "checkout" | "patch" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
         "verify-folder" => 3,
         _ => fail bad("unknown command: ${a.cmd}")
     }
     if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
     if !has_message && a.cmd == "apply" { a.message = "apply changes" }
     if !has_message && a.cmd == "import" { a.message = "import ${a.items[1]}" }
-    let update = a.cmd == "promote" || a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace" || a.cmd == "import"
+    let update = a.cmd == "promote" || a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace" || a.cmd == "import" || a.cmd == "patch"
     if update && a.base.is_empty() { fail bad("${a.cmd} requires --base ID") }
     if a.cmd == "changes" && a.since.is_empty() { fail bad("changes requires --since ID") }
     if a.json && a.cmd != "log" && a.cmd != "diff" { fail bad("--json requires log or diff") }
@@ -141,7 +142,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     for flag in used {
         let allowed = match flag {
             "--branch" | "-b" | "--base" => update || a.cmd == "push" || a.cmd == "mirror",
-            "-m" | "--message" => a.cmd == "push" || a.cmd == "apply" || a.cmd == "import",
+            "-m" | "--message" => a.cmd == "push" || a.cmd == "apply" || a.cmd == "import" || a.cmd == "patch",
             "--allow-path" => a.cmd == "merge",
             "--only" => a.cmd == "checkout" || a.cmd == "prefetch",
             "--length" | "--offset" => a.cmd == "cat",
@@ -177,6 +178,7 @@ priv fn dispatch(mut s:Session, a:Args)
     if a.cmd == "apply" { output(s.apply(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "push" { output(s.push_tree(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "import" { output(s.import_folder(a.branch,a.base,first,a.items[1],a.message)?)?; return }
+    if a.cmd == "patch" { output(s.patch_file(a.branch,a.base,first,a.items[1],a.message)?)?; return }
     if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
     if a.cmd == "integrate" { output(s.integrate(a.branch,a.base,first,a.dry)?)?; return }

@@ -1,0 +1,336 @@
+namespace drift
+
+// PATCH/1\n, then little-endian u64 size, keep, count and count repetitions
+// of (u64 offset, u64 length, raw bytes). No object addresses or local paths.
+priv const PATCH_LIMIT: u64 = 4_194_304
+priv const PATCH_PARTS: u64 = 256
+priv const PATCH_READ_LIMIT: u64 = 67_108_864
+priv const PATCH_MANIFEST_LIMIT: u64 = 32 + 16 * PATCH_PARTS + PATCH_LIMIT
+
+@derive(Copy)
+priv struct PatchPart {
+    start: u64
+    end: u64
+    data: u64
+}
+
+priv struct Patch {
+    size: u64
+    keep: u64
+    parts: Vec<PatchPart> = []
+}
+
+priv fn decode_patch(raw: [u8]) -> Patch fails {format.Invalid} {
+    if raw.len() < 32 || raw.len() > PATCH_MANIFEST_LIMIT ||
+       !std.bytes.eq(raw[0..8], "PATCH/1\n") { fail bad("invalid patch header") }
+    let size = std.bytes.load_u64_le(raw, 8)
+    let keep = std.bytes.load_u64_le(raw, 16)
+    let count = std.bytes.load_u64_le(raw, 24)
+    if size > 9_223_372_036_854_775_807 || keep > size || size - keep > PATCH_LIMIT ||
+       count > PATCH_PARTS { fail bad("invalid patch bounds") }
+    let spec = Patch {size, keep}
+    let pos: u64 = 32
+    let previous: u64 = 0
+    let left = PATCH_LIMIT
+    for _ in 0..count {
+        if raw.len() - pos < 16 { fail bad("short patch record") }
+        let start = std.bytes.load_u64_le(raw, pos)
+        let n = std.bytes.load_u64_le(raw, pos+8)
+        pos += 16
+        if start < previous || start >= size || n == 0 || n > size - start ||
+           n > left || n > raw.len() - pos { fail bad("invalid patch part") }
+        previous = start + n
+        spec.parts.push(PatchPart {start, end:previous, data:pos})
+        left -= n
+        pos += n
+    }
+    if pos != raw.len() { fail bad("extra patch bytes") }
+    spec
+}
+
+@derive(Copy)
+priv struct PatchSpan {
+    start: u64
+    end: u64
+    first: u64
+    dirty: bool
+    index: u64 = 0
+}
+
+@derive(Copy)
+priv struct SplitChunk {
+    start: u64
+    end: u64
+    parent: u64
+}
+
+priv struct PatchPlan {
+    chunks: Vec<format.Locator> = []
+    edits: Vec<PatchSpan> = []
+    splits: Vec<SplitChunk> = []
+    tail: u64 = 0
+}
+
+priv fn patch_span(spec: Patch, start: u64, n: u64, regrow: bool) -> PatchSpan {
+    let end = if regrow { start + n } else { std.num.min(start + n, spec.keep) }
+    // Consolidate a short tail on append.
+    if end == spec.keep && end - start < FRAME_BYTES { end = spec.size }
+    let lo: u64 = 0
+    let hi = spec.parts.len()
+    while lo < hi {
+        let mid = lo + (hi - lo)/2
+        if spec.parts[mid].end <= start { lo = mid + 1 } else { hi = mid }
+    }
+    let dirty = end > spec.keep || end < start + n ||
+                (lo < spec.parts.len() && spec.parts[lo].start < end)
+    PatchSpan {start, end, first:lo, dirty}
+}
+
+priv fn PatchPlan.add(mut plan: PatchPlan, move loc: format.Locator, span: PatchSpan) {
+    if span.dirty {
+        let edit = span
+        edit.index = plan.chunks.len()
+        plan.edits.push(edit)
+    }
+    plan.chunks.push(move loc)
+    plan.tail = span.end
+}
+
+// Match the reference writer's decoded index allowance. At most 166 bytes
+// per locator plus 67 per hash, with room for the path, attributes and suffix.
+priv fn patch_frame_budget(old: [format.Locator]) -> u64 {
+    let slots: u64 = 1_073_741_824 / FRAME_BYTES
+    let used = old.len() * 166 + 65_536
+    for loc in old {
+        if loc.size <= FRAME_BYTES && slots > 0 { slots -= 1 }
+        used += loc.frames.len() * 67
+    }
+    if used >= 67_108_864 { return 0 }
+    std.num.min(slots, (67_108_864 - used)/100)
+}
+
+// Charge the original touched chunks before any source range or immutable
+// write. A split uses only the frame hashes from the verified pinned page.
+priv fn patch_plan(spec: Patch, file: format.Entry) -> PatchPlan fails {format.Invalid} {
+    if file.kind != "file" || spec.keep > file.size { fail bad("invalid patch target") }
+    if spec.parts.is_empty() && spec.keep == spec.size && spec.size == file.size {
+        fail bad("empty patch")
+    }
+    let plan = PatchPlan {}
+    let budget = patch_frame_budget(file.chunks)
+    let touched: u64 = 0
+    for i in 0..file.chunks.len() {
+        let start = plan.tail
+        if start >= spec.keep { break }
+        let loc = file.chunks[i]
+        let regrow = spec.keep < spec.size && spec.size == start + loc.size
+        let edit = patch_span(spec, start, loc.size, regrow)
+        if !edit.dirty {
+            plan.add(loc.clone(), edit)
+            continue
+        }
+        touched += loc.size
+        if touched > PATCH_READ_LIMIT { fail bad("patch touches too many source bytes") }
+        if loc.size == loc.total && loc.id != loc.pack { fail bad("invalid patch locator") }
+        if !loc.frames.is_empty() && loc.frames.len() <= budget {
+            let pieces: Vec<PatchSpan> = []
+            let split = false
+            for j in 0..loc.frames.len() {
+                let pos = start + j * FRAME_BYTES
+                if pos >= spec.keep && !regrow { split = true; break }
+                let n = std.num.min(FRAME_BYTES, loc.size - j * FRAME_BYTES)
+                let part = patch_span(spec, pos, n, regrow)
+                if !part.dirty { split = true }
+                pieces.push(part)
+            }
+            // Dense changes retain one chunk and check both digest levels.
+            if split {
+                let begin = plan.chunks.len()
+                for j in 0..pieces.len() {
+                    let at = j * FRAME_BYTES
+                    let frame = format.Locator {
+                        id:loc.frames[j].clone(), size:std.num.min(FRAME_BYTES, loc.size - at),
+                        pack:loc.pack.clone(), offset:loc.offset + at, total:loc.total
+                    }
+                    plan.add(move frame, pieces[j])
+                }
+                budget -= pieces.len()
+                if pieces.len() == loc.frames.len() {
+                    plan.splits.push(SplitChunk {start:begin, end:plan.chunks.len(), parent:i})
+                }
+                continue
+            }
+        }
+        plan.add(loc.clone(), edit)
+    }
+    plan
+}
+
+priv fn Patch.fill(spec: Patch, mut out: std.bytes.Bytes, original: [u8],
+                   base: u64, start: u64, end: u64) {
+    let kept = std.num.max(start, std.num.min(spec.keep, end))
+    if kept > start { out.push_bytes(original[start-base..kept-base]) }
+    if end > kept { out.push_bytes(std.bytes.Bytes.zeroed(end-kept)) }
+}
+
+priv fn patch_overlay(spec: Patch, raw: [u8], span: PatchSpan, original: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let pos = span.start
+    for i in span.first..spec.parts.len() {
+        let part = spec.parts[i]
+        if part.start >= span.end { break }
+        let lo = std.num.max(span.start, part.start)
+        let hi = std.num.min(span.end, part.end)
+        spec.fill(mut out, original, span.start, pos, lo)
+        let at = part.data + (lo - part.start)
+        out.push_bytes(raw[at..at + (hi - lo)])
+        pos = hi
+    }
+    spec.fill(mut out, original, span.start, pos, span.end)
+    out
+}
+
+priv fn PatchPlan.rewrite(mut plan: PatchPlan, mut s: Session, mut packer: Packer,
+                         spec: Patch, raw: [u8])
+    needs {std.sys.Fs, std.sys.Process} fails {format.Invalid, store.Problem} {
+    let i: u64 = 0
+    while i < plan.edits.len() {
+        // Merge adjacent physical spans without fetching gaps. Never read
+        // through the cache, including when a part overwrites a whole frame.
+        let first = plan.edits[i].index
+        let pack = plan.chunks[first].pack.clone()
+        let total = plan.chunks[first].total
+        let start = plan.chunks[first].offset
+        let end = start + plan.chunks[first].size
+        let next = i + 1
+        while next < plan.edits.len() {
+            let k = plan.edits[next].index
+            let loc = plan.chunks[k]
+            if k != plan.edits[next-1].index + 1 || loc.pack != pack || loc.offset != end { break }
+            if loc.total != total { fail bad("inconsistent patch pack length") }
+            end += loc.size
+            next += 1
+        }
+        let data = store.range(mut s.client, obj_key("packs", pack)?, start, end-start)?
+        if data.len() != end-start { fail bad("short patch range") }
+        s.gets += 1
+        s.read_bytes += data.len()
+        for j in i..next {
+            let loc = plan.chunks[plan.edits[j].index]
+            let at = loc.offset - start
+            check_data(loc, data[at..at + loc.size], true)?
+        }
+        for j in i..next {
+            let span = plan.edits[j]
+            let k = span.index
+            let at = plan.chunks[k].offset - start
+            let source = data[at..at + plan.chunks[k].size]
+            let changed = patch_overlay(spec, raw, span, source)
+            if !std.bytes.eq(source, changed.view_of()) {
+                plan.chunks[k] = packer.add(mut s, changed.view_of())?
+            }
+        }
+        i = next
+    }
+    if plan.tail < spec.size {
+        let span = patch_span(spec, plan.tail, spec.size - plan.tail, true)
+        let suffix = patch_overlay(spec, raw, span, [])
+        plan.chunks.push(packer.add(mut s, suffix.view_of())?)
+    }
+}
+
+// Before Packer.finish, only freshly written locators have an empty pack.
+// Collapse untouched runs back to their parent to preserve content_id on no-ops.
+priv fn patch_chunks(move plan: PatchPlan, old: [format.Locator]) -> Vec<format.Locator> {
+    let PatchPlan {chunks, splits, ..} = move plan
+    if splits.is_empty() { return move chunks }
+    for group in splits {
+        let changed = false
+        for i in group.start..group.end {
+            if chunks[i].pack.is_empty() { changed = true; break }
+        }
+        if !changed {
+            chunks[group.start] = old[group.parent].clone()
+            for i in group.start+1..group.end { chunks[i].size = 0 }
+        }
+    }
+    let result: Vec<format.Locator> = []
+    for loc in move chunks {
+        if loc.size > 0 { result.push(move loc) }
+    }
+    result
+}
+
+@derive(std.Json)
+priv struct PatchResult {
+    commit: str
+    patch_read_bytes: u64
+    patch_write_bytes: u64
+    patch_pack_gets: u64
+    patch_pack_puts: u64
+}
+
+// Walk ancestors in decreasing path order, opening each additional page
+// at most once. A missing directory or a link cannot name a writable file.
+priv fn Session.patch_parents(mut s: Session, c: format.Commit, page: u64,
+                              rows: [format.Entry], path: str)
+    needs {std.sys.Fs, std.sys.Process} fails {std.sys.IoError, format.Invalid, store.Problem} {
+    let parent = path.clone()
+    let current = page
+    let earlier: Vec<format.Entry> = []
+    while !parent.is_empty() {
+        parent = std.path.parent(parent) ?? ""
+        let pos = page_for(c, parent)?
+        if pos != current {
+            earlier = s.load_page(c, pos)?
+            current = pos
+        }
+        let dir = if pos == page { rows[file_index(rows, parent)?].kind == "dir" }
+                  else { earlier[file_index(earlier, parent)?].kind == "dir" }
+        if !dir { fail bad("invalid patch parent") }
+    }
+}
+
+pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, manifest: str, message: str) -> str
+    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio}
+    fails {std.sys.IoError, format.Invalid, store.Problem} {
+    format.check_id(base)?
+    format.check_path(path)?
+    format.check_portable(path)?
+    if path.is_empty() || message.len() > 4096 { fail bad("invalid patch arguments") }
+    if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(manifest, PATCH_MANIFEST_LIMIT)?
+    let spec = decode_patch(raw)?
+    let c = s.commit(base)?
+    let page = page_for(c, path)?
+    let rows = s.load_page(c, page)?
+    let index = file_index(rows, path)?
+    s.patch_parents(c, page, rows, path)?
+    let plan = patch_plan(spec, rows[index])?
+    let gets = s.gets
+    let puts = s.puts
+    let read = s.read_bytes
+    let sent = s.sent_bytes
+    let packer = Packer.start([])
+    plan.rewrite(mut s, mut packer, spec, raw)?
+    rows[index].chunks = patch_chunks(move plan, rows[index].chunks)
+    rows[index].size = spec.size
+    rows[index].mtime = std.sys.Clock.wall().ns
+    packer.finish(mut s, mut rows)?
+    let result = PatchResult {
+        commit:"", patch_read_bytes:s.read_bytes - read, patch_write_bytes:s.sent_bytes - sent,
+        patch_pack_gets:s.gets - gets, patch_pack_puts:s.puts - puts
+    }
+
+    // Like replace, update only the target page and the descriptor. Publish
+    // the immutable candidate with one conditional branch advance.
+    let known: Set<str> = Set.new()
+    known.insert(c.pages[page].id.clone())
+    let pages: Vec<format.Page> = []
+    for i in 0..c.pages.len() {
+        if i == page { s.write_block(rows, known, mut pages)? }
+        else { pages.push(c.pages[i].clone()) }
+    }
+    result.commit = s.publish(branch, base, "", message, move pages)?
+    std.json.encode(result)
+}

@@ -753,6 +753,59 @@ class Origin:
         if spec.size > max_file:
             raise Error(413, "file exceeds the configured upload limit")
         with self._publication():
+            if self.engine:
+                import struct
+
+                # Send only the bounded patch payload. Blood opens the exact
+                # base page, verifies the ranges and performs the conditional write.
+                with tempfile.TemporaryDirectory(prefix="astra-patch-") as private:
+                    path = Path(private) / "patch"
+                    with path.open("xb") as fp:
+                        fp.write(struct.pack(
+                            "<8sQQQ", b"PATCH/1\n", spec.size, spec.keep, len(spec.parts)
+                        ))
+                        for offset, data in spec.parts:
+                            fp.write(struct.pack("<QQ", offset, len(data)))
+                            fp.write(data)
+                    try:
+                        raw = self.engine.run(
+                            "patch", "--base", spec.base, "-b", spec.branch, "-m", spec.message,
+                            "--", spec.path, str(path),
+                        )
+                    except Conflict:
+                        # Distinguish a missing branch without a second head
+                        # lookup on every successful native publication.
+                        self.repo.head(spec.branch)
+                        raise
+                    except OSError:
+                        # Native diagnostics stay private. Classify input errors
+                        # against the original pin only. Never retry publication,
+                        # including after a lost acknowledgment.
+                        try:
+                            original = self.repo.snapshot(spec.base).entry(spec.path)
+                        except Missing:
+                            raise Corrupt("missing patch metadata") from None
+                        except FileNotFoundError:
+                            original = None
+                        if not original or original["kind"] != "file":
+                            raise Error(409, "expected an existing file") from None
+                        spec.plan(original)
+                        raise
+                try:
+                    report = json.loads(raw)
+                    fields = {
+                        "patch_read_bytes", "patch_write_bytes", "patch_pack_gets", "patch_pack_puts",
+                    }
+                    if not isinstance(report, dict) or report.keys() != fields | {"commit"}:
+                        raise ValueError
+                    commit = report.pop("commit")
+                    if not isinstance(commit, str) or not ID.fullmatch(commit):
+                        raise ValueError
+                    if any(type(n) is not int or n < 0 for n in report.values()):
+                        raise ValueError
+                except ValueError:
+                    raise OSError("invalid native patch result") from None
+                return commit, report
             if self.repo.head(spec.branch)[0] != spec.base:
                 raise Conflict()
             with self.view(spec.base) as view:

@@ -1,17 +1,20 @@
 """Measure logical v1 object traffic on disposable, generated data.
 
-Run python3 -IB tests/patch_probe.py [--root PATH] once per trusted source tree.
-An extracted git archive works too. No native binary or external store is used.
+Run python3 -IB tests/patch_probe.py [--root PATH | --bin ./drift].
+Use --root for a trusted reference tree or --bin for native writes and reads.
 Read probes start cold after metadata load and repeat the first request last.
 """
 
 import argparse
+import contextlib
 import json
 import random
+import subprocess
 import sys
 import tempfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 
 def seed(store, files):
@@ -28,6 +31,19 @@ def seed(store, files):
 
 
 def probe_reads(store, pin, requests):
+    if args.bin:
+        cache = store.parent / (pin + "-cache")
+        cmd = [args.bin, "--store", store, "--cache", cache, "--stats"]
+        subprocess.run([*cmd, "prefetch", "--metadata", pin], capture_output=True, check=True)
+        sizes = []
+        for name, offset, expected in requests:
+            result = subprocess.run(
+                [*cmd, "cat", pin, name, "--offset", str(offset), "--length", str(len(expected))],
+                capture_output=True, check=True,
+            )
+            assert result.stdout == expected
+            sizes.append(json.loads(result.stderr)["get_bytes"])
+        return sizes
     repo = Repo(store, workers=1)
     view = repo.snapshot(pin)
     _ = view.entries
@@ -44,20 +60,32 @@ def edit(store, branch, base, original, parts, destination):
     rows = repo.snapshot(base).entries.copy()
     size = len(original)
     spec = Patch(branch, base, "render", size, "Edit", size, parts)
-    before = repo.io.counts.copy()
-    changed, cost = spec.rewrite(repo, rows["render"])
-    delta = repo.io.counts - before
-    assert cost == dict(
-        patch_read_bytes=delta["get_bytes"],
-        patch_write_bytes=delta["put_bytes"],
-        patch_pack_gets=delta["packs_gets"],
-        patch_pack_puts=delta["packs_puts"],
-    )
-    # Normalize the page's only variable field for reproducible compression.
-    rows["render"] = dict(changed, mtime=1_700_000_000_000_000_000)
-    before = repo.io.counts["put_bytes"]
-    tip = repo.publish(branch, base, rows, {}, "Edit")
-    cost["metadata_put_bytes"] = repo.io.counts["put_bytes"] - before
+    if args.bin:
+        actor = SimpleNamespace(can_write=lambda branch, path: True)
+        with contextlib.closing(Origin(store, args.bin)) as origin:
+            pin, cost = origin.patch(spec, actor, size)
+        tip = repo.snapshot(pin)
+        changed = tip.entry("render")
+        # Each generated case replaces a single page, descriptor and branch ref.
+        cost["metadata_put_bytes"] = (
+            sum(len(repo.origin("pages", h)) for h in tip.ids)
+            + len(repo.origin("commits", pin)) + 64
+        )
+    else:
+        before = repo.io.counts.copy()
+        changed, cost = spec.rewrite(repo, rows["render"])
+        delta = repo.io.counts - before
+        assert cost == dict(
+            patch_read_bytes=delta["get_bytes"],
+            patch_write_bytes=delta["put_bytes"],
+            patch_pack_gets=delta["packs_gets"],
+            patch_pack_puts=delta["packs_puts"],
+        )
+        # Normalize the page's only variable field for reproducible compression.
+        rows["render"] = dict(changed, mtime=1_700_000_000_000_000_000)
+        before = repo.io.counts["put_bytes"]
+        tip = repo.publish(branch, base, rows, {}, "Edit")
+        cost["metadata_put_bytes"] = repo.io.counts["put_bytes"] - before
     pages = [repo.origin("pages", h) for h in tip.ids]
     cost.update(
         patch_bytes=sum(len(data) for _, data in parts),
@@ -116,12 +144,16 @@ def run(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--bin", type=Path)
+    source.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     if not __debug__:
         parser.error("run with assertions enabled")
     sys.path.insert(0, str(args.root.resolve(strict=True)))
-    from bridges.cloud.origin import Patch
+    if args.bin:
+        args.bin = args.bin.resolve(strict=True)
+    from bridges.cloud.origin import Origin, Patch
     from reference.driftfs.layout import FRAME, Packer
     from reference.driftfs.repo import Repo
 

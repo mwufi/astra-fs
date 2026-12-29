@@ -1,0 +1,75 @@
+namespace drift
+
+priv fn patch_header(size:u64, keep:u64, count:u64) -> std.bytes.Bytes {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("PATCH/1\n")
+    raw.push_u64_le(size)
+    raw.push_u64_le(keep)
+    raw.push_u64_le(count)
+    raw
+}
+
+test "patch records are bounded before any byte slicing" {
+    let raw = patch_header(6, 6, 1)
+    raw.push_u64_le(2)
+    raw.push_u64_le(3)
+    raw.push_str("abc")
+    for i in 0..raw.len() {
+        assert (try decode_patch(raw.view_range(0,i))).is_err()
+    }
+    let spec = decode_patch(raw)?
+    let span = patch_span(spec, 0, 6, false)
+    assert std.bytes.eq(patch_overlay(spec, raw, span, "123456"), "12abc6")
+    raw.push_str("!")
+    assert (try decode_patch(raw)).is_err()
+    assert (try decode_patch(patch_header(std.u64.MAX, 0, 0))).is_err()
+    let overflow = patch_header(6, 6, 1)
+    overflow.push_u64_le(1)
+    overflow.push_u64_le(std.u64.MAX)
+    assert (try decode_patch(overflow)).is_err()
+}
+
+test "patch clipping uses the low water mark even when regrowing to the old size" {
+    let raw = patch_header(9, 3, 2)
+    raw.push_u64_le(1)
+    raw.push_u64_le(4)
+    raw.push_str("wxyz")
+    raw.push_u64_le(8)
+    raw.push_u64_le(1)
+    raw.push_str("!")
+    let spec = decode_patch(raw)?
+    let left = patch_span(spec, 0, 4, true)
+    let right = patch_span(spec, 4, 5, true)
+    assert std.bytes.eq(patch_overlay(spec, raw, left, "abcd"), "awxy")
+    assert std.bytes.eq(patch_overlay(spec, raw, right, "efghi"), "z\0\0\0!")
+}
+
+test "patch preflight charges original chunks and caps expansion across saves" {
+    let id = digest("placeholder")
+    let loc = format.Locator {id:id.clone(), size:chunk.MAX_SIZE, pack:id.clone(),
+                              offset:0, total:chunk.MAX_SIZE}
+    for _ in 0..chunk.MAX_SIZE/FRAME_BYTES { loc.frames.push(id.clone()) }
+    let row = format.Entry {path:"asset", kind:"file", mode:420, mtime:0}
+    let spec = Patch {size:PATCH_READ_LIMIT, keep:PATCH_READ_LIMIT}
+    for _ in 0..PATCH_READ_LIMIT/chunk.MAX_SIZE {
+        spec.parts.push(PatchPart {start:row.size, end:row.size+1, data:0})
+        row.chunks.push(loc.clone())
+        row.size += loc.size
+    }
+    let plan = patch_plan(spec, row)?
+    assert plan.edits.len() == row.chunks.len()
+    assert plan.chunks.len() == PATCH_READ_LIMIT/FRAME_BYTES
+    spec.parts.push(PatchPart {start:row.size, end:row.size+1, data:0})
+    row.chunks.push(move loc)
+    row.size += chunk.MAX_SIZE
+    spec.size = row.size
+    spec.keep = row.size
+    assert (try patch_plan(spec, row)).is_err()
+
+    let small = format.Locator {id:id.clone(), size:FRAME_BYTES, pack:id,
+                                offset:0, total:FRAME_BYTES}
+    let existing: Vec<format.Locator> = []
+    let budget = patch_frame_budget(existing)
+    for _ in 0..budget { existing.push(small.clone()) }
+    assert patch_frame_budget(existing) == 0
+}

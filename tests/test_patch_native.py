@@ -1,0 +1,250 @@
+"""Black-box checks for Blood's PATCH/1 writer against independent v1 fixtures."""
+
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from bisect import bisect_right
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bridges.cloud.origin import Patch
+from reference.driftfs.layout import FRAME, Packer, key, pages
+from reference.driftfs.repo import Repo
+
+BIN = os.getenv("DRIFT_BIN")
+MAX = 16 << 20
+LIMIT = 4 << 20
+
+
+def manifest(size, keep, parts=()):
+    header = b"PATCH/1\n" + struct.pack("<QQQ", size, keep, len(parts))
+    return header + b"".join(struct.pack("<QQ", pos, len(data)) + data for pos, data in parts)
+
+
+@unittest.skipUnless(BIN, "set DRIFT_BIN to the native executable")
+class NativePatch(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.store = self.root / "store"
+        self.repo = Repo(self.store)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("DRIFT_")}
+
+    def seed(self, data, *, repeat=1, pad=b""):
+        packer = Packer({}, self.repo.io.put)
+        if pad:
+            packer.add(pad)
+        loc = packer.add(data)
+        packer.flush()
+        file = dict(
+            kind="file", mode=0o640, mtime=1, size=len(data) * repeat, chunks=[loc] * repeat
+        )
+        rows = {"": dict(kind="dir", mode=0o755, mtime=1), "asset": file, "clone": file}
+        return self.repo._finish("main", None, None, rows, "seed").id
+
+    def cli(self, *args, status=0):
+        result = subprocess.run(
+            [BIN, "--store", self.store, "--stats", *args],
+            env=self.env, capture_output=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, status, (args, result.stderr))
+        return result
+
+    def invoke(self, base, data, status=0, target="asset"):
+        path = self.root / "manifest"
+        path.write_bytes(data)
+        return self.cli(
+            "patch", "--base", base, "-b", "main", "-m", "edit", "--", target, path,
+            status=status,
+        )
+
+    def metadata(self, view):
+        # Only the branch ref, the descriptor and the target page are needed.
+        page = view.ids[bisect_right(view.starts, "asset") - 1]
+        return 64 + sum(
+            (self.store / key(kind, h)).stat().st_size
+            for kind, h in (("commits", view.id), ("pages", page))
+        )
+
+    def save(self, base, parts, costs, *, size=None, keep=None):
+        old = self.repo.snapshot(base)
+        original = old.read("asset")
+        size = len(original) if size is None else size
+        keep = size if keep is None else keep
+        expected = bytearray(original[:keep]) + bytes(size - keep)
+        for pos, data in parts:
+            expected[pos : pos + len(data)] = data
+
+        result = self.invoke(base, manifest(size, keep, parts))
+        reply = json.loads(result.stdout)
+        pin = reply.pop("commit")
+        view = Repo(self.store).snapshot()
+        self.assertEqual(view.id, pin)
+        self.assertEqual(view.commit["parents"], [base])
+        self.assertEqual(view.commit["message"], "edit")
+        self.assertEqual(view.entry("clone"), old.entry("clone"))
+        entry = view.entry("asset")
+        self.assertGreater(entry["mtime"], 1)
+        # The oracle must never repair a missing native write.
+        spec = Patch("main", base, "asset", size, "edit", keep, parts)
+        with patch.object(self.repo.io, "put"):
+            oracle, counters = spec.rewrite(self.repo, old.entry("asset"))
+        self.assertEqual(entry, dict(oracle, mtime=entry["mtime"]))
+        self.assertEqual(reply, counters)
+        read, written, gets, puts = costs
+        self.assertEqual(reply, dict(
+            patch_read_bytes=read, patch_write_bytes=written,
+            patch_pack_gets=gets, patch_pack_puts=puts,
+        ))
+        stats = json.loads(result.stderr)
+        self.assertEqual(stats["cache_hits"], 0)
+        self.assertEqual(stats["puts"], 3 + puts)
+        self.assertEqual(stats["put_bytes"], self.metadata(view) + written)
+        self.assertEqual(stats["gets"], 3 + gets)
+        self.assertEqual(stats["get_bytes"], self.metadata(old) + read)
+
+        self.cli("verify", "--history", pin)
+        out = self.root / pin
+        self.cli("checkout", pin, out)
+        self.assertEqual((out / "asset").read_bytes(), expected)
+        self.assertEqual((out / "clone").read_bytes(), old.read("clone"))
+        self.assertEqual(Repo(self.store).snapshot(base).read("asset"), original)
+        return pin
+
+    def test_one_frame_and_one_page_then_cold_seeks(self):
+        data = hashlib.shake_256(b"distinct frames").digest(MAX)
+        base = self.seed(data)
+        rows = self.repo.snapshot(base).entries.copy()
+        for i in range(1024):
+            rows[f"other-{i:04d}"] = dict(kind="dir", mode=0o755, mtime=0)
+        before = self.repo.publish("main", base, rows, {})
+        self.assertGreater(len(before.ids), 1)
+        pin = self.save(before.id, ((96 * FRAME + 333, b"abcdefghij"),), (FRAME, FRAME, 1, 1))
+        self.assertEqual(self.repo.snapshot(pin).ids[1:], before.ids[1:])
+        self.env["DRIFT_CACHE"] = str(self.root / "cache")
+        self.cli("prefetch", pin, "--metadata")
+        for j, i in enumerate((1, 44, 102, 1)):
+            offset = i * FRAME + 7
+            result = self.cli("cat", pin, "asset", "--offset", str(offset), "--length", "1")
+            self.assertEqual(result.stdout, data[offset : offset + 1])
+            self.assertEqual(json.loads(result.stderr)["get_bytes"], FRAME if j < 3 else 0)
+
+    def test_frame_crossing_and_stale_retry(self):
+        base = self.seed(hashlib.shake_256(b"maximum chunk").digest(MAX))
+        parts = ((96 * FRAME - 5, b"abcdefghij"),)
+        pin = self.save(base, parts, (2 * FRAME, 2 * FRAME, 1, 1))
+        self.invoke(base, manifest(MAX, MAX, parts), status=3)
+        self.assertEqual(self.repo.head("main")[0], pin)
+
+    def test_cold_journal_after_tail_edit(self):
+        base = self.seed(b"B" * MAX)
+        pin = self.save(base, ((MAX - 128, b"From-Linux"),), (FRAME, FRAME, 1, 1))
+        parts = tuple((i * FRAME + 11, b"Z") for i in range(40))
+        self.save(pin, parts, (40 * FRAME, FRAME, 1, 1))
+
+    def test_nonzero_pack_offset_noop_truncate_and_regrow(self):
+        data = hashlib.shake_256(b"shared pack").digest(6 * FRAME + 11)
+        base = self.seed(data, pad=b"pack prefix")
+        pos = 2 * FRAME + 5
+        pin = self.save(base, ((pos, data[pos : pos + 8]),), (FRAME, 0, 1, 0))
+        self.assertEqual(
+            self.repo.snapshot(pin).entry("asset")["chunks"],
+            self.repo.snapshot(base).entry("asset")["chunks"],
+        )
+        parts = ((pos - 1, b"abc"), (pos + 9, b"!"))
+        pin = self.save(pin, parts, (FRAME, 15, 1, 1), size=pos + 10, keep=pos)
+        self.save(pin, (), (0, 0, 0, 0), size=FRAME)
+
+    def reject(self, base, data):
+        objects = set(self.store.glob("*/*/*"))
+        self.invoke(base, data, status=1)
+        self.assertEqual(self.repo.head("main")[0], base)
+        self.assertEqual(set(self.store.glob("*/*/*")), objects)
+
+    def test_invalid_or_oversized_input(self):
+        n = LIMIT + 1
+        base = self.seed(b"A" * n)
+        valid = manifest(n, n, ((0, b"x"),))
+        for i, data in enumerate((
+            b"", b"!" + valid[1:], valid[:31], valid[:-1], valid + b"!",
+            manifest(n, n), manifest(n, 0), manifest(n, n + 1), manifest(n + 1, n + 1),
+            manifest(n, n, ((0, b""),)), manifest(n, n, ((n - 1, b"xy"),)),
+            manifest(n, n, ((0, b"xx"), (1, b"y"))),
+            manifest(n, n, tuple((j, b"x") for j in range(257))),
+            manifest(n, n, ((0, b"x" * n),)),
+            manifest(n, n, (((1 << 64) - 1, b"xx"),)),
+        )):
+            with self.subTest(case=i):
+                self.reject(base, data)
+
+    def test_preflight_rejects_five_maximum_chunks_before_first_flush(self):
+        base = self.seed(b"X" * MAX, repeat=5)
+        # First edit would fill a 4 MiB pack with distinct changed frames.
+        parts = [(0, hashlib.shake_256(b"first").digest(LIMIT - 4))]
+        parts.extend((i * MAX, b"Z") for i in range(1, 5))
+        self.reject(base, manifest(5 * MAX, 5 * MAX, parts))
+
+    def test_existing_immutable_pack_must_match(self):
+        data = b"B" * (6 * FRAME)
+        base = self.seed(data)
+        expected = b"!" + data[1:FRAME]
+        pack = self.store / key("packs", hashlib.sha256(expected).hexdigest())
+        pack.parent.mkdir(exist_ok=True)
+        pack.write_bytes(b"damaged")
+        self.reject(base, manifest(len(data), len(data), ((0, b"!"),)))
+        self.assertEqual(pack.read_bytes(), b"damaged")
+        self.assertEqual(Repo(self.store).snapshot().read("asset"), data)
+
+    def test_ancestor_in_another_page_must_be_a_directory(self):
+        base = self.seed(b"abc")
+        rows = self.repo.snapshot(base).entries.copy()
+        target = "dir/z"
+        rows[target] = rows.pop("asset")
+        rows["dir"] = dict(kind="dir", mode=0o755, mtime=0)
+        for i in range(1024):
+            rows[f"dir/{i:04d}"] = rows["dir"]
+        before = self.repo.publish("main", base, rows, {})
+        self.assertNotEqual(
+            bisect_right(before.starts, "dir"), bisect_right(before.starts, target)
+        )
+        data = manifest(3, 3, ((1, b"!"),))
+        result = self.invoke(before.id, data, target=target)
+        self.assertEqual(json.loads(result.stdout)["patch_read_bytes"], 3)
+        self.assertEqual(self.repo.snapshot().read(target), b"a!c")
+
+        # Forge a validly hashed but structurally invalid tree at the origin.
+        previous, tag = self.repo._start("main", self.repo.head("main")[0])
+        rows["dir"] = dict(kind="link", target="clone", mode=0o777, mtime=0)
+        index = []
+        for ref, payload in pages(rows):
+            self.repo.io.put(key("pages", ref[1]), payload)
+            index.append(ref)
+        malformed = self.repo._commit("main", previous, tag, index, "invalid parent")
+        self.invoke(malformed.id, data, status=1, target=target)
+        self.assertEqual(self.repo.head("main")[0], malformed.id)
+
+    def test_corrupt_second_frame_despite_warm_cache(self):
+        n = 6 * FRAME
+        base = self.seed(b"A" * n)
+        self.env["DRIFT_CACHE"] = str(self.root / "cache")
+        read = ("cat", base, "asset", "--offset", str(FRAME - 1), "--length", "2")
+        self.cli(*read)
+        self.cli("prefetch", base)
+        self.assertEqual(json.loads(self.cli(*read).stderr)["gets"], 0)
+        pack = next((self.store / "packs").glob("*/*"))
+        with pack.open("r+b") as stream:
+            stream.seek(FRAME)
+            stream.write(b"?")
+        self.reject(base, manifest(n, n, ((FRAME - 1, b"xy"),)))
+
+
+if __name__ == "__main__":
+    unittest.main()

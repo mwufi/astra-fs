@@ -388,6 +388,7 @@ class GatewayTest(unittest.TestCase):
         # A real deduplicated v1 file. One 16 MiB pack supplies all 128 logical chunks.
         chunk, size = 16 << 20, 2 << 30
         repo = self.server.origin.repo
+        engine = self.server.origin.engine
         packer = Packer({}, repo.io.put)
         loc = packer.add(b"a" * chunk)
         packer.flush()
@@ -412,12 +413,24 @@ class GatewayTest(unittest.TestCase):
             # Reject read amplification before accessing any source packs.
             sparse = self.patch_body(base, size, size, *((i * chunk, b"b") for i in range(5)))
             self.request("POST", "/v1/patch", sparse, status=413)
-            reply = self.json("POST", "/v1/patch", spec)
+            if engine:
+                with (
+                    patch.object(engine, "run", wraps=engine.run) as run,
+                    patch("bridges.cloud.origin.Patch.rewrite") as rewrite,
+                ):
+                    reply = self.json("POST", "/v1/patch", spec)
+                rewrite.assert_not_called()
+                self.assertEqual(
+                    [c.args[:-1] for c in run.call_args_list if c.args[0] == "patch"],
+                    [("patch", "--base", base, "-b", "main", "-m", spec["message"], "--", "file")],
+                )
+            else:
+                reply = self.json("POST", "/v1/patch", spec)
             self.request("POST", "/v1/patch", spec, status=409)
             reads = [c.args[1:] for c in get.call_args_list if c.args[0].startswith("packs/")]
             writes = [len(c.args[1]) for c in put.call_args_list if c.args[0].startswith("packs/")]
-        self.assertEqual(reads, [(0, FRAME)])
-        self.assertEqual(writes, [FRAME])
+        self.assertEqual(reads, [] if engine else [(0, FRAME)])
+        self.assertEqual(writes, [] if engine else [FRAME])
         self.assertEqual(reply.keys(), {"commit"})
         pin = reply["commit"]
         new = repo.snapshot(pin).entry("file")
@@ -434,8 +447,7 @@ class GatewayTest(unittest.TestCase):
         meter = self.json("GET", "/v1/meter")
         self.assertEqual((meter["patches"], meter["upload_bytes"], meter["patch_bytes"]), (1, 6, 6))
         self.assertEqual((meter["patch_read_bytes"], meter["patch_write_bytes"]), (FRAME, FRAME))
-        self.assertEqual((meter["patch_pack_gets"], meter["patch_pack_puts"]),
-                         (len(reads), len(writes)))
+        self.assertEqual((meter["patch_pack_gets"], meter["patch_pack_puts"]), (1, 1))
         self.assertEqual(meter["file_bytes"], 0)
         self.restart()
         for ref, data in ((base, b"a" * 8), (pin, b"aediteda")):
@@ -610,22 +622,28 @@ class GatewayTest(unittest.TestCase):
         bodies = [self.patch_body(pin, 3, 3, (1, data)) for data in (b"1", b"2")]
         with self.server.patch_slots, self.server.patch_slots:
             self.request("POST", "/v1/patch", bodies[0], status=503)
-        io = self.server.origin.repo.io
-        cas = io.cas
+        origin = self.server.origin
+        # In native mode the conditional ref update happens inside the child.
+        target, method = (origin.engine, "run") if origin.engine else (origin.repo.io, "cas")
+        publish = getattr(target, method)
         barrier = threading.Barrier(2, timeout=10)
 
-        def compete(*args):
-            barrier.wait()
-            return cas(*args)
+        def compete(*args, **kwargs):
+            if not origin.engine or args[0] == "patch":
+                barrier.wait()
+            return publish(*args, **kwargs)
 
         def post(body):
             return self.request("POST", "/v1/patch", body, status=None)[0].status
 
         with (
-            patch.object(io, "cas", side_effect=compete),
+            patch.object(target, method, side_effect=compete) as racing,
             concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool,
         ):
             results = list(pool.map(post, bodies))
+        self.assertEqual(
+            sum(not origin.engine or c.args[0] == "patch" for c in racing.call_args_list), 2
+        )
         self.assertEqual(sorted(results), [200, 409])
         winner = results.index(200)
         self.assertEqual(self.request("GET", "/v1/file?path=file")[1], (b"a1c", b"a2c")[winner])
@@ -633,11 +651,13 @@ class GatewayTest(unittest.TestCase):
         head = self.json("GET", "/v1/head")["commit"]
         body = self.patch_body(head, 3, 3, (0, b"new"))
 
-        def lost_ack(*args):
-            cas(*args)
-            raise OSError("lost acknowledgment")
+        def lost_ack(*args, **kwargs):
+            result = publish(*args, **kwargs)
+            if not origin.engine or args[0] == "patch":
+                raise OSError("lost acknowledgment")
+            return result
 
-        with patch.object(io, "cas", side_effect=lost_ack):
+        with patch.object(target, method, side_effect=lost_ack):
             self.request("POST", "/v1/patch", body, status=502)
         self.request("POST", "/v1/patch", body, status=409)
         self.assertNotEqual(self.json("GET", "/v1/head")["commit"], head)
