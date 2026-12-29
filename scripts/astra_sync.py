@@ -372,6 +372,17 @@ def workspace(args, origin, *, pipe_token=False, local_wal=False, require_bindin
         )
 
 
+def rename_exclusive(src_fd, name, dst_fd, target):
+    """Publish a verified Mac file without briefly creating a second link."""
+    require(sys.platform == "darwin", "exclusive file installation requires macOS")
+    import ctypes
+    rename = ctypes.CDLL(None, use_errno=True).renameatx_np
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    if rename(src_fd, os.fsencode(name), dst_fd, os.fsencode(target), 0x4):  # RENAME_EXCL
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
 class _FileBusy(astra.Interrupted):
     """A guarded local unlink found an open descriptor."""
 
@@ -627,7 +638,13 @@ class Folder:
                         old = info(tmp, "old")
                     saved = job.get("copy")
                     preserved = saved and same(old, info(fd, saved))
-                    installed = same(new, target)
+                    # An exclusive rename consumes the staged name. Trust the
+                    # destination only if its recorded device and inode match.
+                    consumed = job.get("exclusive") and new is None
+                    installed = same(new, target) or (
+                        consumed and target is not None and stat.S_ISREG(target.st_mode)
+                        and identity(target) == job["incoming"]["stamp"][:2]
+                    )
                     restored = same(old, target)
                     if new is not None:
                         require(stat.S_ISREG(new.st_mode), "invalid staged file")
@@ -648,14 +665,15 @@ class Folder:
                             else:
                                 if guarded and not self.guard_open_files:
                                     self.check_guard()
-                                if job.get("guard_open_files") and not job.get("done"):
+                                verified = job.get("done") or (consumed and job.get("verified"))
+                                if job.get("guard_open_files") and not verified:
                                     # A racing save can occupy the name before the
                                     # original probe finishes. Check before rehashing.
                                     old = self.probe_idle(tmp, old, job["previous"])
                                 # The published baseline may already have advanced.
                                 # Never drop an unfamiliar inode on restart.
                                 safe = (
-                                    job.get("verified") == stamp(old) if job.get("done")
+                                    job.get("verified") == stamp(old) if verified
                                     else target is not None and stat.S_ISREG(target.st_mode)
                                     and not saved and self.replicated(path, tmp, old, job)
                                 )
@@ -751,6 +769,8 @@ class Folder:
                         return False
                     if remote:
                         job["incoming"] = row
+                        if self.guard_open_files:
+                            job["exclusive"] = True
                         if reused:
                             job["reused"] = reused
                         with self.ledger.db:
@@ -773,7 +793,15 @@ class Folder:
                             job["verified"] = stamp(captured)
                         if copy:
                             os.link("old", job["copy"], src_dir_fd=tmp, dst_dir_fd=fd)
-                    if remote:
+                    if job.get("exclusive"):
+                        # After publication the staging folder no longer has
+                        # "new" for comparison. Keep proof of the checked old
+                        # inode before consuming it. A first install has no old.
+                        if job.get("verified"):
+                            with self.ledger.db:
+                                self.ledger.put("local", job)
+                        rename_exclusive(tmp, "new", fd, name)
+                    elif remote:
                         os.link("new", name, src_dir_fd=tmp, dst_dir_fd=fd)
                     os.fsync(fd)
                     self.commit_install(job, row)

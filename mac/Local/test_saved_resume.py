@@ -107,6 +107,13 @@ def crash(first, second, **options):
     if (first, second) == (source, target):
         os.kill(os.getpid(), signal.SIGKILL)
 setattr(os, method, crash)
+if source == "new" and sys.platform == "darwin":
+    publish = offline.sync.rename_exclusive
+    def exclusive(src, name, dst, dest):
+        publish(src, name, dst, dest)
+        if (name, dest) == (source, target):
+            os.kill(os.getpid(), signal.SIGKILL)
+    offline.sync.rename_exclusive = exclusive
 offline.main()
 """
         config = self.mac.config | {"commit": self.lab.api.head("shots")} | options
