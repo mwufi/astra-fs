@@ -12,7 +12,7 @@ fusermount3 -u "$work/mnt"
 
 ## Cache ownership and controls
 
-The released 0.7.2 adapter caches by path and frame position within one snapshot. The source tree at `90bdb90` also supports content-based reuse, gateway sharing and the optional small-file request below. These changes keep the v1 object format and the ordinary `DRIFT/1` read request.
+The released 0.7.2 adapter caches by path and frame position within one snapshot. The source tree at `b90a894` also supports content-based reuse, gateway sharing and the optional small-file request below. These changes keep the v1 object format and the ordinary `DRIFT/1` read request.
 
 | Layer | Scope and behavior in this source revision |
 | --- | --- |
@@ -22,7 +22,9 @@ The released 0.7.2 adapter caches by path and frame position within one snapshot
 
 Frames start at each chunk boundary and cover at most 128 KiB, including a shorter final frame. The cache key pairs the frame digest (SHA-256) from the pinned index with the exact frame length. A short chunk without a frame list uses its chunk digest. The adapter checks the length and digest of **every** slice in one native reply before sharing any of them, even if Blood verified a whole chunk. Only verified frames can be reused across paths and pins. A mismatch fails the read with `EIO`.
 
-Cold reads on one snapshot serialize on its pipe. A fully warm read can finish during an unrelated miss. The adapter combines adjacent missing frames into native requests of at most 1 MiB, stopping at cached frames. Only the [native Mac R2 workspace](GATEWAY-RANGES.md#read-ahead-in-the-mac-r2-helper) also extends sustained 128 KiB scans beyond the requested bytes. This is independent of pack prefetch.
+Cold reads on one snapshot serialize on its pipe. A fully warm read can finish during an unrelated miss. The adapter combines adjacent missing frames into native requests of at most 1 MiB, stopping at cached frames. The [Mac R2 helper](GATEWAY-RANGES.md#read-ahead-in-the-mac-r2-helper) can extend a miss synchronously toward the next MiB boundary or EOF. Standalone mounts and gateways leave this off. Pack prefetch is independent.
+
+With read-ahead enabled, each snapshot tracks consecutive aligned 128 KiB reads for files at least 1 MiB long. The [scan history](../bridges/mount.py) covers the eight most recently used paths in that snapshot, even when verified frames are shared across pins. A fresh start at zero qualifies on the third page. A nonzero start or a seek on a tracked path qualifies on the fourth. Cache hits count toward the sequence without initiating a fetch. See the [interleaved scans and short seeks](benchmarks/scan-layout.md) for the resulting pack traffic.
 
 ### Standalone mount options
 

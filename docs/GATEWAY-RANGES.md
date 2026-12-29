@@ -16,7 +16,7 @@ The gateway still verifies authorization for each request. The client checks the
 
 ## Native gateway cache
 
-**Version scope.** The 0.7.2 release supports the adaptive single-file reads above and a separate frame cache per snapshot. The shared cache, Mac R2 read-ahead and optional batches below describe source revision `90bdb90`. They postdate that release. The storage format remains v1.
+**Version scope.** The 0.7.2 release supports the adaptive single-file reads above and a separate frame cache per snapshot. The shared cache, Mac R2 read-ahead and optional batches below describe source revision `b90a894`. They postdate that release. The storage format remains v1.
 
 A gateway started with `--bin` shares one [verified frame cache](../bridges/mount.py) across clients and pinned views of the same [origin](../bridges/cloud/origin.py) by default. Each request still needs authorization, a resolved pin and its index. The reader looks up the expected SHA-256 and length in that index. It checks every slice of a native reply before admitting any of them. The cache holds up to 512 frames of at most 128 KiB each, or 64 MiB of payload across all pins. Closing a reader leaves its frames available until the cache evicts them or the origin closes.
 
@@ -28,9 +28,16 @@ In a [synthetic Moto test](../tests/test_streaming_cost.py), a 512 KiB range spa
 
 ### Read-ahead in the Mac R2 helper
 
-Only the [Mac R2 workspace helper](../mac/Local/r2.py) enables the internal `stream_reads` setting with Blood. A standalone gateway, including one using an S3 store, keeps demand reads. The helper watches consecutive, aligned 128 KiB requests for the same path in one view of a file at least 1 MiB long. Starting with the third, a miss can fill toward the next logical MiB boundary or EOF. Isolated probes and short runs stay narrow. Cached frames and chunk boundaries can shorten a fill. Storage verification can still require more bytes than the requested range.
+Only the [Mac R2 workspace helper](../mac/Local/r2.py) enables `stream_reads` with Blood. Standalone gateways keep demand reads even with S3. Since `94c171e`, each pinned snapshot tracks up to eight paths independently. Alternating two clips preserves both sequences. Tracking a ninth path drops the least recently used sequence.
 
-In the [aligned scan test](../tests/test_stream.py), 16 consecutive pages of one 4 MiB chunk took four native requests of 128, 128, 768 and 1,024 KiB. These are pipe requests. The underlying store can split or combine transfers. The helper does this work during a read and can fetch unused bytes if the scan stops.
+For files at least 1 MiB long, the [adapter](../bridges/mount.py) counts consecutive aligned 128 KiB pages, including cache hits. An unaligned read or a read of any other length clears that path’s history.
+
+* With no history and a start at byte zero, a miss can trigger read-ahead on page **three**.
+* Starting elsewhere or jumping within a tracked path, including rewinding to zero, delays read-ahead until page **four** of the new sequence.
+
+An eligible miss can fill toward the next logical MiB boundary or EOF during the read. Cached frames and chunk layout can shorten the fill. In the [aligned tests](../tests/test_stream.py), alternating the first eight pages of two clips took three native pipe requests per clip (128, 128 and 768 KiB). Reading 16 consecutive pages from one clip added a fourth request of 1,024 KiB. Storage GETs can differ from pipe requests.
+
+In [five synthetic layouts](benchmarks/scan-layout.md), alternating two 8 MiB clips took a median of 31 pack GETs with read-ahead versus 132 on demand. Three-page seeks starting at 768 KiB matched demand costs. Stopping after three pages **from zero** still fetched a median 1 MiB for 384 KiB requested.
 
 ## Optional small-file batches
 
