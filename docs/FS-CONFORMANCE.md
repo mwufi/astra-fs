@@ -44,7 +44,7 @@ On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The trunc
 | `truncate` | Overwrite across a 128 KiB journal boundary, shrink and extend, then truncate to zero. Check zero fill, zero-length writes past EOF, sparse writes and append. | PASS |
 | `fsync` | Fsync two edits, recover both from the same journal before publishing and verify them with an empty journal afterwards. | PASS |
 | `open-move` | Read, edit, truncate and fsync the original handle after rename. The moved file reflects the changes. | PASS |
-| `open-replace`, `open-unlink` | A retained descriptor continues to access the old bytes. Writes through it leave the replacement or recreated name alone. | GAP × 2. The retained inode returns `ESTALE` on read. |
+| `open-replace`, `open-unlink` | A retained descriptor continues to access the old bytes. Writes through it leave the replacement or recreated name alone. | GAP × 2 for raw drive inodes. The Mac NFS and Linux FUSE regular-file tests below pass through their live callbacks and kernels. |
 | `negative-truncate` | Reject negative lengths on pending and published files with `EINVAL`. Preserve the original bytes and reserve `EFBIG` for lengths above the configured upload limit. | PASS |
 | `mtime` | Preserve an explicit modification time across fsync and reopen. | PASS |
 | `hardlink` | Share an inode and edits, decrement link count on unlink, and keep recreated names independent. | GAP. NFSv3 LINK returns 10004. |
@@ -93,6 +93,8 @@ python3 -IB tests/fs_conformance/kernel_handles.py --mount --bin ./drift
 
 A separate client process holds the original descriptor through a read, positional write, truncate, fsync and forced publication. The test checks the replacement while the old descriptor is live, then closes it and compares a fresh journal with the native control. It also checks the paths and bytes of every file in every revision back to the initial commit. With retention enabled, both the reference and native Blood gateways passed. The 7 open-unlink revisions and 9 open-replace revisions per run contained **zero temporary names and zero retained writes**.
 
+At `54f042e`, `fstat` still reported one link on the old descriptor and `fchmod` advanced its modification time. The kernel regression now requires zero links on the held descriptor and one on the replacement. Changing the old mode must preserve its data modification time and the replacement's mode. A recovered file on a fresh mount, or a conflict copy explicitly renamed back into use, reports one link.
+
 ### Scope and recovery
 
 NFSv3 sends no explicit indication of intent. The adapter recognizes a same-directory rename of a regular file into a vacant name matching `\.nfs\.[0-9a-f]{8}\.[0-9a-f]{4,5}` following one of the 64 most recent matching negative lookups. Ordinary creates, unprobed renames and other `.nfs` names still publish. A user reproducing the exact sequence can also trigger retention. Clients with a different naming convention or probe sequence can still publish their temporary names.
@@ -100,6 +102,19 @@ NFSv3 sends no explicit indication of intent. The adapter recognizes a same-dire
 The drive conditionally deletes the original published path and keeps the immutable source reference and dirty extents locally. An auxiliary SQLite table associates retention with the edit key in the same transaction as the local name change. The drive limits retained edits and outstanding kernel removal guards to 8,192 each. The `pending` count includes `retained` edits. Forced sync still publishes other work. Last close removes the matching local edit without a remote commit. A stale REMOVE cannot delete a peer's replacement.
 
 If the process exits before REMOVE, reopen the same workspace with the updated drive and show hidden files. Inspect the temporary file or its conflict copy. Rename it to an ordinary name to publish it, or delete it if no longer needed. Renaming an ancestor keeps the hold in place. Resolve retained files before downgrading the drive because older versions ignore the retention table.
+
+## Linux live descriptors
+
+The [Linux handle suite](../tests/test_linux_handles.py) uses the live callbacks directly. The second command adds real kernel mounts in disposable directories on a Linux host with FUSE 3 and mfusepy installed. Run as an ordinary user.
+
+```sh
+python3 -IB tests/test_linux_handles.py
+DRIFT_TEST_FUSE=1 python3 -IB tests/test_linux_handles.py
+```
+
+At `54f042e`, unlink and rename-over preserved regular-file reads, writes and truncation. Both `os.utime(fd, ns=...)` and `os.fchmod(fd, ...)` failed with `ENOENT` on the retired file. Linux can issue SETATTR without a file handle, leaving libfuse to pass its private name. The regression checks that this request reaches the retained inode, an ordinary lookup cannot open the alias, and a late request cannot change a replacement. Permission-only changes preserve the previous modification time on dirty and unlinked files.
+
+**Remaining gaps.** The direct Mac class has no open or release lifecycle. Its two stale-inode probes and unsupported hard links still count as three gaps. The regular-file results do not cover deleted directories. On Linux FUSE, open an empty directory with `O_DIRECTORY`, remove and recreate it or rename another empty directory over it, then try `fstat`, `listdir` or `fsync` on the old descriptor. All three returned `ESTALE`. The first two failed before the bridge received a callback. The test mount never redirected the descriptor to the new directory.
 
 ## Independent NFSv3 symlink gate
 
