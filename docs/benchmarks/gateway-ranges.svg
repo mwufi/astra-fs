@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510" role="img" aria-labelledby="title caption">
+<title id="title">128 scattered 4 KiB reads on Astra</title>
+<desc id="caption">The application requests 512 KiB. Full pages send 16 MiB over HTTP. Adaptive ranges send 512 KiB. Blood verifies data from 16.03 and 14.41 MiB of pack reads respectively. A second pass sends no data.</desc>
+<rect width="960" height="510" rx="20" fill="#f9fafb"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#182438">
+  <text x="42" y="47" font-size="14" font-weight="700" letter-spacing="2" fill="#216354">ASTRA FS  /  COLD READS</text>
+  <text x="42" y="94" font-size="34" font-weight="700">128 scattered reads of 4 KiB</text>
+  <text x="42" y="126" font-size="18" fill="#465468">The app asks for 512 KiB across 128 pages of a 64 MiB file.</text>
+  <line x1="42" y1="153" x2="918" y2="153" stroke="#dae2e9"/>
+  <text x="42" y="189" font-size="21" font-weight="650">Gateway to drive</text>
+  <text x="918" y="188" text-anchor="end" font-size="17" font-weight="650" fill="#126651">96.9% fewer bytes</text>
+  <text x="42" y="224" font-size="16" fill="#45556e">Full pages</text>
+  <rect x="167" y="206" width="608" height="22" rx="4" fill="#6c7c9b"/>
+  <text x="918" y="224" text-anchor="end" font-size="17" font-weight="600">16 MiB</text>
+  <text x="42" y="258" font-size="16" fill="#126651">Adaptive</text>
+  <rect x="167" y="240" width="19" height="22" rx="4" fill="#14856e"/>
+  <text x="918" y="258" text-anchor="end" font-size="17" font-weight="600" fill="#126651">512 KiB</text>
+  <text x="42" y="313" font-size="21" font-weight="650">Storage to Blood</text>
+  <text x="918" y="312" text-anchor="end" font-size="17" font-weight="650" fill="#126651">10.1% fewer bytes</text>
+  <text x="42" y="348" font-size="16" fill="#45556e">Full pages</text>
+  <rect x="167" y="330" width="609.27" height="22" rx="4" fill="#6c7c9b"/>
+  <text x="918" y="348" text-anchor="end" font-size="17" font-weight="600">16.03 MiB</text>
+  <text x="42" y="382" font-size="16" fill="#126651">Adaptive</text>
+  <rect x="167" y="364" width="547.55" height="22" rx="4" fill="#14856e"/>
+  <text x="918" y="382" text-anchor="end" font-size="17" font-weight="600" fill="#126651">14.41 MiB</text>
+  <line x1="42" y1="412" x2="918" y2="412" stroke="#dae2e9"/>
+  <text x="42" y="447" font-size="17" font-weight="600">The repeat pass served every read from the drive cache.</text>
+  <text x="42" y="476" font-size="16" fill="#465468">Local directory store and loopback HTTP. Blood still verifies complete storage frames.</text>
+</g>
+</svg>
