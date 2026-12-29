@@ -118,7 +118,13 @@ def operation(method):
                 fail(errno.EAGAIN)
             except astra.Interrupted:
                 fail(errno.ENETDOWN)
-            except (astra.Error, sqlite3.Error, KeyError, ValueError, TypeError):
+            except sqlite3.Error as error:
+                # Python 3.10 only exposes SQLite's canonical error message.
+                kind = getattr(error, "sqlite_errorname", None)
+                if kind == "SQLITE_FULL" or (kind is None and error.args == ("database or disk is full",)):
+                    fail(errno.ENOSPC)
+                fail(errno.EIO)
+            except (astra.Error, KeyError, ValueError, TypeError):
                 fail(errno.EIO)
     return invoke
 

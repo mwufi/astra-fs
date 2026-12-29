@@ -209,6 +209,38 @@ class Combining(unittest.TestCase):
         self.assertEqual(ops.fs.journal.edits()[0].size, PAGE - 3 + len(body))
         self.assertEqual(ops.read(None, 4, PAGE - 3, h), b"AZAA")
 
+    def test_sqlite_full_keeps_committed_bytes_and_buffered_retry(self):
+        ops = self.mount()
+        h = ops.create("/file", 0o600)
+        ops.write(None, b"stable", 0, h)
+        ops.fsync(None, 0, h)
+        journal = ops.fs.journal
+        db = journal.db
+        original, = journal.edits()
+        limit = db.execute("PRAGMA max_page_count").fetchone()[0]
+        used = db.execute("PRAGMA page_count").fetchone()[0]
+        body = b"x" * (64 << 10)
+        # Constrain this disposable database only. The first extent fits,
+        # then SQLite must roll back the whole batch with SQLITE_FULL.
+        db.execute(f"PRAGMA max_page_count={used + 20}")
+        try:
+            ops.write(None, body, 0, h)
+            for barrier in (lambda: ops.fsync(None, 0, h), lambda: ops.flush(None, h)):
+                with self.assertRaises(OSError) as failure:
+                    barrier()
+                self.assertEqual(failure.exception.errno, errno.ENOSPC)
+                self.assertFalse(db.in_transaction)
+                self.assertEqual(journal.edits(), [original])
+                self.assertEqual(journal.read(ops.fs.pages, original, 0, 6), b"stable")
+                self.assertEqual(ops.read(None, len(body), 0, h), body)
+        finally:
+            db.execute(f"PRAGMA max_page_count={limit}")
+        ops.fsync(None, 0, h)
+        ops.fs.close()
+        fresh = self.mount()
+        h = fresh.open("/file", os.O_RDONLY)
+        self.assertEqual(fresh.read(None, len(body), 0, h), body)
+
     def test_dense_overlap_and_random_dirty_subranges(self):
         rng = random.Random(43523)
         original = rng.randbytes(PAGE)
