@@ -122,7 +122,9 @@ def verify_chain(fetch: Callable[[str], bytes], head: bytes, anchor: bytes, seq:
 def apply_edits(client, edits: Iterable[Edit]) -> None:
     """Preflight all local ranges, then write in order and sync once.
 
-    The caller owns the isolated layer. Discard it on any write or sync error.
+    Use a dedicated Layer with no pending writes. Abort its native session
+    on failure so context exit cannot flush a prefix via STOP. An interrupted
+    SYNC has an uncertain outcome. Use safe_replay.receive for remote updates.
     """
     pending, sizes = [], {}
     remaining = MAX_BYTES
@@ -136,8 +138,17 @@ def apply_edits(client, edits: Iterable[Edit]) -> None:
         _range(offset, len(body), sizes[fid])
         pending.append((fid, offset, body))
         remaining -= len(body)
-    for fid, offset, body in pending:
-        if client.write(fid, offset, body) != len(body):
-            raise OSError("short layer write")
-    if pending:
+    if not pending:
+        return
+    dispose = getattr(client, "_dispose", None)
+    try:
+        for fid, offset, body in pending:
+            if client.write(fid, offset, body) != len(body):
+                raise OSError("short layer write")
         client.sync()
+    except BaseException:
+        # The driver aborts failed pipe calls itself. Also handle interruption
+        # between calls, short writes and errors raised outside the pipe.
+        if dispose is not None:
+            dispose()
+        raise

@@ -1,5 +1,6 @@
 """Synthetic APACK01 vectors. Set ASTRA_LAYER_BIN for a real two-root replay."""
 
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -162,6 +163,45 @@ class Receive(unittest.TestCase):
         self.assertEqual([c.args for c in client.write.call_args_list], FIRST)
         self.assertEqual(client.size.call_count, len(FILES))
         client.sync.assert_called_once_with()
+
+    @unittest.skipUnless(os.environ.get("ASTRA_LAYER_BIN"), "requires the Blood layer and client")
+    def test_interrupted_staging_cannot_commit_a_prefix_on_close(self):
+        from scripts.layer_client import Layer
+
+        binary = os.environ["ASTRA_LAYER_BIN"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "base").mkdir()
+            for fid, data in FILES.items():
+                (root / "base" / str(fid)).write_bytes(data)
+            with Layer(binary, root) as writer:
+                apply.apply_edits(writer, FIRST)
+            wal = root / "layer.wal"
+            before = wal.read_bytes()
+            for k, failure in ((1, KeyboardInterrupt()), (2, OSError(errno.EIO, "write")),
+                               (2, None), (3, KeyboardInterrupt())):
+                with self.subTest(k=k, failure=failure):
+                    count = 0
+
+                    def interrupt(*args):
+                        nonlocal count
+                        count += 1
+                        length = write(*args)
+                        if count == k:
+                            if failure is None:
+                                return length - 1
+                            raise failure
+                        return length
+
+                    with self.assertRaises(type(failure) if failure else OSError):
+                        with Layer(binary, root) as writer:
+                            write = writer.write
+                            writer.write = interrupt
+                            apply.apply_edits(writer, NEXT)
+                    self.assertEqual(count, k)
+                    self.assertEqual(wal.read_bytes(), before)
+                    with Layer(binary, root, readonly=True) as reader:
+                        self.assertEqual(reader.read(10, 0, 10), b"abXWefghij")
 
     @unittest.skipUnless(os.environ.get("ASTRA_LAYER_BIN"), "requires the Blood layer and client")
     def test_real_layer_replay_against_distinct_local_file_identities(self):
