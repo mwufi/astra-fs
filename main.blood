@@ -27,6 +27,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   audit [--pin ID] [--inventory]                 Verify all branches and count objects
   mirror REV DEST [-b BRANCH] [--base ID]       Copy verified history into another store
   verify REV [--history]                         Check every referenced byte
+  verify-folder REV PATH DIR                     Compare one remote folder with a local tree
   cache [--limit BYTES]                         Inspect or trim the private cache
   serve REV [--prefetch-packs]                   Serve verified ranges on pipes
   seal BRANCH SPOOL                              Publish a pending overlay
@@ -119,6 +120,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
         "branches" | "cache" | "audit" => 0,
         "promote" | "integrate" | "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
         "mirror" | "checkout" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
+        "verify-folder" => 3,
         _ => fail bad("unknown command: ${a.cmd}")
     }
     if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
@@ -178,6 +180,7 @@ priv fn dispatch(mut s:Session, a:Args)
     if a.cmd == "promote" { output(s.promote(a.branch,a.base,first,a.dry)?)?; return }
     if a.cmd == "merge" { output(s.merge(a.branch,a.base,first,a.dry,a.allowed)?)?; return }
     let id = s.resolve(first)?
+    if a.cmd == "verify-folder" { output(s.verify_folder(id,a.items[1],a.items[2])?)?; return }
     if a.cmd == "mirror" { s.mirror(id,a.items[1],a.branch,a.base)?; return }
     if a.cmd == "diff" { s.diff(id,a.items[1],a.json)?; return }
     if a.cmd == "serve" { s.serve(id,a.prefetch_packs)?; return }

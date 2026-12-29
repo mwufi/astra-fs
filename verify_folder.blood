@@ -1,0 +1,231 @@
+namespace drift
+
+@derive(std.Json)
+priv struct FolderVerification {
+    verified: str
+    path: str
+    directories: u64 = 0
+    files: u64 = 0
+    links: u64 = 0
+    bytes: u64 = 0
+    pack_bytes: u64 = 0
+    pack_reads: u64 = 0
+}
+
+// Project onto the selected root before validating links. A target can stay
+// inside the workspace while escaping the folder that is being verified.
+priv fn folder_projection(move rows:Vec<format.Entry>, path:str) -> Tree fails {format.Invalid} {
+    let projected:Vec<format.Entry> = []
+    let prefix = "$path/"
+    for item in move rows {
+        let entry = move item
+        if entry.path == path { entry.path = "" }
+        else if entry.path.starts_with(prefix) {
+            entry.path = entry.path[prefix.len()..entry.path.len()].clone()
+        } else { continue }
+        projected.push(move entry)
+    }
+    validate_tree(projected)?
+    let positions:Map<str,u64> = Map.new()
+    for i in 0..projected.len() { positions.insert(projected[i].path.clone(), i) }
+    Tree {rows:move projected, positions}
+}
+
+// The source path is an argument, never a resolved path through a symlink.
+// Start with a trusted descriptor and pin every component without following.
+priv fn folder_root(path:str) -> std.os.Fd from {}
+    needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
+    if path.is_empty() { fail bad("expected a local directory") }
+    let parts:Vec<str> = []
+    for part in path.split("/") {
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    let anchor = checkout_parent(if path.starts_with("/") { "/" } else { "." })?
+    if parts.is_empty() { return move anchor }
+    defer std.sys.Fs.close_quiet(move anchor)
+    open_source(anchor,parts)?
+}
+
+priv fn verify_local_file(path:str, row:format.Entry, before:std.sys.Stat)
+    needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
+    let file = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    if std.sys.Fs.stat_fd(file)? != before { fail bad("file changed before verification") }
+    let position:u64 = 0
+    for loc in row.chunks {
+        let block = std.sys.Fs.read_exact_at(file,position,loc.size)?
+        if digest(block) != loc.id { fail bad("local content differs: ${std.json.encode(row.path)}") }
+        position += loc.size
+    }
+    if std.sys.Fs.stat_fd(file)? != before { fail bad("file changed during verification") }
+}
+
+// First pass checks every local byte. A second pass repeats the exact namespace
+// comparison and detects replacements, permission changes and concurrent edits.
+priv fn check_folder_disk(tree:Tree, local:str, mut stamps:Map<str,std.sys.Stat>, again:bool)
+    needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
+    let root = folder_root(local)?
+    defer std.sys.Fs.close_quiet(move root)
+    let top = std.sys.Fs.stat_fd(root)?
+    if !(top.kind is .Dir) || (top.mode.to_u64() & 4095) != tree.rows[0].mode {
+        fail bad("local root is not a directory with the expected permissions")
+    }
+    if !again { stamps.insert("",top) }
+    let count:u64 = 1
+    for row in tree.rows {
+        if row.kind != "dir" { continue }
+        let dir = if row.path.is_empty() {
+            checkout_parent("/proc/self/fd/${root.borrow().raw_fd()}/.")?
+        } else { open_source(root,row.path.split("/"))? }
+        defer std.sys.Fs.close_quiet(move dir)
+        let start = std.sys.Fs.stat_fd(dir)?
+        if !(start.kind is .Dir) || stamps.lookup(row.path) != .Some(start) {
+            fail bad("local directory changed: ${std.json.encode(row.path)}")
+        }
+        let parent = "/proc/self/fd/${dir.borrow().raw_fd()}"
+        let listing = std.sys.Fs.list_lossless("$parent/.")?
+        if !listing.invalid.is_empty() { fail bad("non-UTF-8 file name in local directory") }
+        for child in listing.entries {
+            let relative = if row.path.is_empty() { child.name.clone() } else { "${row.path}/${child.name}" }
+            let .Some(i) = tree.positions.lookup(relative) else {
+                fail bad("extra local entry: ${std.json.encode(relative)}")
+            }
+            let wanted = tree.rows[i]
+            let file = "$parent/${child.name}"
+            let st = std.sys.Fs.lstat(file)?
+            let kind = if st.kind is .File { "file" } else if st.kind is .Dir { "dir" }
+                       else if st.kind is .Symlink { "link" } else { "special" }
+            if kind != wanted.kind || st.dev != top.dev {
+                fail bad("local type or filesystem differs: ${std.json.encode(relative)}")
+            }
+            if kind == "link" {
+                if std.sys.Fs.read_link(file)? != wanted.target {
+                    fail bad("local link differs: ${std.json.encode(relative)}")
+                }
+            } else if (st.mode.to_u64() & 4095) != wanted.mode {
+                fail bad("local permissions differ: ${std.json.encode(relative)}")
+            }
+            if again {
+                if stamps.lookup(relative) != .Some(st) {
+                    fail bad("local entry changed during verification: ${std.json.encode(relative)}")
+                }
+            } else {
+                if kind == "file" {
+                    if st.len != wanted.size { fail bad("local size differs: ${std.json.encode(relative)}") }
+                    verify_local_file(file,wanted,st)?
+                }
+                if stamps.contains(relative) { fail bad("duplicate local entry") }
+                stamps.insert(relative.clone(),st)
+            }
+            count += 1
+        }
+        if std.sys.Fs.stat_fd(dir)? != start { fail bad("local directory changed during verification") }
+    }
+    if count != tree.rows.len() { fail bad("missing local entries") }
+}
+
+// Request the exact union of selected spans in each pack. Coalesce touching
+// extents and duplicate references. Validate every selected chunk and frame.
+priv fn Session.check_folder_packs(mut s:Session, rows:[format.Entry], mut result:FolderVerification)
+    needs {std.sys.Fs,std.sys.Process} fails {format.Invalid,store.Problem,std.sys.IoError} {
+    for group in group_ranges(rows,[])? {
+        let first = group.parts[0]
+        let total = rows[first.row].chunks[first.chunk].total
+        let spans:Vec<Span> = []
+        for part in group.parts {
+            let loc = rows[part.row].chunks[part.chunk]
+            if loc.total != total { fail bad("pack length mismatch") }
+            spans.push(Span {part,start:loc.offset,end:loc.offset+loc.size})
+        }
+        spans.sort_by { a,b =>
+            if a.start < b.start { .Less } else if a.start > b.start { .Greater }
+            else if a.end < b.end { .Less } else if a.end > b.end { .Greater } else { .Equal }
+        }
+        let key = obj_key("packs", group.pack)?
+        let i:u64 = 0
+        while i < spans.len() {
+            let start = spans[i].start
+            let end = spans[i].end
+            let next = i+1
+            while next < spans.len() && spans[next].start <= end {
+                end = std.num.max(end, spans[next].end)
+                next += 1
+            }
+            let length = end - start
+            let data = if length == total {
+                s.blob("packs",group.pack)?
+            } else {
+                let buffer = store.range(mut s.client,key,start,length)?
+                s.gets += 1
+                s.read_bytes += buffer.len()
+                move buffer
+            }
+            if data.len() != length { fail bad("pack range length mismatch") }
+            for j in i..next {
+                let span = spans[j]
+                let loc = rows[span.part.row].chunks[span.part.chunk]
+                check_data(loc,data[span.start-start..span.end-start],true)?
+            }
+            result.pack_bytes += length
+            result.pack_reads += 1
+            i = next
+        }
+    }
+}
+
+pub fn Session.verify_folder(mut s:Session, id:str, path:str, local:str) -> str
+    needs {std.sys.Fs,std.sys.Process} fails {format.Invalid,store.Problem,std.sys.IoError} {
+    if path.is_empty() { fail bad("expected a nonempty workspace folder path") }
+    if !s.cache.is_empty() { fail bad("verify-folder requires a cold reader") }
+    format.check_path(path)?
+    format.check_portable(path)?
+    let commit = s.commit(id)?
+    let tree = folder_projection(s.selected_tree(commit,[path.clone()])?,path)?
+    let result = FolderVerification {verified:id.clone(), path:path.clone()}
+    for row in tree.rows {
+        if row.kind == "dir" { result.directories += 1 }
+        else if row.kind == "link" { result.links += 1 }
+        else { result.files += 1; result.bytes += row.size }
+    }
+    let stamps:Map<str,std.sys.Stat> = Map.new()
+    check_folder_disk(tree,local,mut stamps,false)?
+    s.check_folder_packs(tree.rows,mut result)?
+    check_folder_disk(tree,local,mut stamps,true)?
+    std.json.encode(result)
+}
+
+test "a cold folder verification coalesces repeated data and checks empty directories" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-verify-folder")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let source = tmp.join("source")?
+        let selected = tmp.join("source/selected")?
+        std.sys.Fs.create_dir_mode(source,448)?
+        std.sys.Fs.create_dir_mode(selected,448)?
+        std.sys.Fs.create_dir_mode(at_path(selected,"empty"),448)?
+        std.sys.Fs.write_atomic(at_path(selected,"a"),"one")?
+        std.sys.Fs.write_atomic(at_path(selected,"b"),"one")?
+        std.sys.Fs.write_atomic(at_path(source,"sibling"),"ignored")?
+        let root = tmp.join("objects")?
+        let client = store.connect(root)?
+        let s = Session { root, cache:"", client }
+        defer close_session(move s)
+        let id = s.push_tree("main","",source,"folder")?
+        let writes = s.puts
+        let report = s.verify_folder(id,"selected",selected)?
+        assert report.contains("\"directories\":2")
+        assert report.contains("\"files\":2")
+        assert report.contains("\"pack_reads\":1")
+        assert report.contains("\"pack_bytes\":3")
+        std.sys.Fs.write_atomic(at_path(selected,"b"),"two")?
+        let rejected = false
+        try {
+            let _ = s.verify_folder(id,"selected",selected)?
+        } catch {
+            format.Invalid {..} => { rejected = true },
+            _ => ?
+        }
+        assert rejected
+        assert s.puts == writes
+    }
+}
