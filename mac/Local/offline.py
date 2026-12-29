@@ -122,10 +122,14 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 # Confirm the exact scope, pinned branch and list. Equal counts
                 # on a different set of paths do not carry permission forward.
                 here, there = plan.deletes_here, plan.deletes_there
-                review = hashlib.sha256(json.dumps([key, commit, limit, here, there]).encode()).hexdigest()
+                selection = [key, commit, limit, here, plan.delete_stamps, there]
+                review = hashlib.sha256(json.dumps(selection).encode()).hexdigest()
                 if config.get("approvedDeletes") != review:
                     def sample(paths):
-                        return [p for p in paths[:3] if len(json.dumps(p)) <= 512]
+                        # Keep the private status line small even for deeply
+                        # nested paths. Preserve the filename in the sample.
+                        return [p if len(p.encode()) <= 512 else "…/" + p.rsplit("/", 1)[-1]
+                                for p in paths[:3]]
                     state.update(deletesHere=len(here), deletesThere=len(there), reviewKey=review,
                                  sampleHere=sample(here), sampleThere=sample(there), commit=commit)
                     raise Paused("review")
@@ -194,7 +198,9 @@ def main():
     config = json.loads(sys.stdin.buffer.readline(32768))
 
     def report(message):
-        print(json.dumps(message, separators=(",", ":")), flush=True)
+        data = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        sys.stdout.buffer.write(data.encode("utf-8") + b"\n")
+        sys.stdout.buffer.flush()
 
     run(config, Path.home(), stop, parent, report,
         notify_fd=sys.stdin.fileno() if config.get("notifyChanges") is True else None)

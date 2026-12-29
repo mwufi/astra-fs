@@ -1142,7 +1142,11 @@ class Sync:
         empty_here = local_dirs - plan.dirs - guarded_local
         empty_there = remote_dirs - plan.dirs - guarded_remote
         if self.before_apply:
-            plan.deletes_here = sorted((plan.remove_here - set(plan.reuse.values())) | empty_here)
+            # Only a one-to-one move carries the original's local metadata.
+            # Byte reuse among duplicates does not make a deletion harmless.
+            carried = {plan.reuse[path] for path in plan.carry}
+            plan.deletes_here = sorted((plan.remove_here - carried) | empty_here)
+            plan.delete_stamps = [local[p]["stamp"] for p in plan.deletes_here]
             plan.deletes_there = sorted(plan.remove_there | empty_there)
             self.before_apply(self.pin, plan, remote, missing)
         pulls = sorted(plan.pull)

@@ -135,6 +135,18 @@ class DeleteReview(unittest.TestCase):
         self.lab.invoke(self.lab.a)
         self.assertEqual((self.lab.a / "note.txt").read_bytes(), b"edit")
 
+    def test_long_unicode_name_stays_visible_in_review(self):
+        name = "映" * 65 + ".txt"
+        peer = self.lab.a / "production" / ("p" * 128) / name
+        peer.parent.mkdir(parents=True)
+        peer.write_bytes(b"original")
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        path = peer.relative_to(self.lab.a)
+        (self.mac.folder / path).unlink()
+        review = self.resume("review")
+        self.assertEqual(review["sampleThere"], [str(path)])
+
     def test_case_and_unicode_aliases_after_review_block_deletion(self):
         name = "Café.txt"
         (self.lab.a / name).write_bytes(b"original")
