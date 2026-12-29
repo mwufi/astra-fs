@@ -217,6 +217,28 @@ class Kernel(LayerCase):
             self.error(errno.EROFS, os.open, point / "volume", os.O_RDWR)
 
     @unittest.skipUnless(BINARY, "requires the native layer binary")
+    def test_native_barriers_visible_to_fresh_observers(self):
+        expected = {k: bytearray(v) for k, v in self.original.items()}
+        with self.mounted() as (point, _):
+            for block, flag in enumerate((os.O_DSYNC, os.O_SYNC, 0, 0)):
+                data = bytes([block + 1]) * 4096
+                offset = block * 4096
+                fd = os.open(point / "volume", os.O_WRONLY | flag)
+                try:
+                    self.assertEqual(os.pwrite(fd, data, offset), len(data))
+                    expected[1][offset:offset + len(data)] = data
+                    if block == 2:
+                        os.fdatasync(fd)
+                    if block == 3:
+                        os.close(fd)
+                        fd = None
+                    with self.mounted(readonly=True) as (observer, _):
+                        self.compare(observer, expected)
+                finally:
+                    if fd is not None:
+                        os.close(fd)
+
+    @unittest.skipUnless(BINARY, "requires the native layer binary")
     def test_native_global_sync_kill_and_cold_reopen(self):
         expected = {k: bytearray(v) for k, v in self.original.items()}
         with self.mounted(crash=True) as (point, proc):
