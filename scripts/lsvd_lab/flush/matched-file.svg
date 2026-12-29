@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">What changes when LSVD syncs its objects?</title>
+<desc id="caption">Guest 2    /    72 matched edits per size    /    queue depth 1    /    pwrite + file fsync    /    no filesystem-wide sync</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="31" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">What changes when LSVD syncs its objects?</text>
+<text x="36" y="84" font-weight="500" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Guest 2    /    72 matched edits per size    /    queue depth 1    /    pwrite + file fsync    /    no filesystem-wide sync</text>
+<path d="M36 105H1116" stroke="#d6d9e3"/>
+<text x="36" y="144" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB   ·   ms</text>
+<text x="333" y="144" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Write</text>
+<text x="481" y="144" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">File fsync</text>
+<text x="624" y="144" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Total</text>
+<text x="774" y="144" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">p95</text>
+<text x="919" y="144" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Worst</text>
+<text x="1114" y="144" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Astra lower</text>
+<text x="36" y="186" font-weight="600" font-size="18" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra local</text>
+<text x="333" y="186" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0.249</text>
+<text x="481" y="186" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">3.315</text>
+<text x="624" y="186" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">3.581</text>
+<text x="774" y="186" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5.618</text>
+<text x="919" y="186" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5.931</text>
+<text x="36" y="228" font-weight="600" font-size="18" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD stock</text>
+<text x="333" y="228" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.232</text>
+<text x="481" y="228" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.351</text>
+<text x="624" y="228" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.608</text>
+<text x="774" y="228" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.868</text>
+<text x="919" y="228" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">1.028</text>
+<text x="1114" y="228" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0/72</text>
+<text x="36" y="270" font-weight="600" font-size="18" fill="#965616" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD + sync</text>
+<text x="333" y="270" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.223</text>
+<text x="481" y="270" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">2.908</text>
+<text x="624" y="270" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">3.141</text>
+<text x="774" y="270" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">5.477</text>
+<text x="919" y="270" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">8.558</text>
+<text x="1114" y="270" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">24/72</text>
+<path d="M36 307H1116" stroke="#d6d9e3"/>
+<text x="36" y="356" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB   ·   ms</text>
+<text x="333" y="356" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Write</text>
+<text x="481" y="356" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">File fsync</text>
+<text x="624" y="356" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Total</text>
+<text x="774" y="356" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">p95</text>
+<text x="919" y="356" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Worst</text>
+<text x="1114" y="356" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Astra lower</text>
+<text x="36" y="398" font-weight="600" font-size="18" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra local</text>
+<text x="333" y="398" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0.211</text>
+<text x="481" y="398" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">2.235</text>
+<text x="624" y="398" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">2.403</text>
+<text x="774" y="398" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5.858</text>
+<text x="919" y="398" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">7.810</text>
+<text x="36" y="440" font-weight="600" font-size="18" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD stock</text>
+<text x="333" y="440" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.169</text>
+<text x="481" y="440" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.304</text>
+<text x="624" y="440" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.484</text>
+<text x="774" y="440" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.686</text>
+<text x="919" y="440" font-weight="650" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.739</text>
+<text x="1114" y="440" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0/72</text>
+<text x="36" y="482" font-weight="600" font-size="18" fill="#965616" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD + sync</text>
+<text x="333" y="482" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.163</text>
+<text x="481" y="482" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">2.404</text>
+<text x="624" y="482" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">2.520</text>
+<text x="774" y="482" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">4.236</text>
+<text x="919" y="482" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">4.531</text>
+<text x="1114" y="482" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">40/72</text>
+<path d="M36 519H1116" stroke="#d6d9e3"/>
+<text x="36" y="568" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Inside LSVD + sync   ·   ms</text>
+<text x="536" y="568" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">rbd_flush</text>
+<text x="696" y="568" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Discovery</text>
+<text x="889" y="568" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Object sync</text>
+<text x="1114" y="568" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Directory sync</text>
+<text x="36" y="608" font-weight="600" font-size="18" fill="#965616" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB</text>
+<text x="536" y="608" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.306</text>
+<text x="696" y="608" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.058</text>
+<text x="889" y="608" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">2.422</text>
+<text x="1114" y="608" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.002</text>
+<text x="36" y="648" font-weight="600" font-size="18" fill="#965616" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB</text>
+<text x="536" y="648" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.256</text>
+<text x="696" y="648" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.033</text>
+<text x="889" y="648" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">1.999</text>
+<text x="1114" y="648" font-weight="650" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.001</text>
+<path d="M36 685H1116" stroke="#d6d9e3"/>
+<text x="36" y="717" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra appends to an existing local log. Stock LSVD publishes a new buffered object. The additional adapter syncs that file and directory.</text>
+<text x="36" y="746" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">The LSVD cache is disposable. Each object set was checked independently. All full images reopened correctly before writer close.</text>
+<text x="36" y="775" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Columns use separate medians. Guest disk barriers cannot guarantee survival of a host power failure or the loss of a machine.</text>
+</g></svg>

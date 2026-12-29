@@ -1,0 +1,87 @@
+4096 layer median us through fsync 2790.36 through syncfs 3580.19
+4096 lsvd median us through fsync 985.74 through syncfs 5162.65
+4096 layer_probe median us through fsync 2994.19 through syncfs 3598.59
+  write_dispatch 248.11 us 6.69 % median share
+  write_adapter 21.72 us 0.63 % median share
+  write_transport 157.81 us 4.34 % median share
+  metadata 11.21 us 0.33 % median share
+  stage 24.8 us 0.75 % median share
+  commit_dispatch 118.57 us 3.73 % median share
+  commit_adapter 6.5 us 0.2 % median share
+  commit_transport 145.71 us 4.29 % median share
+  marker_header 10.44 us 0.28 % median share
+  checksum 2.71 us 0.11 % median share
+  lock_validate 19.86 us 0.4 % median share
+  append 48.85 us 1.39 % median share
+  tip 2.47 us 0.06 % median share
+  stable 1963.1 us 69.38 % median share
+  finalize 27.64 us 0.58 % median share
+4096 lsvd_probe median us through fsync 998.49 through syncfs 5817.57
+  write_dispatch 230.3 us 23.43 % median share
+  write_adapter 16.52 us 1.54 % median share
+  rbd_write 183.84 us 17.72 % median share
+  commit_dispatch 108.89 us 10.26 % median share
+  commit_adapter 5.08 us 0.49 % median share
+  rbd_flush 433.42 us 42.34 % median share
+16384 layer median us through fsync 3989.17 through syncfs 5201.83
+16384 lsvd median us through fsync 1431.33 through syncfs 7879.72
+16384 layer_probe median us through fsync 4784.48 through syncfs 5669.86
+  write_dispatch 281.68 us 6.87 % median share
+  write_adapter 31.59 us 0.55 % median share
+  write_transport 209.05 us 4.69 % median share
+  metadata 14.03 us 0.29 % median share
+  stage 37.88 us 0.97 % median share
+  commit_dispatch 149.87 us 3.58 % median share
+  commit_adapter 9.71 us 0.21 % median share
+  commit_transport 173.13 us 4.83 % median share
+  marker_header 10.74 us 0.25 % median share
+  checksum 9.86 us 0.27 % median share
+  lock_validate 14.75 us 0.32 % median share
+  append 114.96 us 2.3 % median share
+  tip 5.17 us 0.11 % median share
+  stable 3227.99 us 69.65 % median share
+  finalize 34.58 us 0.75 % median share
+16384 lsvd_probe median us through fsync 1267.81 through syncfs 6602.54
+  write_dispatch 311.74 us 22.56 % median share
+  write_adapter 19.43 us 1.38 % median share
+  rbd_write 244.5 us 17.81 % median share
+  commit_dispatch 104.42 us 8.38 % median share
+  commit_adapter 6.44 us 0.57 % median share
+  rbd_flush 575.55 us 45.59 % median share
+layer 4096 write {} flush {'object fcntl O_RDWR': 2, 'object pwrite64': 2, 'object fsync': 1}
+block counters before -> after {'writes': 49672, 'sectors': 5109468, 'flushes': 25914} -> {'writes': 49676, 'sectors': 5109524, 'flushes': 25916}
+lsvd 4096 write {'other io_uring_enter': 297} flush {'other io_uring_enter': 561, 'object openat O_CREAT O_RDWR O_TRUNC': 1, 'object pwritev': 1, 'object close': 1}
+block counters before -> after {'writes': 49993, 'sectors': 5507028, 'flushes': 25924} -> {'writes': 49993, 'sectors': 5507028, 'flushes': 25924}
+layer 16384 write {} flush {'object fcntl O_RDWR': 2, 'object pwrite64': 2, 'object fsync': 1}
+block counters before -> after {'writes': 50057, 'sectors': 5639188, 'flushes': 25934} -> {'writes': 50062, 'sectors': 5639276, 'flushes': 25938}
+lsvd 16384 write {'other io_uring_enter': 311} flush {'other io_uring_enter': 510, 'object openat O_CREAT O_RDWR O_TRUNC': 1, 'object pwritev': 1, 'object close': 1}
+block counters before -> after {'writes': 50352, 'sectors': 6033260, 'flushes': 25946} -> {'writes': 50352, 'sectors': 6033260, 'flushes': 25946}
+All independent checks and measured intervals verified.
+Measured file clocks and interval endpoints use microseconds.
+Edit bytes 4096
+layer write, fsync, total, p95, worst 249.257 3315.184 3581.452 5618.36 5930.866
+lsvd write, fsync, total, p95, worst 231.539 350.908 608.19 868.037 1027.586
+lsvd_durable write, fsync, total, p95, worst 222.527 2908.276 3141.288 5477.466 8557.639
+Astra minus lsvd {'delta_us': 2907.5595, 'low_us': 2671.747, 'high_us': 3227.5145, 'lower': 0, 'higher': 72, 'ties': 0, 'lower_blocks': 0, 'blocks': 12}
+Astra minus lsvd_durable {'delta_us': 245.3755, 'low_us': 14.8925, 'high_us': 620.8935, 'lower': 24, 'higher': 48, 'ties': 0, 'lower_blocks': 4, 'blocks': 12}
+Astra minus adapter, first/second half and Astra earlier/later within triplet, median us 550.306 216.672 136.185 635.877
+rbd_flush_ns median us 306.119
+tracking_ns median us 58.325
+object_sync_ns median us 2421.859
+directory_sync_ns median us 1.849
+layer probe minus plain {'delta_us': 155.6265, 'low_us': -181.059, 'high_us': 621.396, 'lower': 12, 'higher': 20, 'ties': 0, 'lower_blocks': 4, 'blocks': 8}
+lsvd probe minus plain {'delta_us': 38.4225, 'low_us': -89.217, 'high_us': 169.147, 'lower': 13, 'higher': 19, 'ties': 0, 'lower_blocks': 4, 'blocks': 8}
+Edit bytes 16384
+layer write, fsync, total, p95, worst 210.535 2235.414 2402.577 5857.627 7809.504
+lsvd write, fsync, total, p95, worst 169.242 304.315 483.747 686.306 739.376
+lsvd_durable write, fsync, total, p95, worst 162.96 2403.664 2520.108 4235.597 4531.081
+Astra minus lsvd {'delta_us': 1950.535, 'low_us': 1711.6825, 'high_us': 2359.081, 'lower': 0, 'higher': 72, 'ties': 0, 'lower_blocks': 0, 'blocks': 12}
+Astra minus lsvd_durable {'delta_us': -66.6445, 'low_us': -188.012, 'high_us': 292.418, 'lower': 40, 'higher': 32, 'ties': 0, 'lower_blocks': 6, 'blocks': 12}
+Astra minus adapter, first/second half and Astra earlier/later within triplet, median us -87.409 326.091 -33.753 -80.16
+rbd_flush_ns median us 255.513
+tracking_ns median us 32.752
+object_sync_ns median us 1999.272
+directory_sync_ns median us 1.383
+layer probe minus plain {'delta_us': 351.4885, 'low_us': -108.6935, 'high_us': 1121.231, 'lower': 12, 'higher': 20, 'ties': 0, 'lower_blocks': 4, 'blocks': 8}
+lsvd probe minus plain {'delta_us': -170.289, 'low_us': -335.82, 'high_us': 150.7925, 'lower': 19, 'higher': 13, 'ties': 0, 'lower_blocks': 6, 'blocks': 8}
+All readers, orders, barriers, clocks and script digests verified.

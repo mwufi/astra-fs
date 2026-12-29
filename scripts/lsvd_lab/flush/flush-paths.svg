@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">Where does the time go?</title>
+<desc id="caption">Guest 1    /    Astra 88d1e43    /    LSVD a73bbe5    /    32 paired writes per size    /    pwrite + file fsync</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="31" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Where does the time go?</text>
+<text x="36" y="84" font-weight="500" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Guest 1    /    Astra 88d1e43    /    LSVD a73bbe5    /    32 paired writes per size    /    pwrite + file fsync</text>
+<path d="M36 105H1116" stroke="#d6d9e3"/>
+<text x="36" y="145" font-weight="700" font-size="20" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra local</text>
+<text x="340" y="145" font-weight="650" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB    ·    µs</text>
+<text x="704" y="145" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Share</text>
+<text x="36" y="184" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Stable file sync</text>
+<text x="421" y="184" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">1,963.10</text>
+<rect x="441" y="172" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="172" width="126.96" height="10" fill="#5833bd" rx="6"/>
+<text x="705" y="184" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">69.38%</text>
+<text x="36" y="222" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">FUSE round trips</text>
+<text x="421" y="222" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">365.04</text>
+<rect x="441" y="210" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="210" width="21.82" height="10" fill="#5833bd" rx="6"/>
+<text x="705" y="222" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">11.92%</text>
+<text x="36" y="260" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Helper RPCs</text>
+<text x="421" y="260" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">310.12</text>
+<rect x="441" y="248" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="248" width="17.00" height="10" fill="#5833bd" rx="6"/>
+<text x="705" y="260" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">9.29%</text>
+<text x="36" y="298" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">WAL append + seal write</text>
+<text x="421" y="298" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">57.80</text>
+<rect x="441" y="286" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="286" width="2.67" height="10" fill="#5833bd" rx="6"/>
+<text x="705" y="298" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">1.46%</text>
+<text x="36" y="336" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Metadata + index + adapter</text>
+<text x="421" y="336" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">177.65</text>
+<rect x="441" y="324" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="324" width="8.37" height="10" fill="#5833bd" rx="6"/>
+<text x="705" y="336" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">4.57%</text>
+<text x="36" y="374" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Checksum</text>
+<text x="421" y="374" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">2.71</text>
+<rect x="441" y="362" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="362" width="0.20" height="10" fill="#5833bd" rx="6"/>
+<text x="705" y="374" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">0.11%</text>
+<text x="738" y="145" font-weight="650" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB    ·    µs</text>
+<text x="1102" y="145" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Share</text>
+<text x="819" y="184" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">3,227.99</text>
+<rect x="839" y="172" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="172" width="127.45" height="10" fill="#5833bd" rx="6"/>
+<text x="1103" y="184" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">69.65%</text>
+<text x="819" y="222" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">472.93</text>
+<rect x="839" y="210" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="210" width="19.73" height="10" fill="#5833bd" rx="6"/>
+<text x="1103" y="222" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">10.78%</text>
+<text x="819" y="260" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">398.91</text>
+<rect x="839" y="248" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="248" width="17.91" height="10" fill="#5833bd" rx="6"/>
+<text x="1103" y="260" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">9.79%</text>
+<text x="819" y="298" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">119.67</text>
+<rect x="839" y="286" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="286" width="4.42" height="10" fill="#5833bd" rx="6"/>
+<text x="1103" y="298" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">2.41%</text>
+<text x="819" y="336" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">193.78</text>
+<rect x="839" y="324" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="324" width="8.02" height="10" fill="#5833bd" rx="6"/>
+<text x="1103" y="336" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">4.38%</text>
+<text x="819" y="374" font-weight="650" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">9.86</text>
+<rect x="839" y="362" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="362" width="0.50" height="10" fill="#5833bd" rx="6"/>
+<text x="1103" y="374" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">0.27%</text>
+<text x="36" y="443" font-weight="700" font-size="20" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD file backend</text>
+<text x="340" y="443" font-weight="650" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB    ·    µs</text>
+<text x="704" y="443" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Share</text>
+<text x="36" y="482" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">rbd_flush</text>
+<text x="421" y="482" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">433.42</text>
+<rect x="441" y="470" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="470" width="77.49" height="10" fill="#00746a" rx="6"/>
+<text x="705" y="482" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">42.34%</text>
+<text x="36" y="520" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">rbd_write</text>
+<text x="421" y="520" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">183.84</text>
+<rect x="441" y="508" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="508" width="32.43" height="10" fill="#00746a" rx="6"/>
+<text x="705" y="520" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">17.72%</text>
+<text x="36" y="558" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">FUSE round trips</text>
+<text x="421" y="558" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">338.92</text>
+<rect x="441" y="546" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="546" width="62.27" height="10" fill="#00746a" rx="6"/>
+<text x="705" y="558" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">34.03%</text>
+<text x="36" y="596" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Python adapter</text>
+<text x="421" y="596" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">24.35</text>
+<rect x="441" y="584" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="441" y="584" width="4.04" height="10" fill="#00746a" rx="6"/>
+<text x="705" y="596" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">2.21%</text>
+<text x="738" y="443" font-weight="650" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB    ·    µs</text>
+<text x="1102" y="443" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Share</text>
+<text x="819" y="482" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">575.55</text>
+<rect x="839" y="470" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="470" width="83.43" height="10" fill="#00746a" rx="6"/>
+<text x="1103" y="482" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">45.59%</text>
+<text x="819" y="520" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">244.50</text>
+<rect x="839" y="508" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="508" width="32.58" height="10" fill="#00746a" rx="6"/>
+<text x="1103" y="520" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">17.81%</text>
+<text x="819" y="558" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">414.80</text>
+<rect x="839" y="546" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="546" width="57.26" height="10" fill="#00746a" rx="6"/>
+<text x="1103" y="558" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">31.29%</text>
+<text x="819" y="596" font-weight="650" font-size="17" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">29.66</text>
+<rect x="839" y="584" width="183.00" height="10" fill="#e3e6ee" rx="6"/>
+<rect x="839" y="584" width="4.38" height="10" fill="#00746a" rx="6"/>
+<text x="1103" y="596" font-weight="650" font-size="16" fill="#171c2b" text-anchor="end" style="font-variant-numeric:tabular-nums">2.39%</text>
+<path d="M36 402H1116" stroke="#d6d9e3"/>
+<path d="M36 685H1116" stroke="#d6d9e3"/>
+<text x="36" y="717" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Medians of elapsed times and per-edit shares are independent. FUSE round trips include scheduling and the application timer.</text>
+<text x="36" y="746" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">The native checksum covered the current batch. Helper RPCs include framing, data transfer and wakeups. All intervals are disjoint.</text>
+<text x="36" y="775" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD waited for buffered object writes without a file sync. The chart uses diagnostic builds, separate from the untraced results.</text>
+</g></svg>
