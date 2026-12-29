@@ -18,6 +18,12 @@ priv fn announce(id:str, rows:[format.Entry]) needs {std.sys.Stdio}
 pub fn Session.serve(mut s: Session, id:str, prefetch:bool)
     needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
+    serve_reader(mut s,id,prefetch,false)?
+}
+
+priv fn serve_reader(mut s:Session, id:str, prefetch:bool, batch_small:bool)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
     let commit = s.commit(id)?
     let rows = s.tree(commit)?
     announce(id,rows)?
@@ -35,8 +41,13 @@ pub fn Session.serve(mut s: Session, id:str, prefetch:bool)
         let row = std.bytes.load_u64_le(request.view_of(),0)
         let offset = std.bytes.load_u64_le(request.view_of(),8)
         let length = std.bytes.load_u64_le(request.view_of(),16)
-        if row >= rows.len() || rows[row].kind != "file" || length == 0 || length > MAX_READ ||
-           offset > rows[row].size || length > rows[row].size - offset {
+        if length == 0 || length > MAX_READ { fail bad("invalid read request") }
+        let batch = batch_small && row == std.u64.MAX
+        let selected:Vec<Span> = []
+        if batch {
+            selected = small_rows(rows,offset,length)?
+        } else if row >= rows.len() || rows[row].kind != "file" ||
+                  offset > rows[row].size || length > rows[row].size - offset {
             fail bad("invalid read request")
         }
         reader.reply.clear()
@@ -45,7 +56,9 @@ pub fn Session.serve(mut s: Session, id:str, prefetch:bool)
         // as failed. Transport errors close the stream so a dead SDK worker
         // is replaced when the adapter reconnects to this same commit.
         try {
-            let count = s.read_range(rows[row],offset,length,mut reader)?
+            let count = if batch {
+                read_small(mut s,rows,move selected,length,mut reader)?
+            } else { s.read_range(rows[row],offset,length,mut reader)? }
             if count != length || reader.reply.len() != 8 + length { fail bad("short read") }
         } catch {
             format.Invalid {reason} => {

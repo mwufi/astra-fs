@@ -1,0 +1,106 @@
+namespace drift
+
+// Only serve --batch-small accepts (u64.MAX, count, total bytes) followed by
+// count distinct row numbers. Each selected row contributes its entire file
+// to one normal length-prefixed reply. Malformed requests end the stream.
+priv fn small_rows(rows:[format.Entry], count:u64, length:u64) -> Vec<Span>
+    needs {std.sys.Stdio} fails {std.sys.IoError,format.Invalid} {
+    if count == 0 || count > 2048 { fail bad("invalid batch count") }
+    let ids = std.bytes.Bytes.with_capacity(count*8)
+    while ids.len() < count*8 {
+        let left = count*8 - ids.len()
+        if std.sys.Stdio.read_in_max(mut ids,left)? == 0 { fail bad("incomplete batch") }
+    }
+    let seen:Set<u64> = Set.new()
+    let spans:Vec<Span> = []
+    let pos:u64 = 0
+    for i in 0..count {
+        let row = std.bytes.load_u64_le(ids.view_of(),i*8)
+        if row >= rows.len() || !seen.insert(row) { fail bad("invalid batch row") }
+        let e = rows[row]
+        if e.kind != "file" || e.size == 0 || e.size > 16_384 || e.chunks.len() != 1 {
+            fail bad("expected a small single-chunk file")
+        }
+        let loc = e.chunks[0]
+        spans.push(Span {part:Slice {row,chunk:0,pos},start:loc.offset,end:loc.offset+loc.size})
+        pos += e.size
+    }
+    if pos != length { fail bad("batch size mismatch") }
+    spans
+}
+
+// Plan the complete union before the first GET. Never read across a gap or
+// let a fragmented selection issue an unbounded series of storage requests.
+priv struct SmallRun {
+    first:u64
+    next:u64
+    end:u64
+}
+
+priv fn small_plan(rows:[format.Entry], mut spans:Vec<Span>) -> Vec<SmallRun> fails {format.Invalid} {
+    spans.sort_by { a,b =>
+        let left = rows[a.part.row].chunks[0].pack
+        let right = rows[b.part.row].chunks[0].pack
+        if left != right { std.text.cmp(left,right) }
+        else if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
+    }
+    let runs:Vec<SmallRun> = []
+    let i:u64 = 0
+    while i < spans.len() {
+        if runs.len() >= 64 { fail bad("batch requires more than 64 pack ranges") }
+        let first = rows[spans[i].part.row].chunks[0]
+        let end = spans[i].end
+        let next = i+1
+        while next < spans.len() {
+            let loc = rows[spans[next].part.row].chunks[0]
+            if loc.pack != first.pack { break }
+            if loc.total != first.total { fail bad("pack length mismatch") }
+            if spans[next].start > end { break }
+            end = std.num.max(end,spans[next].end)
+            next += 1
+        }
+        runs.push(SmallRun {first:i,next,end})
+        i = next
+    }
+    runs
+}
+
+priv fn scatter_small(rows:[format.Entry], spans:[Span], start:u64, data:[u8], mut reply:std.bytes.Bytes)
+    fails {format.Invalid} {
+    for span in spans {
+        let loc = rows[span.part.row].chunks[0]
+        let offset = span.start-start
+        check_data(loc,data[offset..offset+loc.size],false)?
+        reply.copy_from_slice(8+span.part.pos,data,offset,loc.size)
+    }
+}
+
+priv fn read_small(mut s:Session, rows:[format.Entry], move spans:Vec<Span>, length:u64, mut r:RangeReader)
+    -> u64 needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let runs = small_plan(rows,mut spans)?
+    r.reply.push_bytes(std.bytes.Bytes.zeroed(length))
+    for run in runs {
+        let parts = spans[run.first..run.next]
+        let loc = rows[parts[0].part.row].chunks[0]
+        let start = parts[0].start
+        let size = run.end-start
+        let key = obj_key("packs",loc.pack)?
+        if r.pack_id != loc.pack && size == loc.total {
+            // Only a complete, digest-verified pack can become the reader's
+            // current pack. Even a complete GET is bounded by the request.
+            r.pack = s.fetch(key,loc.pack,0,size)?
+            r.pack_id = loc.pack.clone()
+        }
+        if r.pack_id == loc.pack {
+            if r.pack.len() != loc.total { fail bad("pack length mismatch") }
+            scatter_small(rows,parts,0,r.pack,mut r.reply)?
+        } else {
+            let data = store.range(mut s.client,key,start,size)?
+            s.gets += 1
+            s.read_bytes += data.len()
+            if data.len() != size { fail bad("short batch range") }
+            scatter_small(rows,parts,start,data,mut r.reply)?
+        }
+    }
+    length
+}

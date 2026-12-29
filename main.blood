@@ -33,7 +33,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   verify REV [--history]                         Check every referenced byte
   verify-folder REV PATH DIR                     Compare one remote folder with a local tree
   cache [--limit BYTES]                         Inspect or trim the private cache
-  serve REV [--prefetch-packs]                   Serve verified ranges on pipes
+  serve REV [--prefetch-packs] [--batch-small]   Serve verified ranges on pipes
   seal BRANCH SPOOL                              Publish a pending overlay
 
 Restrict a merge proposal with repeated --allow-path PATH (one file or subtree).
@@ -65,6 +65,7 @@ priv struct Args {
     pins:Vec<str> = []
     allowed:Vec<str> = []
     prefetch_packs:bool = false
+    batch_small:bool = false
 }
 
 priv fn number(value:str) -> u64 fails {format.Invalid} {
@@ -87,6 +88,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
         if !literal && arg == "--inventory" { a.inventory = true; continue }
         if !literal && arg == "--history" { a.history = true; continue }
         if !literal && arg == "--prefetch-packs" { a.prefetch_packs = true; continue }
+        if !literal && arg == "--batch-small" { a.batch_small = true; continue }
         if !literal && arg == "--metadata" { a.metadata = true; continue }
         if !literal && arg == "--version" { a.cmd = "version"; return a }
         if !literal && (arg == "--help" || arg == "-h") { a.cmd = "help"; return a }
@@ -145,6 +147,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     if a.inventory && a.cmd != "audit" { fail bad("--inventory requires audit") }
     if a.history && a.cmd != "verify" { fail bad("--history requires verify") }
     if a.prefetch_packs && a.cmd != "serve" { fail bad("--prefetch-packs requires serve") }
+    if a.batch_small && a.cmd != "serve" { fail bad("--batch-small requires serve") }
     if a.metadata && a.cmd != "prefetch" { fail bad("--metadata requires prefetch") }
     for flag in used {
         let allowed = match flag {
@@ -206,7 +209,7 @@ priv fn dispatch(mut s:Session, a:Args)
     if a.cmd == "verify-folder" { output(s.verify_folder(id,a.items[1],a.items[2])?)?; return }
     if a.cmd == "mirror" { s.mirror(id,a.items[1],a.branch,a.base)?; return }
     if a.cmd == "diff" { s.diff(id,a.items[1],a.json)?; return }
-    if a.cmd == "serve" { s.serve(id,a.prefetch_packs)?; return }
+    if a.cmd == "serve" { serve_reader(mut s,id,a.prefetch_packs,a.batch_small)?; return }
     if a.cmd == "changes" { s.changes(id,a.since,a.count)?; return }
     if a.cmd == "log" { s.history(id,a.count,a.json)?; return }
     if a.history { s.verify_history(id)?; return }
