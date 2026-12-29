@@ -4,6 +4,40 @@
 
 The fixtures used disposable data on 28–29 December 2026 UTC. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests. Neither retained an active service.
 
+### Build 11 with writable Finder and cloud agents
+
+The [Mac installer](benchmarks/mac-06-build11.json) and [media worker](benchmarks/media-06-build11.json) used [340d556](https://github.com/mwufi/astra-fs/commit/340d55692d6c05693cdca43b2eb1b21a430b90c9). The first two-worker attempt stopped on five errors in the rename test adapter. The adapter still expected three return values after the patch accounting change. [8f50b59](https://github.com/mwufi/astra-fs/commit/8f50b592ec6542e723c21938828a7aa44f74fa77) changed one line in that test. The rerun and Linux packages use this revision. All three successful worker builds produced the same Blood executable. After teardown the Boat inventory was empty.
+
+| Exercise | Result |
+| --- | --- |
+| [Finder](FINDER.md) | After updating the app, the existing Favorite still opened the folder containing the mounted disk. The toolbar also opened the disk directly. Finder showed regular MP4 files. A read-only CLI clone transferred no movie data. One 64 KiB range from the installed sample matched the end of the bundled movie. The branch did not change. |
+| [Three mounted clients](benchmarks/boat-06-build11.json) | Two Linux FUSE clients and an isolated Mac volume exchanged a request, a ten-byte edit, a reply, a rename and a deletion. The Mac finished with zero pending edits and zero conflicts. The clients read 655,434 file bytes in 14 ranges and sent 27 bytes after the 16 MiB seed. Linux verified nine commits. |
+| Journal restart | A separate writer read 5 MiB while editing one byte on each of 40 pages. A fresh instance reopened the journal, sent 40 bytes and read zero file bytes. The gateway read one 16 MiB pack and wrote one 16 MiB pack. Linux verified the complete asset against an independent hash and checked the ten-commit history. |
+| [Video](CLOUD-VIDEO.md#build-11-handoff) | A mounted file seek retrieved 2,560,660 bytes of a 2,154,238,612-byte MP4. A 12-byte edit and its reversal each rewrote 857,508 bytes at the gateway. The worker verified 14 commits and the complete restored movie. The original stalled during playback. The optional viewing copy played five seconds in 5.15 seconds. |
+| [Independent writers](TEST-LAB.md#concurrent-writers-without-a-mount) | In an offline Linux container, eight clients attempted 128 saves across eight journal reopens. The final tree contained 64 independent results, 56 conflict siblings and one current shared file. A reader verified the pinned baseline. Blood verified all 251 commits. |
+
+The Mac passed 257 cases across 26 test runs, including two mount locations, all 38 folder sync tests and 12 simulated eject and inspection failures. One integration case required the Linux executable. The installed application matched the read-only disk image. Apple silicon and Intel binaries were present. Only Apple silicon ran the app. See [transfer counters](PLAYBACK.md#regular-files-in-macos) and [desktop limits](#desktop-and-production-limits).
+
+On the [two Linux workers](benchmarks/boat-06-build11.json), each passed 326 Python cases across 26 suites, skipped six macOS attribute cases and passed 21 native tests. One repeated the native tests under ASan, UBSan and guard mode. The pair completed 11,200 randomized operations. One conditional writer won the race. Both workers read the recovered edit on a separate branch. A rebuild on the mounted source produced the same executable.
+
+The [storage and writer probes](benchmarks/workloads-06-build11.json) include cold directory-store workloads. Selecting one 4 KiB file among 32,768 empty neighbors cost 16,603 bytes including metadata in three logical reads. A separate 4 KiB request inside a 16 MiB asset fetched a 128 KiB frame plus metadata. A 512 MiB replacement with 4 KiB changed passed an exact restore under a 256 MiB process limit. Replacement read 534,852,625 bytes and wrote 2,393,511 bytes. Small uploads can still cause substantial backend work.
+
+The new [local drive check](TEST-LAB.md#test-the-drive-before-starting-vms) caught the five errors on the first pin. With the corrected pin it passed 152 cases on macOS and 146 on offline Linux, with six macOS-only skips. These runs repeat a subset of the cases above.
+
+The extracted [agent kit](AGENT-KIT.md) published a sample, replayed without another upload, made a timestamp link and retrieved one MiB in a single range. After an atomic move and replacement the old revision still returned the original bytes. On Linux, Blender 5.3.1 produced the same 4,096 pixels from the [selected scene](benchmarks/workloads-06-build11.json) and the full scene. The sequence scanner flagged a dependency it could not resolve. An explicit manifest selected six files for frames 101–103. All three renders matched, and the missing and altered input controls failed as expected.
+
+The Linux distribution ran the demo on offline Ubuntu 24.04 without Python or a compiler. In a separate container 150 cases passed across 11 suites covering the TLS proxy, gateway, CLI, folder sync, media, backup, storage and packaging. Six macOS-specific and two opt-in mount cases were skipped there. A container with FUSE enabled ran all ten mount cases, including those two, plus 29 filesystem and 20 rename recovery cases. All 59 passed. Both Linux and Python archives reproduced byte for byte from the pinned inputs.
+
+| Build 11 artifact | SHA-256 |
+| --- | --- |
+| Git archive for the two workers | `6b04960dccc899b33f4572d13f3de2baf831d4e9ed62eb41276345b9d51ac3e2` |
+| Git archive for the Mac and movie worker | `ebb7ca05c6f7bcfea5ae3f03a2eddb2e5ef2d34cbb58aef719945ff8efb6f06f` |
+| Blood executable | `7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a` |
+| Linux distribution | `6238ade3afeb391dd088fed227f842d1cb5605c76609fddc1674511d2e278e8a` |
+| Python agent kit | `f1273d6d39e792cd2b41843b3582a3685f9a53c697e33a30b9cb92cd2b655c76` |
+| Ad hoc universal Mac disk image | `c56b1ec01add22346438f4936de3d4694cd504d9c9ea86ee935e00c4e167d774` |
+| Ad hoc universal Mac zip | `a9e478291858f71310ba0abd7ba3c0ded6763e60e9dc8ea5687def2add629461` |
+
 ### Build 10 with sparse restart recovery
 
 **Use a later build for offline editing.** Follow-up tests exposed a race in this build when an editor changed the local bytes while preserving file size and modification time. [The sync fix](https://github.com/mwufi/astra-fs/commit/9e4c00ec2b7f5e3f658027cc3aac7202cf44c78a) rechecks displaced contents and avoids trusting the timestamp of a newly installed file. [The Finder fix](https://github.com/mwufi/astra-fs/commit/d9496050ed457deeaa80f7502a8efbc01a8a74d2) keeps the helper serving a confirmed volume through transient inspection and eject errors.
@@ -103,7 +137,7 @@ The gateway served 655,426 file bytes across 13 ranges with zero whole-file read
 
 The [reproduction steps](TEST-LAB.md) separate mounted files, ordinary folder sync and pinned review. A visible network mount in an early build exposed a duplicate server entry and a normal eject stalled in macOS. The eject completed after about 71 minutes without a force eject or restart. That stall remains a release blocker for unattended desktop deployment. [Later builds](https://github.com/mwufi/astra-fs/commit/7a6d572d2255d8cd630b0c1e43562bd20111ad33) hide the volume from the server list, keep the helper available during eject, refuse an overlapping mount and preserve warnings about unconfirmed saves. The isolated passing cases cannot establish that the kernel will always finish an eject promptly.
 
-The Mac desktop fixture exercised four ways to create a Foundation bookmark and two ways to resolve it. All eight failed when the volume mounted directly over a bookmarked local folder. Build 7 keeps the parent on the local disk and mounts at [Astra FS → Files](FINDER.md). All eight combinations resolved before, during and after reconnect in a temporary tree and in a second isolated directory under the home folder. The tests checked the visible child, a regular document’s name, type, size and content, and access to a read-only revision. The build 9 sidebar check above exercised the actual Favorite on a Mac after an upgrade. The installer is ad hoc signed. Notarization and runtime validation on Intel remain open.
+The Mac desktop fixture exercised four ways to create a Foundation bookmark and two ways to resolve it. All eight failed when the volume mounted directly over a bookmarked local folder. Build 7 keeps the parent on the local disk and mounts at [Astra FS → Files](FINDER.md). All eight combinations resolved before, during and after reconnect in a temporary tree and in a second isolated directory under the home folder. The tests checked the visible child, a regular document’s name, type, size and content, and access to a read-only revision. The Build 9 and Build 11 sidebar checks exercised the actual Favorite on a Mac after an upgrade. The installer is ad hoc signed. Notarization and runtime validation on Intel remain open.
 
 On Linux, Blender 5.3.1 rendered the linked scene with Cycles CPU. All 4,096 pixels matched after selective checkout. In the [sequence check](BLENDER-SEQUENCE.md), the automatic scanner correctly flagged an unresolved sequence. An explicit manifest selected the late frames. Each of the three offline renders matched all 4,096 pixels and a missing or modified input failed preflight.
 

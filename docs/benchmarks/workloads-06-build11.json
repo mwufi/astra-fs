@@ -1,0 +1,398 @@
+{
+  "revision": "8f50b592ec6542e723c21938828a7aa44f74fa77",
+  "date_utc": "2026-12-29",
+  "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+  "boat": {
+    "sparse": {
+      "arch": "x86_64",
+      "stats": "Logical reads on a directory store by immutable ID, no prior cache. Payload subtracts metadata for the same commit. Bridge probes exclude kernel readahead.",
+      "selected_file_bytes": 4096,
+      "frame_bytes": 131072,
+      "neighbors": {
+        "pack_bytes": 3153920,
+        "metadata": {
+          "gets": 2,
+          "get_bytes": 1633,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "checkout_one": {
+          "gets": 3,
+          "get_bytes": 5729,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0,
+          "payload_bytes": 4096
+        },
+        "checkout_two": {
+          "gets": 3,
+          "get_bytes": 9825,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0,
+          "payload_bytes": 8192
+        },
+        "bridge_two": {
+          "gets": 4,
+          "get_bytes": 9825,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0,
+          "payload_bytes": 8192
+        },
+        "prefetch_one": {
+          "gets": 3,
+          "get_bytes": 3155553,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0,
+          "payload_bytes": 3153920
+        }
+      },
+      "unaligned_chunk": {
+        "file_bytes": 16777216,
+        "chunk_start": 2057388,
+        "chunk_bytes": 660246,
+        "probe_offset": 2228224,
+        "offset_within_frame": 39764,
+        "metadata": {
+          "gets": 2,
+          "get_bytes": 5582,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0
+        },
+        "direct": {
+          "gets": 3,
+          "get_bytes": 136654,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0,
+          "payload_bytes": 131072
+        },
+        "bridge": {
+          "gets": 3,
+          "get_bytes": 136654,
+          "puts": 0,
+          "put_bytes": 0,
+          "cache_hits": 0,
+          "payload_bytes": 131072
+        }
+      },
+      "path_scaling": [
+        {
+          "other_files": 64,
+          "stat": {
+            "gets": 2,
+            "get_bytes": 575,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "all_metadata": {
+            "gets": 2,
+            "get_bytes": 575,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "cat": {
+            "gets": 3,
+            "get_bytes": 4671,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "checkout_one": {
+            "gets": 3,
+            "get_bytes": 4671,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          }
+        },
+        {
+          "other_files": 32768,
+          "stat": {
+            "gets": 2,
+            "get_bytes": 12507,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "all_metadata": {
+            "gets": 137,
+            "get_bytes": 133761,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "cat": {
+            "gets": 3,
+            "get_bytes": 16603,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          },
+          "checkout_one": {
+            "gets": 3,
+            "get_bytes": 16603,
+            "puts": 0,
+            "put_bytes": 0,
+            "cache_hits": 0
+          }
+        }
+      ]
+    },
+    "large": {
+      "source_bytes": 536870912,
+      "address_space_limit_bytes": 268435456,
+      "original_sha256": "4b68ed0fe0ce8168207e64a3a25e19931b1349185cf1f67921356de6d302004a",
+      "push": {
+        "seconds": 2.136,
+        "gets": 0,
+        "get_bytes": 0,
+        "puts": 190,
+        "put_bytes": 537058487,
+        "cache_hits": 0
+      },
+      "verify_base": {
+        "seconds": 0.697,
+        "gets": 189,
+        "get_bytes": 537058423,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "replace": {
+        "seconds": 1.419,
+        "gets": 189,
+        "get_bytes": 534852625,
+        "puts": 4,
+        "put_bytes": 2393511,
+        "cache_hits": 0
+      },
+      "pinned_sparse": {
+        "seconds": 0.005,
+        "gets": 3,
+        "get_bytes": 318583,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "new_sparse": {
+        "seconds": 0.004,
+        "gets": 3,
+        "get_bytes": 318657,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "history": {
+        "seconds": 1.374,
+        "gets": 378,
+        "get_bytes": 1074116920,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "checkout": {
+        "seconds": 0.691,
+        "gets": 189,
+        "get_bytes": 537058497,
+        "puts": 0,
+        "put_bytes": 0,
+        "cache_hits": 0
+      },
+      "expected_sha256": "29a95e9355a872ad24f51f0127e1e8373e44d3c82e58356fc7edacac649c891a",
+      "patched_bytes": 4096,
+      "peak_child_rss_kib": 43256,
+      "outcome": "Verified both revisions and exact cold restore"
+    },
+    "exploration_summary": {
+      "arch": "x86_64",
+      "rounds": 25,
+      "parallel_proposals": 4,
+      "proposals": 100,
+      "accepted": 25,
+      "rejected_and_recovered": 75,
+      "anchor_bytes": 65536,
+      "cold_restore": true,
+      "inventory": {
+        "release": {
+          "branches": 1,
+          "reachable": {
+            "commits": 26,
+            "pages": 26,
+            "packs": 26
+          },
+          "unreferenced": {
+            "commits": 0,
+            "pages": 0,
+            "packs": 0
+          }
+        },
+        "stage": {
+          "branches": 101,
+          "reachable": {
+            "commits": 101,
+            "pages": 101,
+            "packs": 101
+          },
+          "unreferenced": {
+            "commits": 0,
+            "pages": 0,
+            "packs": 0
+          }
+        }
+      },
+      "stats": "Synthetic four-way table extension. No model inference. Directory stores, no disk cache. Promotion counts mirror operations across both stores. In comparison mode in_store measures promote of the same ID on staging main first. Group time includes fork through full checkout and test."
+    }
+  },
+  "local_offline_linux": {
+    "concurrent_drive_clients": {
+      "clients": 8,
+      "conflict_copies": 56,
+      "engine": "blood",
+      "final_files": 121,
+      "pinned_baseline_verified": true,
+      "queued_edits": 128,
+      "reopens": 8,
+      "retries": 296,
+      "rounds": 8,
+      "verified_commits": 251
+    },
+    "blender_scene": {
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "blender": "5.3.1",
+      "engine": "Cycles CPU",
+      "commit": "6e22b72e702822fc308eef83c2fd0dade6cd7e388504518134291458ff30528b",
+      "paths": [
+        "models/checker.png",
+        "models/mesh.blend",
+        "shots/orb.blend"
+      ],
+      "mount_get_bytes": 191844,
+      "checkout": {
+        "actual": {
+          "get_bytes": 193036,
+          "gets": 3
+        },
+        "cold_total": {
+          "get_bytes": 193036,
+          "gets": 3
+        },
+        "destination_exists": true,
+        "logical_bytes": 191772,
+        "metadata": {
+          "get_bytes": 642,
+          "gets": 2
+        },
+        "paths": [
+          "models/checker.png",
+          "models/mesh.blend",
+          "shots/orb.blend"
+        ],
+        "payload": {
+          "full_packs": 1,
+          "get_bytes": 192394,
+          "gets": 1,
+          "range_gets": 0
+        },
+        "pin": "6e22b72e702822fc308eef83c2fd0dade6cd7e388504518134291458ff30528b",
+        "pin_match": true,
+        "status": "checked_out"
+      },
+      "identical_pixels": 4096,
+      "rgb_sha256": "ba028be05c905bd03e5d2f9a3c04188704849c658a90d7d200d02d6845458f1e",
+      "changed_pixels": 1695
+    },
+    "blender_sequence": {
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "blender": "5.3.1",
+      "commit": "38b9930c850dadc341b00e678edcf3ba0525bc2ff43d18cd67b401f617a82b60",
+      "declared": {
+        "engine": "Cycles CPU",
+        "entry": "shots/orb.blend",
+        "frames": {
+          "101": "models/tile-0001.png",
+          "102": "models/tile-0002.png",
+          "103": "models/tile-0003.png"
+        },
+        "samples": 4,
+        "schema": 1,
+        "sha256": {
+          "models/mesh.blend": "613ecd468b833fabad1c00e9d22af15ce41eb4ee49d75c7bde7f67c0ade48af9",
+          "models/tile-0001.png": "4fb16a63552afc677b97cdde64a94b89beeca3c5842e473efe760c03859520e1",
+          "models/tile-0002.png": "8e25763240e9699a64f92977c82ff853c274ca7e6d6032ba55b6cea5857d2fec",
+          "models/tile-0003.png": "215974b5813ded60cfc6cbcd7ace103c7a4152a89fe7b9274cbe41fe7ff27dc0",
+          "shots/orb.blend": "99df22acb7f7b553c8124ff2e562e517439ec86c84481c8dc6cdf41a46a2f899"
+        }
+      },
+      "scanner": {
+        "exit_code": 3,
+        "flagged": {
+          "kind": "image",
+          "name": "checker.png",
+          "owner": "models/mesh.blend",
+          "raw": "//tile-0001.png",
+          "path": "models/tile-0001.png",
+          "source": "SEQUENCE",
+          "status": "unsupported"
+        },
+        "offline_verified": false
+      },
+      "selected": [
+        "models/mesh.blend",
+        "models/tile-0001.png",
+        "models/tile-0002.png",
+        "models/tile-0003.png",
+        "render-job.json",
+        "shots/orb.blend"
+      ],
+      "omitted": [
+        "models/checker.png",
+        "models/tile-0004.png",
+        "models/tile-0005.png",
+        "shots/checker.png"
+      ],
+      "rejected": [
+        {
+          "missing": [
+            "models/tile-0003.png"
+          ],
+          "changed": []
+        },
+        {
+          "missing": [],
+          "changed": [
+            "models/tile-0003.png"
+          ]
+        }
+      ],
+      "evaluated": {
+        "101": "models/tile-0001.png",
+        "102": "models/tile-0002.png",
+        "103": "models/tile-0003.png"
+      },
+      "frames": [
+        {
+          "frame": 101,
+          "rgb_sha256": "0d35258d76d27baf3b536d517cd274c3cb3a565011dad6eca85a10d8a56268ce",
+          "identical_pixels": 4096
+        },
+        {
+          "frame": 102,
+          "rgb_sha256": "4e2e23bcd4f95b18bec999341222a788fef6a9c0bd2a2a136b215b69f0e726db",
+          "identical_pixels": 4096
+        },
+        {
+          "frame": 103,
+          "rgb_sha256": "6c02408bb19f5c6244884ed1d5e986d677d65828c196d4ed52893a057df43d2b",
+          "identical_pixels": 4096
+        }
+      ]
+    }
+  }
+}

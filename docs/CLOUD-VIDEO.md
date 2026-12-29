@@ -6,6 +6,22 @@ A worker on a disposable x86-64 Linux [Boat guest](TEST-LAB.md) generated a real
 
 ## Mounted file and cross-machine edit
 
+### Build 11 handoff
+
+The [Build 11 media worker](benchmarks/media-06-build11.json) published a 2,154,238,612-byte indexed MP4 and an 18,748,194-byte viewing copy. The Mac mounted a writable branch without reading file contents. An independent AVAssetReader opened the movie by its normal path. The drive fetched 20 ranges totaling **2,560,660 bytes**, or **0.119%** of the original. It decoded frame 3,646 at 145.84 seconds of 145.96 seconds in 2.16 seconds.
+
+| Separate Astra player runs | Original | Viewing copy |
+| --- | ---: | ---: |
+| Video payload received through that late frame | 2,097,152 bytes | 267,042 bytes |
+| Playback progress after seeking to the middle | 1.01 s | 5.01 s |
+| Wall time while playing | 5.59 s | 5.15 s |
+
+The late seek worked at both qualities. The original stalled during sustained playback. On this connection the compact version played near real time. Each measurement starts with its own reader. Cumulative received bytes exclude transport overhead and depend on the player, media layout and cancellations.
+
+The Mac changed 12 bytes near the end of the original on a disposable branch. Linux verified the change and the Mac restored the old bytes. Each save uploaded 12 payload bytes. The two saves together triggered two pack reads and two pack writes at the gateway, totaling 1,715,016 bytes in each direction. No whole-file requests occurred on the mounted and callback path.
+
+A [File Provider callback](FINDER-LOCATIONS.md) validated a 4,096-byte page at offset 2,151,862,272. This test did not register a Finder domain. The Mac and Linux client exchanged, renamed, edited and deleted a note. The worker verified all 14 commits and matched the full restored MP4 against its source hash. A separate offline backup test restored two branches, three commits and 746 packs. The guest stopped after verification.
+
 ### Build 10 handoff
 
 The [build 10 run](benchmarks/media-06-build10.json) used the same source archive and native executable as the [journal recovery run](RESULTS.md#build-10-with-sparse-restart-recovery). The worker generated 2,154,238,612 bytes of indexed H.264 and an 18,748,194-byte viewing copy. Mounting took no file payload. A normal file URL opened frame 3,646 at 145.84 seconds of 145.96 seconds in 3.20 seconds. The reader fetched 20 ranges totaling 2,560,660 bytes, or 0.119% of the original.

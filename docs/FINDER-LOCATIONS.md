@@ -15,7 +15,7 @@ python3 -IB mac/Provider/Tests/test_provider.py
 
 The first test builds both architectures with signing disabled and checks the bundled extension, entitlements template, principal class, icon and group identifiers. The second checks indexing, reads, writes and a restart. It uses disposable credentials and an in-memory vault. A separate sync client verifies the resulting files. These tests never invoke the system registration APIs.
 
-A [separate cloud exercise](CLOUD-VIDEO.md#build-9-handoff) ran the callbacks against a worker’s 2.15 GB video. A one-byte request fetched the aligned 4 KiB page above the 2 GiB boundary. A note was renamed and edited by the extension and then by a Linux client. The ordinary Mac volume observed both changes. This exercised application code without activating a signed domain.
+A [separate cloud exercise](CLOUD-VIDEO.md#build-11-handoff) ran the callbacks against a worker’s 2.15 GB video. A one-byte request fetched the aligned 4 KiB page above the 2 GiB boundary. A note was renamed and edited by the extension and then by a Linux client. The ordinary Mac volume observed both changes. This exercised application code without activating a signed domain.
 
 ## How the extension works
 

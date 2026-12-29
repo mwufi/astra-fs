@@ -1,0 +1,254 @@
+{
+  "revision": "8f50b592ec6542e723c21938828a7aa44f74fa77",
+  "archive_sha256": "6b04960dccc899b33f4572d13f3de2baf831d4e9ed62eb41276345b9d51ac3e2",
+  "passed": true,
+  "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+  "peers": [
+    {
+      "peer": "a",
+      "base": "08e3f280db5a1b0eb4695ad99ae9de9e114f883308a081e32468968d909ce383",
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "winner": "a",
+      "race_status": 0,
+      "winning_commit": "baa10e6f09e1cdb8319cdabd4787b22d6e8bd3397fa8df3124e0f34f84b70f39",
+      "main": "d3448fd1c4aa99afabf1b88016a40642acfc292a338bd16837c85c6e7ec02eee",
+      "rescue": "4d179be5425b8f94dfa705e5b21581b83152636e09d2fa9f9b3f0a269cbc32d6",
+      "integrated": "2a8d90e956b647924e274b98d3421af45ca9af02501d0eadda74324739e098c1"
+    },
+    {
+      "peer": "b",
+      "base": "08e3f280db5a1b0eb4695ad99ae9de9e114f883308a081e32468968d909ce383",
+      "binary_sha256": "7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a",
+      "winner": "a",
+      "race_status": 3,
+      "winning_commit": "baa10e6f09e1cdb8319cdabd4787b22d6e8bd3397fa8df3124e0f34f84b70f39",
+      "main": "d3448fd1c4aa99afabf1b88016a40642acfc292a338bd16837c85c6e7ec02eee",
+      "rescue": "4d179be5425b8f94dfa705e5b21581b83152636e09d2fa9f9b3f0a269cbc32d6",
+      "integrated": "2a8d90e956b647924e274b98d3421af45ca9af02501d0eadda74324739e098c1"
+    }
+  ],
+  "storage_check": {
+    "bytes_left": 132741,
+    "create_http": 200,
+    "duplicate_http": 412,
+    "loser_http": 412,
+    "missing_http": 404,
+    "objects_left": 10,
+    "ok": true,
+    "previous_ref_bytes": 64,
+    "range_bytes": 8,
+    "range_http": 206,
+    "stale_http": 412,
+    "step": "complete",
+    "winner_http": 200,
+    "winners": 1
+  },
+  "selfhost": {
+    "source": "6176f52ecbef2871e9d6b211013b1c6b425fac5e1abdbecee656db3f8ec486c0",
+    "candidate": "a021d945ee9b01153db48770bdab04d92fee6c3f0d5669e681b1d13c45611e51",
+    "published": "264e46da8b75d19af01c51c6866fc47db6d103ad953ea936daf9e2db3df93e20"
+  },
+  "live_mounts": {
+    "linux": [
+      {
+        "role": "a",
+        "success": true,
+        "retries": 50,
+        "steps": {
+          "create_request": 0.116,
+          "mac_answer": 9.737,
+          "rename_request": 10.317,
+          "marker_and_delete": 13.729
+        },
+        "opened_commit": "7012ba2cba82f958909d5201d09c7863a10fe32a12e2bc3ecd8901ba57dcb4c1",
+        "mount_exit": 0,
+        "elapsed_s": 13.748
+      },
+      {
+        "role": "b",
+        "success": true,
+        "retries": 42,
+        "steps": {
+          "linux_request": 1.602,
+          "edit_scene": 2.37,
+          "done_and_answer": 11.633,
+          "remove_answer": 12.538
+        },
+        "opened_commit": "8ae866918f159a0d48da9e6cec118eeb5511b1d674d7c127a760b917c72bef8a",
+        "pread_bytes": 10,
+        "offset": 16777088,
+        "pwrite_bytes": 10,
+        "mount_exit": 0,
+        "elapsed_s": 13.013
+      }
+    ],
+    "mac": {
+      "commit": "0e44b51cf2edb15d4e623c64560b5ffaee7e8f0266b21c492011f6dfe3950aef",
+      "pending": 0,
+      "conflicts": 0,
+      "writable": true,
+      "publications": 1,
+      "received": 262160
+    },
+    "meter": {
+      "file_bytes": 655434,
+      "patch_bytes": 10,
+      "patch_pack_gets": 1,
+      "patch_pack_puts": 1,
+      "patch_read_bytes": 16777216,
+      "patch_write_bytes": 16777216,
+      "patches": 1,
+      "ranges": 14,
+      "upload_bytes": 16777243,
+      "whole_files": 0
+    },
+    "history_verified": true,
+    "asset_bytes": 16777216,
+    "restart": {
+      "commit": "a53ef8439a241b73a7fa1535c9e971e2dd0f841fbc3a9512f9ef96e25f877e4c",
+      "dirty_pages": 40,
+      "initial_read_bytes": 5242880,
+      "after_restart": {
+        "patches": 1,
+        "patch_bytes": 40,
+        "upload_bytes": 40,
+        "file_bytes": 0,
+        "whole_files": 0,
+        "patch_read_bytes": 16777216,
+        "patch_write_bytes": 16777216,
+        "patch_pack_gets": 1,
+        "patch_pack_puts": 1
+      },
+      "expected_sha256": "c9fe53c45ae30b59e98c784623d5d576b72f1963e1bc3dc4957c4fdb5f56ef69",
+      "verified_sha256": "c9fe53c45ae30b59e98c784623d5d576b72f1963e1bc3dc4957c4fdb5f56ef69",
+      "verify": {
+        "verified": "a53ef8439a241b73a7fa1535c9e971e2dd0f841fbc3a9512f9ef96e25f877e4c",
+        "commits": 10,
+        "pack_bytes": 150995035
+      }
+    },
+    "verify": {
+      "verified": "0e44b51cf2edb15d4e623c64560b5ffaee7e8f0266b21c492011f6dfe3950aef",
+      "commits": 9,
+      "pack_bytes": 134217811
+    }
+  },
+  "release": "0.6.0",
+  "date_utc": "2026-12-29",
+  "start_date_utc": "2026-12-29",
+  "reports": {
+    "a": {
+      "python_tests": 326,
+      "skipped_darwin_only": 6,
+      "python_suites": 26,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        37,
+        8,
+        21,
+        32,
+        10,
+        29,
+        12,
+        20,
+        7,
+        9,
+        6,
+        8,
+        5,
+        8,
+        10,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 46.34,
+          "warm": 39.347
+        },
+        "reference": {
+          "cold": 129.144,
+          "warm": 122.863
+        }
+      }
+    },
+    "b": {
+      "python_tests": 326,
+      "skipped_darwin_only": 6,
+      "python_suites": 26,
+      "tests_in_each_suite": [
+        9,
+        4,
+        9,
+        22,
+        11,
+        37,
+        8,
+        21,
+        32,
+        10,
+        29,
+        12,
+        20,
+        7,
+        9,
+        6,
+        8,
+        5,
+        8,
+        10,
+        4,
+        6,
+        9,
+        14,
+        8,
+        8
+      ],
+      "native_tests_per_run": 21,
+      "native_modes": [
+        "release",
+        "asan",
+        "ubsan",
+        "guard"
+      ],
+      "randomized": [
+        {
+          "seed": 2728,
+          "steps": 600
+        },
+        {
+          "seed": 4531,
+          "steps": 10000
+        }
+      ],
+      "median_checkout_ms": {
+        "blood": {
+          "cold": 78.953,
+          "warm": 63.067
+        },
+        "reference": {
+          "cold": 221.582,
+          "warm": 212.985
+        }
+      }
+    }
+  }
+}
