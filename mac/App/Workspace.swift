@@ -104,6 +104,26 @@ final class Workspace: ObservableObject {
     private var driveMonitor: Task<Void, Never>?
     private var treeRefresh: Task<Void, Never>?
     private var noticeJob: Task<Void, Never>?
+    private var handledLaunch = false
+
+    // An explicit app launch may select one previously saved workspace. No
+    // credentials, endpoints or mount paths are accepted from process arguments.
+    func openRequestedDrive() async {
+        guard !handledLaunch else { return }
+        handledLaunch = true
+        let args = Array(CommandLine.arguments.dropFirst())
+        guard args.first == "--open-r2" else { return }
+        guard (args.count == 2 || (args.count == 3 && args.last == "--mount")),
+              let profile = savedR2.first(where: { $0.id == args[1] }) else {
+            error = "Choose the ID of a saved Cloudflare R2 workspace."
+            return
+        }
+        guard !connected, !locked, sheet == nil, pendingLink.isEmpty else { return }
+        await connectR2(profile, skipMount: true)
+        if r2 == profile, args.count == 3, !Task.isCancelled && error == nil {
+            await showInFinder(automatic: true)
+        }
+    }
 
     init() {
         address = SavedGateways().all.first ?? ""

@@ -130,6 +130,7 @@ struct R2Details: View {
     let profile: R2Location
     let api: WorkspaceAPI
     @State private var counters: R2Traffic?
+    @State private var showingAgent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -158,6 +159,24 @@ struct R2Details: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("R2 transfer totals unavailable.").font(.callout).foregroundStyle(.secondary)
+            }
+            if SavedR2().all.contains(profile) {
+                Button("Connect a cloud agent…") { showingAgent = true }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $showingAgent) {
+                        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/astra-grant")
+                        let executable = "'" + helper.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                        let command = "\(executable) \(profile.id) | ssh HOST 'cd astra-fs && python3 -IB scripts/astra_r2.py -- ls main'"
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Read from a trusted agent").font(.headline)
+                            Text("On the Mac, replace HOST with the SSH destination of an agent with Astra FS and its R2 dependencies installed.")
+                            Text(command).font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                            Text("The command grants 15 minutes of read access to this whole workspace, including history. It copies no credentials to the clipboard.")
+                                .font(.callout).foregroundStyle(.secondary)
+                            Button("Copy Command") { clipboard(command); showingAgent = false }
+                        }.fixedSize(horizontal: false, vertical: true).padding(18).frame(width: 360)
+                    }
             }
         }.task(id: profile.id) {
             while !Task.isCancelled {

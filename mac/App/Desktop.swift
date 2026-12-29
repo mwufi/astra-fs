@@ -11,6 +11,7 @@ struct AstraDesktopApp: App {
             Desktop(model: model)
                 .onOpenURL { url in model.openDocument(url) }
                 .onAppear { delegate.workspace = model }
+                .task { await model.openRequestedDrive() }
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1120, height: 710)

@@ -195,8 +195,25 @@ struct Summary: View {
                     }.buttonStyle(.plain)
                 }
             } else if model.canUpload {
-                Text("Upload a file or publish one from an agent.").foregroundStyle(.secondary)
-                Button("Upload File…") { model.chooseUpload() }
+                if model.personal {
+                    Text(model.r2 == nil
+                         ? "Copy files into this local workspace."
+                         : "Copy a folder to R2 and verify its contents. The original stays on your Mac.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Copy Folder…") { model.sheet = .folderCopy }
+                            .buttonStyle(.borderedProminent).disabled(!model.canCopyFolder)
+                        Button("Upload File…") { model.chooseUpload() }.disabled(model.locked)
+                    }
+                    if Companion.finder != nil {
+                        Button("Add Astra FS to Finder Favorites…") {
+                            Task { await model.showInFinder(pin: true) }
+                        }.buttonStyle(.link).disabled(model.locked || !model.canOpenDrive)
+                    }
+                } else {
+                    Text("Upload a file or publish one from an agent.").foregroundStyle(.secondary)
+                    Button("Upload File…") { model.chooseUpload() }
+                }
             }
             Spacer()
             Label("Select a video to jump to a timestamp. The player tracks bytes received as you watch.",
