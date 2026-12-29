@@ -73,6 +73,13 @@ class AgentWorktree(unittest.TestCase):
         self.assertEqual(final, original)
         self.cli("verify", result["commit"])
 
+    def test_granted_mode_never_seeds_and_cannot_publish_a_local_task(self):
+        self.assertIn("separate grants", self.example("demo", "--r2", status=2))
+        self.assertFalse(self.root.exists())
+        original = self.example("start")
+        self.assertIn("does not match", self.example("publish", "--r2", status=1))
+        self.assertEqual(self.cli("head", "main").decode().strip(), original["pin"])
+
     def test_peer_wins_and_retry_keeps_the_original_pin(self):
         result = self.example("demo", "--peer", status=3)
         self.assertEqual(result["status"], "conflict")

@@ -1,6 +1,7 @@
 """Edit one pinned Astra package in an ordinary local Git worktree."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -9,9 +10,66 @@ import sys
 import tempfile
 from pathlib import Path
 
-PLANNER = Path(__file__).resolve().parents[2] / "scripts" / "checkout_plan.py"
+ROOT = Path(__file__).resolve().parents[2]
+PLANNER = ROOT / "scripts" / "checkout_plan.py"
 EDIT = "packages/weather/forecast.txt"
 FILES = {EDIT: b"Cloudy\n", "packages/weather/README.md": b"One forecast per line.\n"}
+
+
+@contextlib.contextmanager
+def workspace(local, remote, expected=None):
+    """One stdin grant for the trusted planner and reader, or one conditional write."""
+    if not remote:
+        yield local, None, None
+        return
+    if sys.stdin.isatty():
+        raise ValueError("pipe a temporary grant on stdin")
+    # As in scripts/astra_r2.py, discard ambient SDK settings before import.
+    temp = tempfile.gettempdir()
+    previous = os.environ.copy()
+    os.environ.clear()
+    os.environ.update(HOME=os.devnull, TMPDIR=temp, AWS_CONFIG_FILE=os.devnull,
+                      AWS_SHARED_CREDENTIALS_FILE=os.devnull, BOTO_CONFIG=os.devnull,
+                      AWS_EC2_METADATA_DISABLED="true")
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from scripts import astra_r2
+        import r2
+
+        grant = astra_r2.session(sys.stdin.buffer)
+        identity = r2.binding(grant).splitlines()[1].decode()
+        if expected is not None and identity != expected:
+            raise ValueError("different workspace")
+        import boto3
+        import r2_native
+        from reference.driftfs.store import S3Store, s3_config
+
+        endpoint = grant["endpoint"]
+        sdk = boto3.session.Session(
+            aws_access_key_id=grant["accessKeyId"], aws_secret_access_key=grant["secretAccessKey"],
+            aws_session_token=grant["sessionToken"], region_name="auto",
+        )
+        config = s3_config(endpoint, retries={"total_max_attempts": 1}, proxies={})
+        with contextlib.closing(sdk.client("s3", endpoint_url=endpoint, config=config)) as client:
+            origin = S3Store(grant["bucket"], grant["prefix"], client=client)
+            target = f"{origin.bucket}/{origin.prefix}"
+
+            methods = {"GET", "PUT"} if expected else {"GET"}
+
+            def restrict(request, **_):
+                if request.method not in methods or not request.url.startswith(f"{endpoint}/{target}/"):
+                    raise ValueError("request outside task")
+
+            client.meta.events.register("before-send.s3", restrict)
+            with r2_native.transport(origin) as socket:
+                yield f"s3://{target}", socket, identity
+    except Exception:
+        # SDK and grant errors must never be copied to an agent transcript.
+        raise RuntimeError("private session failed, check the grant and task workspace") from None
+    finally:
+        os.environ.clear()
+        os.environ.update(previous)
 
 
 def main():
@@ -19,13 +77,18 @@ def main():
     parser.add_argument("action", choices=["demo", "start", "publish"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--bin", type=Path, default=Path("./drift"))
+    parser.add_argument("--r2", action="store_true", help="use an existing workspace via stdin grant")
     parser.add_argument("--peer", action="store_true", help="let a peer publish first in demo")
+    parser.add_argument("--max-gets", type=int, help="cold checkout GET limit (default 3)")
     parser.add_argument("--max-get-bytes", type=int, help="cold checkout limit (default 1024)")
     args = parser.parse_args()
+    if args.r2 and args.action == "demo":
+        parser.error("use separate grants with start and publish")
     if args.peer and args.action != "demo":
         parser.error("--peer requires demo")
-    if args.max_get_bytes is not None and (args.action == "publish" or args.max_get_bytes < 0):
-        parser.error("use a nonnegative checkout limit with start or demo")
+    for limit in (args.max_get_bytes, args.max_gets):
+        if limit is not None and (args.action == "publish" or not 0 <= limit < 1 << 63):
+            parser.error("use a nonnegative checkout limit with start or demo")
 
     binary = args.bin.resolve(strict=True)
     root = args.directory.absolute()
@@ -36,8 +99,9 @@ def main():
                GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
     drift = [binary, "--store", store]
 
-    def run(*cmd, allowed=(0,)):
-        result = subprocess.run(cmd, capture_output=True, env=env, timeout=60)
+    def run(*cmd, allowed=(0,), socket=None):
+        child = dict(env, ASTRA_R2_SOCKET=socket) if socket else env
+        result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, env=child, timeout=60)
         if result.returncode not in allowed:
             raise RuntimeError(result.stderr.decode(errors="replace").strip() or "command failed")
         return result
@@ -50,26 +114,36 @@ def main():
     if args.action != "publish":
         root.mkdir(mode=0o700)
         state.mkdir(mode=0o700)
-        # Only the complete synthetic seed is ever pushed.
-        with tempfile.TemporaryDirectory(dir=root) as temp:
-            src = Path(temp)
-            for path, data in FILES.items():
-                (src / path).parent.mkdir(parents=True, exist_ok=True)
-                (src / path).write_bytes(data)
-            (src / "unused.bin").write_bytes(bytes(2 << 20))
-            # Fixed mtimes keep compressed metadata costs repeatable across runs.
-            for path in [*src.rglob("*"), src]:
-                os.utime(path, (1_700_000_000, 1_700_000_000))
-            pin = run(*drift, "push", src).stdout.decode().strip()
+        if not args.r2:
+            # Only the complete synthetic seed is ever pushed.
+            with tempfile.TemporaryDirectory(dir=root) as temp:
+                src = Path(temp)
+                for path, data in FILES.items():
+                    (src / path).parent.mkdir(parents=True, exist_ok=True)
+                    (src / path).write_bytes(data)
+                (src / "unused.bin").write_bytes(bytes(2 << 20))
+                # Fixed mtimes keep compressed metadata costs repeatable across runs.
+                for path in [*src.rglob("*"), src]:
+                    os.utime(path, (1_700_000_000, 1_700_000_000))
+                pin = run(*drift, "push", src).stdout.decode().strip()
 
         limit = 1024 if args.max_get_bytes is None else args.max_get_bytes
-        budget = dict(logical_bytes=1024, gets=3, get_bytes=limit)
+        budget = dict(logical_bytes=1024, gets=3 if args.max_gets is None else args.max_gets, get_bytes=limit)
         flags = [arg for name in FILES for arg in ("--only", name)]
-        result = run(sys.executable, "-IB", PLANNER, "--bin", binary, "--store", store,
-                     pin, *flags, "--checkout", work, "--max-logical-bytes", str(budget["logical_bytes"]),
-                     "--max-gets", str(budget["gets"]), "--max-get-bytes", str(limit), allowed=(0, 3))
+        with workspace(store, args.r2) as (target, socket, identity):
+            if args.r2:
+                head = run(binary, "--store", target, "--stats", "head", "main", socket=socket)
+                pin = head.stdout.decode().strip()
+                stats = json.loads(head.stderr.splitlines()[-1])
+                resolve = {key: stats[key] for key in ("gets", "get_bytes")}
+            result = run(sys.executable, "-IB", PLANNER, "--bin", binary, "--store", target,
+                         pin, *flags, "--checkout", work, "--max-logical-bytes", str(budget["logical_bytes"]),
+                         "--max-gets", str(budget["gets"]), "--max-get-bytes", str(limit),
+                         allowed=(0, 3), socket=socket)
         plan = json.loads(result.stdout)
         if result.returncode:
+            if args.r2:
+                plan["resolve"] = resolve
             print(json.dumps(plan))
             return result.returncode
 
@@ -80,6 +154,8 @@ def main():
                     git_base=git("rev-parse", "HEAD").decode().strip(),
                     budget=budget, logical_bytes=plan["logical_bytes"],
                     planning=plan["metadata"], checkout=plan["actual"])
+        if args.r2:
+            task.update(workspace=identity, resolve=resolve)
         manifest.write_text(json.dumps(task, indent=2) + "\n")
         if args.action == "start":
             print(json.dumps(dict(task, status="ready")))
@@ -95,6 +171,8 @@ def main():
 
     # Bind publication to the saved Astra pin and one committed regular file.
     task = json.loads(manifest.read_bytes())
+    if args.r2 != ("workspace" in task) or (args.r2 and not re.fullmatch("[0-9a-f]{64}", task["workspace"])):
+        raise ValueError("local or private session does not match this task")
     pin, base = task["pin"], task["git_base"]
     if (not re.fullmatch("[0-9a-f]{64}", pin) or not re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", base)
             or task["paths"] != sorted(FILES) or task["edit"] != EDIT):
@@ -111,7 +189,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=state) as temp:
         payload = Path(temp) / "forecast.txt"
         payload.write_bytes(git("cat-file", "blob", f"{tip}:{EDIT}"))
-        result = run(*drift, "replace", EDIT, payload, "--base", pin, allowed=(0, 3))
+        with workspace(store, args.r2, task.get("workspace")) as (target, socket, _):
+            result = run(binary, "--store", target, "replace", EDIT, payload, "--base", pin,
+                         allowed=(0, 3), socket=socket)
     if result.returncode:
         print(json.dumps(dict(task, status="conflict", git_tip=tip)))
         return 3

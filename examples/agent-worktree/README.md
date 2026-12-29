@@ -1,6 +1,6 @@
 # Give an agent one package and a local Git history
 
-Run this example offline from the repository root with a built `./drift`, Python 3.11+ and Git 2.28+. It creates a disposable local Astra store, selects two regular files from `packages/weather` and leaves a 2 MiB file in the store. Each new task needs an absent destination under a trusted parent.
+Run the default example offline from the repository root with a built `./drift`, Python 3.11+ and Git 2.28+. It creates a disposable local Astra store, selects two regular files from `packages/weather` and leaves a 2 MiB file in the store. Each new task needs an absent destination under a trusted parent.
 
 ```sh
 lab=$(mktemp -d)
@@ -9,7 +9,7 @@ python3 -IB "$demo" demo "$lab/sunny"
 ./drift --store "$lab/sunny/store" cat main packages/weather/forecast.txt
 ```
 
-The first command that runs Python prints JSON with `status` set to `published`. The last command prints `Sunny`. The script ignores inherited Astra and Git settings. Pass `--bin /path/to/drift` to select another trusted build.
+The demo prints JSON with `status` set to `published`. The last command prints `Sunny`. The script ignores inherited Astra and Git settings. Pass `--bin /path/to/drift` to select another trusted build.
 
 ## Let the agent make the edit
 
@@ -50,3 +50,36 @@ The [planner](../../docs/CHECKOUT-PLAN.md) checks the complete list of package f
 On Linux at `ff9e879`, planning read 606 metadata bytes in two GETs. Checkout read 636 bytes in three GETs, including 30 file bytes. Together they read 1,242 bytes in five GETs. Planning and later publication are separate from the checkout limits. These are logical engine counters.
 
 Run `python3 -IB tests/test_agent_worktree.py ./drift` to check the budget boundary, Git history, omitted asset, binary edit, conflict and rejection of links or additional changes.
+
+## Use a private session for an existing package
+
+With `--r2`, **start reads an existing workspace**. Use an existing test workspace with two ordinary files named `packages/weather/README.md` and `packages/weather/forecast.txt` on `main`. These exact paths are the example's allowlist. The remote mode never seeds a store or discovers files by listing a bucket. Use the [private grant setup](../../docs/PRIVATE-R2.md#give-a-trusted-worker-one-command) for the pinned SDK, profile ID and SSH piping instructions.
+
+On a trusted Mac, use the shell variables and `task_git` function above. Set `profile` to the saved profile ID. Stop if any step fails. For an agent on another host, keep the grant issuer on the Mac and pipe each grant through verified SSH to its corresponding command on the worker.
+
+```sh
+grant="/Applications/Astra FS.app/Contents/Helpers/astra-grant"
+job="$lab/private-session"
+"$grant" "$profile" | .venv/bin/python -IB "$demo" start "$job" --r2 --max-gets 4
+printf 'Light rain\n' > "$job/work/packages/weather/forecast.txt"
+task_git diff
+task_git add -- packages/weather/forecast.txt
+task_git commit -m 'Revise forecast'
+"$grant" "$profile" --write | .venv/bin/python -IB "$demo" publish "$job" --r2
+```
+
+Each phase consumes a fresh temporary grant from stdin. The example uses the [grant parser](../../scripts/astra_r2.py) and the [private socket](../../mac/Local/r2_native.py). The initial head lookup selects the pin. The planner and native checkout share one read session. Git runs outside the session. The manifest stores a fingerprint of the endpoint, bucket and prefix so publication can reject a different destination before contacting it. The native client sees the workspace URI and a local socket. Credentials stay in the Python process. Keep tracing disabled and use a trusted CLI and checkout. A direct write grant still covers the entire prefix. Use a separate trust boundary for data the worker must never read.
+
+**Budget the phases separately.** In the Linux fixture the initial session used six S3 GETs totaling 1,306 response bytes. The only payload request was `bytes=0-29`. A one-byte checkout limit still allowed the first three metadata GETs.
+
+| Phase | GETs | GET bytes | PUTs |
+| --- | ---: | ---: | ---: |
+| Resolve `main` once | 1 | 64 | 0 |
+| Plan at that pin | 2 | 606 | 0 |
+| Check out the two files | 3 | 636 | 0 |
+| Publish a five-byte edit | 4 | 734 | 4 conditional |
+| Reject the already stale writer | 1 | 64 | 0 |
+
+A fresh checkout needed **four GETs** because replacement split the files between packs. Review `cold_total` on rejection before choosing a new destination and adjusting `--max-gets` or `--max-get-bytes`. The fixed output limit remains 1,024 bytes. Larger indexes, other layouts, later races and transfer overhead change the cost.
+
+Run `DRIFT_TEST_MOTO=1 python3 -IB tests/test_agent_worktree_s3.py ./drift` with Moto and boto3 (tested with 5.2.7 and 1.45.8). The test routes SDK requests to in-memory Moto and simulates prefix and read-only restrictions. It checks signed request paths, response sizes, conditionals, rejected grants and competing edits. It does not test a live issuer, token expiry, provider enforcement or network recovery. If a publication response is lost, inspect the branch before retrying.
