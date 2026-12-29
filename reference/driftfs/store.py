@@ -16,6 +16,7 @@ import secrets
 import stat
 from collections.abc import Iterator
 from pathlib import Path
+from time import sleep
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -175,16 +176,84 @@ class LocalStore:
             os.close(lock)
 
 
-def _code(exc: Exception) -> str:
-    # Botocore ClientError. Never translate auth or transport errors to a miss.
+def http_status(exc: Exception) -> int | None:
+    """Return only an observed, numeric botocore HTTP status."""
     response = getattr(exc, "response", None)
-    if not isinstance(response, dict):
-        return ""
-    return response.get("Error", {}).get("Code", "")
+    if isinstance(response, dict):
+        metadata = response.get("ResponseMetadata")
+        if isinstance(metadata, dict):
+            status = metadata.get("HTTPStatusCode")
+            if type(status) is int and 100 <= status <= 599:
+                return status
+    return None
+
+
+def _is_error(exc: Exception, status: int, *codes: str) -> bool:
+    # Never turn a 403 or 5xx with a misleading error body into a miss or conflict.
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict) or http_status(exc) not in (None, status):
+        return False
+    error = response.get("Error")
+    return isinstance(error, dict) and error.get("Code") in (str(status), *codes)
+
+
+def _single_etag(tag: str) -> str:
+    # A successful PUT must yield a validator safe to use on the next update.
+    if (
+        not isinstance(tag, str)
+        or tag in ("", "*")
+        or tag.strip() != tag
+        or tag.startswith("W/")
+        or any(char in tag for char in ",\r\n")
+    ):
+        raise ValueError("expected a single strong ETag")
+    return tag
+
+
+def s3_config(endpoint, **options):
+    """Use the same wire format for the adapter and the compatibility probe."""
+    from botocore.config import Config
+
+    host = urlsplit(endpoint).hostname if endpoint else None
+    if host and host.endswith(".r2.cloudflarestorage.com"):
+        # Send a fixed-length, signed body instead of optional aws-chunked trailers.
+        options.update(
+            region_name="auto",
+            signature_version="s3v4",
+            s3={"addressing_style": "path"},
+            request_checksum_calculation="when_required",
+        )
+    return Config(**options)
+
+
+def _conditional_put(client, args, value, condition, *, immutable=False):
+    # Retry only a definite rejection. A timeout or even a 503 may follow a
+    # committed PUT. Replaying it can convert a lost acknowledgement to a 412.
+    config = getattr(getattr(client, "meta", None), "config", None)
+    retries = getattr(config, "retries", None)
+    if isinstance(retries, dict) and retries.get("total_max_attempts") != 1:
+        raise ValueError("conditional PUT requires SDK total_max_attempts=1")
+    for attempt in range(3):
+        try:
+            return client.put_object(**args, Body=value, **condition)
+        except Exception as exc:
+            if attempt == 2:
+                raise
+            if immutable and _is_error(exc, 409, "ConditionalRequestConflict"):
+                continue
+            if http_status(exc) != 429:
+                raise
+            # R2 limits writes to a single key to one per second. Spread
+            # competing publishers out and decline delays outside our budget.
+            headers = exc.response["ResponseMetadata"].get("HTTPHeaders") or {}
+            retry_after = str(headers.get("retry-after", headers.get("Retry-After", "0")))
+            if not re.fullmatch(r"[0-9]{1,3}", retry_after) or int(retry_after) > 5:
+                raise
+            sleep(max(2**attempt, int(retry_after)) + secrets.randbelow(250) / 1000)
 
 
 class S3Store:
-    """General-purpose S3 bucket or compatible endpoint with conditional PUT."""
+    """S3 with conditional PUT. Injected boto3 clients must disable retries."""
 
     def __init__(self, bucket: str, prefix: str = "", client=None, endpoint_url=None):
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", bucket) or bucket in (".", ".."):
@@ -193,7 +262,7 @@ class S3Store:
         self.prefix = prefix.strip("/")
         if self.prefix:
             _parts(self.prefix)
-        self._cas_client = client
+        self._writer = client
         if client is None:
             try:
                 import boto3
@@ -204,13 +273,12 @@ class S3Store:
             timeout = int(os.getenv("DRIFT_S3_TIMEOUT", "30"))
             if not 1 <= timeout <= 300:
                 raise ValueError("DRIFT_S3_TIMEOUT must be 1..300 seconds")
-            config = Config(connect_timeout=min(10, timeout), read_timeout=timeout)
+            config = s3_config(endpoint, connect_timeout=min(10, timeout), read_timeout=timeout)
             client = boto3.client("s3", endpoint_url=endpoint, config=config)
-            # SDK retries of a conditional write can turn a lost successful
-            # response into a false conflict. Keep normal retries for reads
-            # and immutable objects. Create the writer only for publishers.
-            self._new_writer = lambda: boto3.client(
-                "s3", endpoint_url=endpoint,
+            # Keep SDK retries for reads. Bound all PUT attempts in one place.
+            self._writer = boto3.client(
+                "s3",
+                endpoint_url=endpoint,
                 config=config.merge(Config(retries={"total_max_attempts": 1})),
             )
         self.client = client
@@ -234,10 +302,9 @@ class S3Store:
                 args["Range"] = f"bytes={offset}-{end}"
             result = self.client.get_object(**args)
         except Exception as exc:
-            code = _code(exc)
-            if code in ("NoSuchKey", "NotFound", "404"):
+            if _is_error(exc, 404, "NoSuchKey", "NotFound"):
                 raise Missing(key) from exc
-            if code in ("InvalidRange", "416"):
+            if _is_error(exc, 416, "InvalidRange"):
                 if length is None and offset:
                     return self._read(key, offset, 0)  # EOF is a valid empty suffix.
                 raise EOFError(f"range outside {key}") from exc
@@ -269,37 +336,32 @@ class S3Store:
         return self._read(key, 0, None)
 
     def put(self, key: str, value: bytes) -> None:
-        for attempt in range(3):
-            try:
-                self.client.put_object(**self._key(key), Body=value, IfNoneMatch="*")
-                return
-            except Exception as exc:
-                if _code(exc) in ("PreconditionFailed", "412"):
-                    if self.get(key) != value:
-                        raise OSError(f"invalid existing object: {key}") from exc
-                    return
-                if _code(exc) not in ("ConditionalRequestConflict", "409") or attempt == 2:
-                    raise
+        try:
+            _conditional_put(
+                self._writer, self._key(key), value, {"IfNoneMatch": "*"}, immutable=True
+            )
+        except Exception as exc:
+            if not _is_error(exc, 412, "PreconditionFailed"):
+                raise
+            if self.get(key) != value:
+                raise OSError(f"invalid existing object: {key}") from exc
 
     def cas(self, key: str, expected: str | None, value: bytes) -> str:
-        if expected is not None and (expected.strip() == "*" or "," in expected):
-            raise ValueError("expected a single ETag")
-        condition = {"IfNoneMatch": "*"} if expected is None else {"IfMatch": expected}
-        if self._cas_client is None:
-            self._cas_client = self._new_writer()
+        """On transport or server error, reconcile the candidate with the head and history."""
+        condition = (
+            {"IfNoneMatch": "*"} if expected is None else {"IfMatch": _single_etag(expected)}
+        )
         try:
-            result = self._cas_client.put_object(**self._key(key), Body=value, **condition)
+            result = _conditional_put(self._writer, self._key(key), value, condition)
         except Exception as exc:
-            if _code(exc) in (
-                "PreconditionFailed",
-                "ConditionalRequestConflict",
-                "NoSuchKey",
-                "409",
-                "412",
+            if (
+                _is_error(exc, 412, "PreconditionFailed")
+                or _is_error(exc, 409, "ConditionalRequestConflict")
+                or (expected is not None and _is_error(exc, 404, "NoSuchKey"))
             ):
                 raise Conflict(key) from exc
             raise
-        return result["ETag"]
+        return _single_etag(result["ETag"])
 
 
 def open_store(uri: str) -> Store:

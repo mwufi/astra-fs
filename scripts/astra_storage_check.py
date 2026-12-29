@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from reference.driftfs.layout import FRAME, key
 from reference.driftfs.repo import Repo
-from reference.driftfs.store import Conflict, Missing, S3Store
+from reference.driftfs.store import Conflict, Missing, S3Store, http_status, s3_config
 
 SCRATCH = re.compile(
     r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/([a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*)"
@@ -60,13 +60,36 @@ def fixture():
 def client():
     # Import and resolve credentials only after explicit opt-in and URI validation.
     import boto3
-    from botocore.config import Config
 
+    endpoint = os.getenv("AWS_ENDPOINT_URL_S3")
     return boto3.session.Session().client(
         "s3",
-        endpoint_url=os.getenv("AWS_ENDPOINT_URL_S3"),
-        config=Config(connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1}),
+        endpoint_url=endpoint,
+        config=s3_config(
+            endpoint, connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1}
+        ),
     )
+
+
+def record_error(result, exc, name="error"):
+    # Never copy an SDK message, service-supplied error code or request URL.
+    status = http_status(exc)
+    if status is not None:
+        result[name + "_http"] = status
+        result[name] = "throttled" if status == 429 else "http"
+    elif isinstance(exc, TimeoutError) or type(exc).__name__ in (
+        "ReadTimeoutError",
+        "ConnectTimeoutError",
+    ):
+        result[name] = "timeout"
+    elif isinstance(exc, ConnectionError) or type(exc).__name__ in (
+        "ConnectionClosedError",
+        "EndpointConnectionError",
+        "HTTPClientError",
+    ):
+        result[name] = "transport"
+    else:
+        result[name] = "check_failed"
 
 
 def check(s3, bucket, prefix, result):
@@ -87,6 +110,8 @@ def check(s3, bucket, prefix, result):
     allowed = {prefix + "/" + name: len(value) for name, value in objects.items()}
     ref = prefix + "/" + REF
     allowed[ref] = len(base)
+    responses = threading.local()
+    put_http = result["put_http"] = {}
 
     def fence(params, model, **_):
         require(params.get("Bucket") == bucket)
@@ -95,9 +120,11 @@ def check(s3, bucket, prefix, result):
             return
         require(params.get("Key") in allowed)
         if model.name == "PutObject":
-            require(
-                params.get("IfNoneMatch") == "*" or (params["Key"] == ref and params.get("IfMatch"))
-            )
+            if responses.expected is None:
+                require(params.get("IfNoneMatch") == "*" and "IfMatch" not in params)
+            else:
+                require(params["Key"] == ref and "IfNoneMatch" not in params)
+                require(params.get("IfMatch") == responses.expected)
         else:
             require(model.name == "GetObject")
 
@@ -114,18 +141,25 @@ def check(s3, bucket, prefix, result):
         require(items.keys() <= allowed.keys() and all(size >= 0 for size in items.values()))
         return items
 
-    responses = threading.local()
+    def retain_inventory():
+        items = inventory()
+        result.update(objects_left=len(items), bytes_left=sum(items.values()))
+        return items
 
     def observe_put(http_response, **_):
-        responses.status = http_response.status_code
+        responses.history.append(http_response.status_code)
 
-    def update(expected, value):
-        responses.status = None
+    def update(label, expected, value):
+        responses.expected = expected
+        responses.history = put_http[label] = []
         try:
             tag = store.cas(REF, expected, value)
         except Conflict:
             tag = None
-        return tag, responses.status
+        else:
+            require(tag and responses.history[-1] == 200)
+        require(all(status == 429 for status in responses.history[:-1]))
+        return tag, responses.history[-1]
 
     s3.meta.events.register("before-parameter-build.s3", fence)
     s3.meta.events.register("after-call.s3.PutObject", observe_put)
@@ -135,21 +169,26 @@ def check(s3, bucket, prefix, result):
     try:
         store.read_ref(REF)
     except Missing as exc:
-        result["missing_http"] = exc.__cause__.response["ResponseMetadata"]["HTTPStatusCode"]
+        result["missing_http"] = http_status(exc.__cause__)
         require(result["missing_http"] == 404)
     else:
         raise ValueError("unexpected existing ref")
 
     try:
         result["step"] = "immutable_puts"
+        responses.expected = None
+        responses.history = put_http["immutable_puts"] = []
         for name, data in objects.items():
             store.put(name, data)
+        require(responses.history.count(200) == len(objects))
+        require(all(status in (200, 429) for status in responses.history))
         result["step"] = "create_ref"
-        tag, result["create_http"] = update(None, base)
+        tag, result["create_http"] = update("create", None, base)
         require(tag and store.read_ref(REF) == (base, tag))
         result["step"] = "duplicate_create"
-        _, result["duplicate_http"] = update(None, candidates[0])
-        require(result["duplicate_http"] == 412 and store.read_ref(REF) == (base, tag))
+        duplicate, result["duplicate_http"] = update("duplicate", None, candidates[0])
+        require(duplicate is None and result["duplicate_http"] == 412)
+        require(store.read_ref(REF) == (base, tag))
 
         result["step"] = "byte_range"
         start, length = FRAME - 3, 8
@@ -169,12 +208,12 @@ def check(s3, bucket, prefix, result):
         result["step"] = "competing_updates"
         gate = threading.Barrier(2, timeout=10)
 
-        def compete(value):
+        def compete(index):
             gate.wait()
-            return update(tag, value)
+            return update(f"candidate_{index + 1}", tag, candidates[index])
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            replies = list(pool.map(compete, candidates))
+            replies = list(pool.map(compete, range(2)))
         winners = [i for i, (etag, _) in enumerate(replies) if etag]
         result["winners"] = len(winners)
         require(len(winners) == 1)
@@ -186,17 +225,37 @@ def check(s3, bucket, prefix, result):
         require(final[1] != tag and store.read_ref(REF) == final)
 
         result["step"] = "stale_update"
-        _, result["stale_http"] = update(tag, candidates[1 - winner])
-        require(result["stale_http"] == 412 and store.read_ref(REF) == final)
+        stale, result["stale_http"] = update("stale", tag, candidates[1 - winner])
+        require(stale is None and result["stale_http"] == 412)
+        require(store.read_ref(REF) == final)
         result["step"] = "readback"
         reader = Repo(store, workers=1)
         for pin in (base, *candidates):
             reader.snapshot(pin.decode()).verify()
-        result["step"] = "inventory"
-    finally:
-        items = inventory()
-        result.update(objects_left=len(items), bytes_left=sum(items.values()))
-    require(items == allowed)
+    except Exception:
+        # After both workers finish, report what is visible. Even observing
+        # the proposed bytes cannot prove a lost PUT's response or atomicity.
+        if result["step"] in (
+            "create_ref",
+            "duplicate_create",
+            "competing_updates",
+            "stale_update",
+        ):
+            try:
+                current, _ = store.read_ref(REF)
+                labels = {base: "base", candidates[0]: "candidate_1", candidates[1]: "candidate_2"}
+                result["ref_readback"] = labels.get(current, "other")
+            except Missing:
+                result["ref_readback"] = "missing"
+            except Exception as exc:  # noqa: BLE001
+                record_error(result, exc, "readback_error")
+        try:
+            retain_inventory()
+        except Exception as exc:  # noqa: BLE001
+            record_error(result, exc, "inventory_error")
+        raise
+    result["step"] = "inventory"
+    require(retain_inventory() == allowed)
     result.update(ok=True, step="complete", previous_ref_bytes=len(base))
 
 
@@ -231,11 +290,7 @@ def main(argv=None):
             result["step"] = "endpoint"
             check(s3, match[1], match[2] + "/" + child, result)
     except Exception as exc:  # noqa: BLE001
-        response = getattr(exc, "response", None)
-        if isinstance(response, dict) and isinstance(response.get("ResponseMetadata"), dict):
-            status = response["ResponseMetadata"].get("HTTPStatusCode")
-            if type(status) is int and 100 <= status <= 599:
-                result["error_http"] = status
+        record_error(result, exc)
         result["ok"] = False
     print(json.dumps(result, sort_keys=True))
     return 0 if result["ok"] else 1
