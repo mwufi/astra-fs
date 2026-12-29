@@ -68,3 +68,126 @@ test "a verified frame and a patch locator share bytes only at the same digest a
         assert r.reply.len() == 0
     }
 }
+
+priv fn tile(name:str, data:str, start:u64, size:u64) -> format.Entry {
+    format.Entry {
+        path:name.clone(),kind:"file",mode:420,mtime:0,size
+        chunks:[format.Locator {
+            id:digest(data[start..start+size]),size,pack:digest(data),offset:start,total:data.len()
+        }]
+    }
+}
+
+test "selected checkout promotes only the union of missing bytes and repairs corrupt hits" {
+    provide {std.sys.Host,std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-tiles")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let cache = tmp.join("cache")?
+        std.sys.Fs.create_dir_mode(cache,448)?
+        let client = store.connect(root)?
+        let s = Session {root,cache,client}
+        defer close_session(move s)
+        let data = "abcdefghij"
+        let pack = digest(data)
+        s.put("packs",pack,data)?
+        let rows = [format.Entry {path:"",kind:"dir",mode:448,mtime:0},
+                    tile("a",data,0,2),tile("b",data,2,2),tile("c",data,4,2),
+                    tile("copy",data,4,2),tile("overlap",data,5,2)]
+        s.checkout(rows,tmp.join("cold")?,["a","b"])?
+        assert s.gets == 1 && s.read_bytes == 4
+        // 70% selected but only bytes [4,7) are cold, including a repeated
+        // locator and a partial overlap. Verify all logical destinations.
+        let files = ["a","b","c","copy","overlap"]
+        let out = tmp.join("expanded")?
+        s.checkout(rows,out,files)?
+        assert s.gets == 2 && s.read_bytes == 7
+        assert !std.sys.Fs.exists(at_path(s.cache,pack))?
+        for i in 1..rows.len() {
+            let loc = rows[i].chunks[0]
+            assert std.sys.Fs.read_text(at_path(out,rows[i].path))? == data[loc.offset..loc.offset+loc.size]
+        }
+        s.checkout(rows,tmp.join("hot")?,files)?
+        assert s.gets == 2 && s.read_bytes == 7
+        let entry = at_path(s.cache,digest("ef"))
+        std.sys.Fs.write_atomic(entry,"??")?
+        s.checkout(rows,tmp.join("repair")?,files)?
+        assert s.gets == 3 && s.read_bytes == 9
+        assert std.sys.Fs.read_text(entry)? == "ef"
+        // A corrupt whole pack cannot mask valid chunk hits. Full checkout
+        // must still fetch and verify the pack, then reuse it on selection.
+        std.sys.Fs.write_atomic(at_path(s.cache,pack),"0123456789")?
+        s.checkout(rows,tmp.join("corrupt-pack")?,files)?
+        assert s.gets == 3 && s.read_bytes == 9
+        s.checkout(rows,tmp.join("full")?,[])?
+        assert s.gets == 4 && s.read_bytes == 19
+        std.sys.Fs.write_atomic(entry,"!!")?
+        s.checkout(rows,tmp.join("pack-hit")?,files)?
+        assert s.gets == 4 && s.read_bytes == 19
+        assert std.sys.Fs.read_text(entry)? == "!!"
+    }
+}
+
+test "half-pack fallback verifies previously written hits against the whole pack" {
+    provide {std.sys.Host,std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-half")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let cache = tmp.join("cache")?
+        std.sys.Fs.create_dir_mode(cache,448)?
+        let client = store.connect(root)?
+        let s = Session {root,cache,client}
+        defer close_session(move s)
+        let data = "0123456789"
+        s.put("packs",digest(data),data)?
+        let rows = [format.Entry {path:"",kind:"dir",mode:448,mtime:0},
+                    tile("a",data,0,1),tile("b",data,1,5)]
+        // Valid cached content, incorrect physical offset in this locator.
+        rows[1].chunks[0].id = digest("9")
+        s.remember(digest("9"),"9")
+        let out = tmp.join("invalid")?
+        let rejected = false
+        try {
+            s.checkout(rows,out,["a","b"])?
+        } catch {
+            format.Invalid {reason:"chunk hash mismatch"} => { rejected = true },
+            _ => ?
+        }
+        assert rejected && !std.sys.Fs.exists(out)?
+        assert s.gets == 1 && s.read_bytes == 10 && s.hits == 1
+    }
+}
+
+test "fragmented hits bound new requests without changing sparse selections" {
+    provide {std.sys.Host,std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-fragments")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let data = "0123456789abcdefghijklmnopqrstuvwxyz"
+        let names = ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r"]
+        let rows:Vec<format.Entry> = [format.Entry {path:"",kind:"dir",mode:448,mtime:0}]
+        for i in 0..names.len() { rows.push(tile(names[i],data,i,1)) }
+        for trial in 0..3 {
+            let root = tmp.join("store$trial")?
+            let cache = tmp.join("cache$trial")?
+            std.sys.Fs.create_dir_mode(cache,448)?
+            let client = store.connect(root)?
+            let s = Session {root,cache,client}
+            defer close_session(move s)
+            s.put("packs",digest(data),data)?
+            let count:u64 = if trial == 0 { 17 } else { 18 }
+            for i in 0..count {
+                if i%2 == 1 || (trial == 1 && i == 0) {
+                    s.remember(digest(data[i..i+1]),data[i..i+1])
+                }
+            }
+            let out = tmp.join("out$trial")?
+            s.checkout(rows,out,names[0..count])?
+            if trial == 0 { assert s.gets == 9 && s.read_bytes == 9 }
+            if trial == 1 { assert s.gets == 8 && s.read_bytes == 8 }
+            if trial == 2 { assert s.gets == 1 && s.read_bytes == data.len() }
+            for i in 0..count {
+                assert std.sys.Fs.read_text(at_path(out,names[i]))? == data[i..i+1]
+            }
+        }
+    }
+}

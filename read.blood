@@ -117,11 +117,29 @@ priv struct Span {
     part: Slice
     start: u64
     end: u64
+    written: bool = false
 }
 
-// Count physical bytes once, including duplicate locators. The dense fallback
-// retains whole-pack verification. Never install a partial span as a pack.
-priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>, g:Group) -> Option<u64>
+// A formerly single-GET selection must not become hundreds of serial
+// requests when its cache hits alternate with misses.
+priv const MAX_EXPANSION_RANGES: u64 = 8
+
+priv struct Coverage {
+    bytes: u64 = 0
+    end: u64 = 0
+    ranges: u64 = 0
+}
+
+priv fn Coverage.add(mut c:Coverage, span:Span) {
+    if span.end <= c.end { return }
+    if c.bytes == 0 || span.start > c.end { c.ranges += 1 }
+    c.bytes += span.end - std.num.max(c.end,span.start)
+    c.end = span.end
+}
+
+// Count only missing physical bytes. Write verified hits straight into the
+// private checkout so overlapping spans cannot pin extra buffers in memory.
+priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>, g:Group) -> u64
     needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
     let first = g.parts[0]
     let total = rows[first.row].chunks[first.chunk].total
@@ -135,24 +153,42 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.
         if a.start < b.start { .Less } else if a.start > b.start { .Greater }
         else if a.end < b.end { .Less } else if a.end > b.end { .Greater } else { .Equal }
     }
-    let covered:u64 = 0
-    let last:u64 = 0
-    for span in spans {
-        if span.end > last {
-            covered += span.end - std.num.max(last,span.start)
-            last = span.end
+    let chosen = Coverage {}
+    let cold = Coverage {}
+    let warm = false
+    let at:u64 = 0
+    while at < spans.len() {
+        let span = spans[at]
+        let loc = rows[span.part.row].chunks[span.part.chunk]
+        let next = at+1
+        while next < spans.len() && spans[next].start == span.start && spans[next].end == span.end {
+            let part = spans[next].part
+            if rows[part.row].chunks[part.chunk].id != loc.id { break }
+            next += 1
         }
+        chosen.add(span)
+        if loc.id != g.pack && s.lookup_bytes(loc.id,loc.size) is .Some(data) {
+            for i in at..next {
+                let part = spans[i].part
+                write_piece(root,ids,rows[part.row].path,part.pos,data)?
+                spans[i].written = true
+            }
+            warm = true
+        } else { cold.add(span) }
+        // Both unions and the number of disjoint misses are monotonic.
+        // Stop probing on a dense fallback but verify even earlier hits.
+        if cold.bytes * 2 >= total || (cold.ranges > MAX_EXPANSION_RANGES && chosen.bytes * 2 >= total) {
+            let data = s.blob("packs",g.pack)?
+            for item in spans {
+                restore_part(rows,root,ids,item.part,data,item.written)?
+            }
+            return data.len()
+        }
+        at = next
     }
-    if covered * 2 >= total { return .None }
-
-    let missing:Vec<Span> = []
-    for span in spans {
-        let e = rows[span.part.row]
-        let loc = e.chunks[span.part.chunk]
-        if s.lookup_bytes(loc.id,loc.size) is .Some(data) {
-            write_piece(root,ids,e.path,span.part.pos,data)?
-        } else { missing.push(span) }
-    }
+    if cold.bytes == 0 { return 0 }
+    if warm { spans.retain { span => !span.written } }
+    let missing = move spans
     let key = obj_key("packs",g.pack)?
     let i:u64 = 0
     while i < missing.len() {
@@ -181,7 +217,7 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.
         }
         i = next
     }
-    .Some(covered)
+    cold.bytes
 }
 
 // Audit, prefetch and dedup use this read-only path without a Libc capability.
@@ -202,16 +238,20 @@ pub fn Session.transfer(mut s:Session, rows:[format.Entry], root:str, only:[str]
     total
 }
 
+priv fn restore_part(rows:[format.Entry], root:std.os.BorrowedDirFd,
+    ids:Map<str,std.sys.FileId>, part:Slice, data:[u8], written:bool)
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError,format.Invalid,std.os.Errno} {
+    let loc = rows[part.row].chunks[part.chunk]
+    if loc.total != data.len() { fail bad("pack length mismatch") }
+    let bytes = data[loc.offset..loc.offset+loc.size]
+    check_data(loc,bytes,false)?
+    if !written { write_piece(root,ids,rows[part.row].path,part.pos,bytes)? }
+}
+
 priv fn restore_group(rows:[format.Entry], root:std.os.BorrowedDirFd,
     ids:Map<str,std.sys.FileId>, g:Group, data:[u8])
     needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError,format.Invalid,std.os.Errno} {
-    for part in g.parts {
-        let loc = rows[part.row].chunks[part.chunk]
-        if loc.total != data.len() { fail bad("pack length mismatch") }
-        let bytes = data[loc.offset..loc.offset+loc.size]
-        check_data(loc,bytes,false)?
-        write_piece(root,ids,rows[part.row].path,part.pos,bytes)?
-    }
+    for part in g.parts { restore_part(rows,root,ids,part,data,false)? }
 }
 
 // Request only the next two full packs. The helper can overlap the GETs,
@@ -261,8 +301,8 @@ priv fn Session.transfer_to(mut s:Session, rows:[format.Entry], root:std.os.Borr
         let data = if sparse && s.lookup_bytes(g.pack,0) is .Some(hit) {
             move hit
         } else {
-            if sparse && s.restore_partial(rows,root,ids,g)? is .Some(n) {
-                total += n
+            if sparse {
+                total += s.restore_partial(rows,root,ids,g)?
                 continue
             }
             s.blob("packs", g.pack)?
