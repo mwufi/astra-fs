@@ -13,19 +13,30 @@ priv fn receive_exact(fd: std.os.Fd, n: u64) -> std.bytes.Bytes
     reply
 }
 
+// Linux can signal SIGPIPE on the next write after the parent exits. Surface
+// that failure through the normal transport and ambiguous-CAS error paths.
+priv fn send_socket(fd: std.os.Fd, header: str, data: [u8])
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let guard = std.sys.ignore_sigpipe_scoped() catch {
+        _ => fail Problem { reason: "S3 transport error" }
+    }
+    defer std.sys.SigpipeGuard.restore(move guard)
+    std.sys.Fs.write_all(fd, header)?
+    if !data.is_empty() { std.sys.Fs.write_all(fd, data)? }
+}
+
 priv fn connect_socket(root: str, path: str) -> Client
-    needs { std.sys.Unix, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Unix, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let fd = std.sys.Unix.connect(path)?
     errdefer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.write_all(fd, "$root\n")?
+    send_socket(fd, "$root\n", [])?
     if receive_exact(fd, 1)?.byte(0) != '+' { fail Problem { reason: "S3 workspace rejected" } }
     Client { root: root.clone(), worker: .None, direct: .Some(move fd) }
 }
 
 priv fn socket_exchange(fd: std.os.Fd, key: str, op: str, a: str, b: str, data: [u8]) -> Vec<u8>
-    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    std.sys.Fs.write_all(fd, "$op\t$key\t$a\t$b\t${data.len()}\n")?
-    if !data.is_empty() { std.sys.Fs.write_all(fd, data)? }
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    send_socket(fd, "$op\t$key\t$a\t$b\t${data.len()}\n", data)?
     let header = receive_exact(fd, 5)?
     let n = std.bytes.load_u32_le(header.view_of(), 1).to_u64()
     check_reply(op, key, b, header.byte(0), n)?

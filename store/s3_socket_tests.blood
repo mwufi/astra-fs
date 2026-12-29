@@ -43,3 +43,15 @@ test "socket never exposes a partial response body" {
         assert closed is .Err(Problem { reason: "incomplete S3 response" })
     }
 }
+
+test "a disconnected socket reports a CAS transport failure without a signal" {
+    provide { std.sys.Host } {
+        let (reader, peer) = std.sys.Unix.pair()?
+        let c = Client { root: "s3://bucket/prefix", worker: .None, direct: .Some(move reader) }
+        defer close(move c)
+        std.sys.Fs.close_quiet(move peer)
+        let next = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let update = try cas(mut c, "work", "", next)
+        assert update is .Err(Problem { reason: "S3 transport error. Check branch work before retrying" })
+    }
+}
