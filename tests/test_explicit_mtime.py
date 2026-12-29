@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -124,18 +125,27 @@ class ExplicitTime(unittest.TestCase):
         self.assertNotEqual(fs.getattr(ino)["mtime"], STAMP)
         self.assertEqual(fs.read(ino, 0, 8), b"AC")
 
-    def interrupt_metadata(self, *, after=False, during=None):
+    def interrupt_patch(self, *, legacy=False, during=None):
         fs = self.fs
         send = fs.remote.json
 
         def interrupt(route, *args, **kwargs):
-            if route != "apply":
+            if route != "patch":
                 return send(route, *args, **kwargs)
-            if after:
+            if legacy:
+                # Recreate an old journal between the content CAS and the
+                # separate timestamp call. Upgrades still owe that timestamp.
+                attempt, = fs.journal.attempts()
+                request = dict(args[0])
+                request.pop("mode")
+                request.pop("mtime")
+                pin = send("patch", request)["commit"]
+                fs._record(replace(attempt, atomic_metadata=False, commit=pin))
+            else:
                 send(route, *args, **kwargs)
             if during:
                 during()
-            raise astra.Interrupted("interrupted metadata")
+            raise astra.Interrupted("interrupted patch")
 
         with patch.object(fs.remote, "json", interrupt), self.assertRaises(astra.Interrupted):
             fs.synchronize()
@@ -159,7 +169,7 @@ class ExplicitTime(unittest.TestCase):
         ino = self.create()
         fs.write(ino, 0, b"X")
         fs.setattr(ino, mtime=STAMP)
-        self.interrupt_metadata()
+        self.interrupt_patch(legacy=True)
         peer = self.connect("peer")
         peer.setattr(peer.lookup(1, "asset"), mode=0o600)
         before = peer.api.json("meter")
@@ -183,7 +193,7 @@ class ExplicitTime(unittest.TestCase):
         ino = fs.lookup(1, "asset")
         fs.write(ino, 2, b"Y")
         fs.setattr(ino, mtime=STAMP)
-        self.interrupt_metadata(after=True, during=lambda: fs.setattr(ino, mtime=-3))
+        self.interrupt_patch(during=lambda: fs.setattr(ino, mtime=-3))
         fs = self.reopen(1)
         self.assertTrue(fs.synchronize())
         self.assertEqual(fs.getattr(fs.lookup(1, "asset"))["mtime"], -3)
@@ -195,7 +205,7 @@ class ExplicitTime(unittest.TestCase):
         ino = self.create()
         fs.write(ino, 0, b"A")
         fs.setattr(ino, mtime=STAMP)
-        self.interrupt_metadata(during=lambda: fs.write(ino, 1, b"B"))
+        self.interrupt_patch(during=lambda: fs.write(ino, 1, b"B"))
         fs.fsync(ino)
         fs = self.reopen(1)
         self.assertTrue(fs.synchronize())

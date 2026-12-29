@@ -92,6 +92,15 @@ def check_edit(branch, base, message):
         raise Error(400, "reserved upload receipt")
 
 
+def check_file_metadata(fields):
+    if "mode" in fields and (type(fields["mode"]) is not int or not 0 <= fields["mode"] <= 0o777):
+        raise Error(400, "expected permission bits from 0 through 511")
+    if "mtime" in fields and (
+        "mode" not in fields or type(fields["mtime"]) is not int or not -(1 << 63) <= fields["mtime"] < 1 << 63
+    ):
+        raise Error(400, "an explicit mtime requires mode and a signed nanosecond timestamp")
+
+
 @dataclass(frozen=True)
 class Upload:
     branch: str
@@ -113,12 +122,7 @@ class Upload:
         file_path(spec.path)
         if "move_from" in fields:
             file_path(spec.move_from)
-        if "mode" in fields and (type(spec.mode) is not int or not 0 <= spec.mode <= 0o777):
-            raise Error(400, "expected permission bits from 0 through 511")
-        if "mtime" in fields and (
-            spec.mode is None or type(spec.mtime) is not int or not -(1 << 63) <= spec.mtime < 1 << 63
-        ):
-            raise Error(400, "an explicit mtime requires mode and a signed nanosecond timestamp")
+        check_file_metadata(fields)
         if type(spec.size) is not int or not 0 <= spec.size < 1 << 63:
             raise Error(400, "invalid file size")
         if not all(isinstance(s, str) and ID.fullmatch(s) for s in (spec.base, spec.sha256)):
@@ -280,13 +284,16 @@ class Patch:
     message: str
     keep: int
     parts: tuple[tuple[int, bytes], ...]
+    mode: int | None = None
+    mtime: int | None = None
 
     @classmethod
     def parse(cls, fields):
-        if fields.keys() != cls.__annotations__.keys():
-            raise Error(400, "expected branch, base, path, size, message, keep and parts")
+        if fields.keys() | {"mode", "mtime"} != cls.__annotations__.keys():
+            raise Error(400, "expected branch, base, path, size, message, keep, parts and optional mode, mtime")
         check_edit(fields["branch"], fields["base"], fields["message"])
         file_path(fields["path"])
+        check_file_metadata(fields)
         size, keep = fields["size"], fields["keep"]
         if type(size) is not int or type(keep) is not int or not 0 <= keep <= size < 1 << 63:
             raise Error(400, "invalid patch lengths")
@@ -437,7 +444,9 @@ class Patch:
         for begin, end, loc in reversed(splits):
             if changed.isdisjoint(range(begin, end)):
                 chunks[begin:end] = [loc]
-        result = dict(entry, chunks=chunks, size=self.size, mtime=time.time_ns())
+        result = dict(entry, chunks=chunks, size=self.size,
+                      mode=entry["mode"] if self.mode is None else self.mode,
+                      mtime=time.time_ns() if self.mtime is None else self.mtime)
         # Count only this patch's pack operations. A process-wide delta would
         # also pick up concurrent range reads and unrelated uploads.
         return result, {
@@ -807,9 +816,12 @@ class Origin:
                 with tempfile.TemporaryDirectory(prefix="astra-patch-") as private:
                     path = Path(private) / "patch"
                     with path.open("xb") as fp:
-                        fp.write(struct.pack(
-                            "<8sQQQ", b"PATCH/1\n", spec.size, spec.keep, len(spec.parts)
-                        ))
+                        # A distinct magic makes older writers reject metadata
+                        # before CAS. Never retry an uncertain save as PATCH/1.
+                        magic = b"PATCH/1\n" if spec.mode is None else b"PATCH/2\n"
+                        fp.write(struct.pack("<8sQQQ", magic, spec.size, spec.keep, len(spec.parts)))
+                        if spec.mode is not None:
+                            fp.write(struct.pack("<QQq", spec.mode, int(spec.mtime is not None), spec.mtime or 0))
                         for offset, data in spec.parts:
                             fp.write(struct.pack("<QQ", offset, len(data)))
                             fp.write(data)
@@ -892,6 +904,9 @@ class Origin:
                     or not isinstance(row["content_id"], str) or not ID.fullmatch(row["content_id"])):
                 raise Corrupt("invalid native patch metadata")
             content = row["content_id"]
+        if ((spec.mode is not None and row["mode"] != spec.mode)
+                or (spec.mtime is not None and row["mtime"] != spec.mtime)):
+            raise Corrupt("patch receipt did not preserve the requested metadata")
         checks = [(offset, len(data), digest(data)) for offset, data in spec.parts]
         binding = [1, spec.branch, spec.base, commit, spec.message, spec.path, spec.keep,
                    spec.size, row["mode"], row["mtime"], content, checks]

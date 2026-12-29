@@ -43,6 +43,7 @@ class Publication(unittest.TestCase):
             reply = send(route, *args, **kwargs)
             if route == "access" and legacy:
                 reply.pop("upload_metadata")
+                reply.pop("patch_metadata")
             return reply
 
         with patch.object(api, "json", answer):
@@ -99,7 +100,7 @@ class Publication(unittest.TestCase):
         report = json.loads(diagnostics)
         self.assertEqual([item["answer_mode"] for item in report["history"][:4]], [None, 0o600, 0o600, None])
 
-    def full_uploads(self):
+    def full_and_sparse_uploads(self):
         self.start()
         fs = self.mac
         fs.patch_max = 0
@@ -120,9 +121,34 @@ class Publication(unittest.TestCase):
             self.assertEqual(peer.read(other, 0, 99), contents)
             self.assertEqual(fs.status()["pending"], 0)
         self.assertEqual(fs.api.json("meter")["upload_bytes"], 15)
+        fs.patch_max = fs.api.json("access")["patch_max"]
+        self.assertTrue(fs.patch_metadata)
+        # Preserve the same single-parent invariant for a byte overwrite,
+        # sparse growth and pure truncate. Never promote these to uploads.
+        for mode, stamp, contents in [(0o755, 0, b"tXird"), (0o600, -9, b"tXird\0\0!"), (0, 11, b"tX")]:
+            base = fs.pin
+            if len(contents) == 5:
+                fs.write(ino, 1, b"X")
+            elif len(contents) > 5:
+                fs.write(ino, 7, b"!")
+            else:
+                fs.setattr(ino, size=2)
+            fs.setattr(ino, mode=mode, mtime=stamp)
+            with patch.object(astra, "transfer", side_effect=AssertionError("full upload")):
+                self.assertTrue(fs.synchronize())
+            peer.refresh()
+            self.assertEqual(fs.pin, peer.pin)
+            self.assertEqual(peer.api.json(f"log?ref={peer.pin}&limit=1")["commits"][0]["parents"], [base])
+            other = peer.lookup(1, "tool")
+            self.assertEqual(peer.getattr(other)["mode"], mode)
+            self.assertEqual(peer.getattr(other)["mtime"], stamp)
+            self.assertEqual(peer.read(other, 0, 99), contents)
+            self.assertEqual(fs.status()["pending"], 0)
+        meter = fs.api.json("meter")
+        self.assertEqual((meter["upload_bytes"], meter["patch_bytes"], meter["patches"]), (17, 2, 3))
 
     def test_local_new_and_replaced_executable(self):
-        self.full_uploads()
+        self.full_and_sparse_uploads()
 
     def test_legacy_gateway_only_accepts_implicit_metadata(self):
         self.start()
@@ -146,6 +172,33 @@ class Publication(unittest.TestCase):
         self.assertTrue(upgraded.synchronize())
         self.assertEqual(upgraded.getattr(upgraded.lookup(1, "private"))["mtime"], 0)
         self.assertEqual(upgraded.api.json("meter")["upload_bytes"], 8)
+
+    def test_old_gateway_cannot_split_permissions_from_a_sparse_patch(self):
+        self.start()
+        fs = self.connect("legacy", legacy=True)
+        ino = fs.create(1, "tool", 0o644)
+        fs.write(ino, 0, b"older")
+        self.assertTrue(fs.synchronize())
+        fs.write(ino, 0, b"b")
+        self.assertTrue(fs.synchronize())  # Ordinary PATCH/1 remains usable.
+        base = fs.pin
+        fs.write(ino, 0, b"X")
+        fs.setattr(ino, mode=0o600, mtime=-1)
+        with (
+            patch.object(astra, "transfer", side_effect=AssertionError("expanded patch")),
+            self.assertRaisesRegex(astra.Error, "update the gateway"),
+        ):
+            fs.synchronize()
+        self.assertEqual(fs.status()["pending"], 1)
+        self.assertEqual(fs.api.head("main"), base)
+        self.assertEqual(fs.api.json("meter")["patch_bytes"], 1)
+        fs.close()
+        fs = self.connect("legacy")
+        self.assertTrue(fs.synchronize())
+        self.assertEqual(fs.api.json(f"log?ref={fs.pin}&limit=1")["commits"][0]["parents"], [base])
+        self.assertEqual(fs.api.json("meter")["patch_bytes"], 2)
+        self.assertEqual(fs.entries["tool"]["mode"], 0o600)
+        self.assertEqual(fs.entries["tool"]["mtime"], -1)
 
     def test_metadata_part_of_upload_identity_and_strict_wire_shape(self):
         self.start()
@@ -254,7 +307,7 @@ class Publication(unittest.TestCase):
             return opts
 
         self.stack.enter_context(patch.object(astra_gateway, "options", s3))
-        self.full_uploads()
+        self.full_and_sparse_uploads()
         self.assertTrue(client.head_object(Bucket=store.bucket, Key="private/refs/main")["ContentLength"])
 
 

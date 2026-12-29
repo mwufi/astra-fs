@@ -305,6 +305,7 @@ class Handler(BaseHTTPRequestHandler):
                         "expires": actor.expires_at,
                         "max_upload": stages.max_file,
                         "patch_max": PATCH_MAX,
+                        "patch_metadata": True,
                         "small_ranges": True,
                         "upload_metadata": True,
                     }

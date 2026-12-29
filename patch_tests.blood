@@ -9,6 +9,32 @@ priv fn patch_header(size:u64, keep:u64, count:u64) -> std.bytes.Bytes {
     raw
 }
 
+test "atomic patch metadata is complete and canonical before reading ranges" {
+    for mode in [0u64, 511u64, 512u64] {
+        for flag in [0u64, 1u64, 2u64] {
+            for stamp in [0u64, std.u64.MAX] {
+                let raw = std.bytes.Bytes.new()
+                raw.push_str("PATCH/2\n")
+                for field in [3u64, 3u64, 1u64, mode, flag, stamp, 1u64, 1u64] {
+                    raw.push_u64_le(field)
+                }
+                raw.push_str("x")
+                if mode > 511 || flag > 1 || (flag == 0 && stamp != 0) {
+                    assert (try decode_patch(raw)).is_err()
+                    continue
+                }
+                for i in 0..raw.len() { assert (try decode_patch(raw.view_range(0,i))).is_err() }
+                let spec = decode_patch(raw)?
+                assert spec.mode == .Some(mode)
+                if flag == 0 { assert spec.mtime == .None }
+                else if stamp == 0 { assert spec.mtime == .Some(0) }
+                else { assert spec.mtime == .Some(-1) }
+                assert std.bytes.eq(patch_overlay(spec, raw, patch_span(spec,0,3,false),"abc"), "axc")
+            }
+        }
+    }
+}
+
 test "patch records are bounded before any byte slicing" {
     let raw = patch_header(6, 6, 1)
     raw.push_u64_le(2)

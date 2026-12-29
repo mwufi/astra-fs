@@ -1,4 +1,4 @@
-"""Black-box checks for Blood's PATCH/1 writer against independent v1 fixtures."""
+"""Black-box checks for Blood's PATCH/1 and PATCH/2 writers against independent v1 fixtures."""
 
 import hashlib
 import json
@@ -156,6 +156,41 @@ class NativePatch(unittest.TestCase):
                 self.assertEqual(content, before)
             before, base = content, saved.id
         self.assertEqual(saved.read(name), bytes(9) + b"new" + bytes(25))
+
+    def test_metadata_on_a_two_gib_tail_is_bound_to_one_frame_and_one_commit(self):
+        base = self.seed(b"A" * MAX, repeat=128)
+        self.env["DRIFT_PATCH_RECEIPT"] = "1"
+        size = 2 << 30
+
+        def packet(mode, flag, ns, byte):
+            return (struct.pack("<8sQQQQQqQQ", b"PATCH/2\n", size, size, 1, mode, flag, ns,
+                                size - 1, 1) + byte)
+
+        for mode, flag, ns in [(0o1000, 1, 0), (0o755, 2, 0), (0o700, 0, 1)]:
+            self.reject(base, packet(mode, flag, ns, b"X"))
+        for mode, stamp, byte in [(0o600, -(1 << 63), b"B"), (0o755, (1 << 63) - 1, b"C"),
+                                  (0, 0, b"D"), (0o700, None, b"E")]:
+            result = self.invoke(base, packet(mode, int(stamp is not None), stamp or 0, byte))
+            reply = json.loads(result.stdout)
+            report = reply["report"]
+            saved = Repo(self.store).snapshot("main")
+            self.assertEqual(saved.id, report["commit"])
+            self.assertEqual(saved.commit["parents"], [base])
+            self.assertEqual(saved.read("asset", size - 2, 2), b"A" + byte)
+            self.assertEqual(saved.read("clone", size - 2, 2), b"AA")
+            row = saved.entry("asset")
+            self.assertEqual(row["mode"], mode)
+            if stamp is None:
+                self.assertGreater(row["mtime"], 0)
+            else:
+                self.assertEqual(row["mtime"], stamp)
+            content = content_id(row)
+            binding = [1, "main", base, saved.id, "edit", "asset", size, size, mode, row["mtime"],
+                       content, [[size - 1, 1, digest(byte)]]]
+            self.assertEqual(reply["receipt"], dict(v=1, mode=mode, mtime=row["mtime"],
+                             content_id=content, binding=digest(encode(binding))))
+            self.assertEqual((report["patch_read_bytes"], report["patch_write_bytes"]), (FRAME, FRAME))
+            base = saved.id
 
     def test_one_frame_and_one_page_then_cold_seeks(self):
         data = hashlib.shake_256(b"distinct frames").digest(MAX)

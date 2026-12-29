@@ -1,11 +1,13 @@
 namespace drift
 
-// PATCH/1\n, then little-endian u64 size, keep, count and count repetitions
-// of (u64 offset, u64 length, raw bytes). No object addresses or local paths.
+// Both versions start with an 8-byte magic and little-endian u64 size,
+// keep, count. PATCH/2 adds u64 mode, u64 has_mtime and i64 mtime before
+// the count records (u64 offset, u64 length, bytes). Old writers reject
+// the new magic instead of publishing the bytes with legacy permissions.
 priv const PATCH_LIMIT: u64 = 4_194_304
 priv const PATCH_PARTS: u64 = 256
 priv const PATCH_READ_LIMIT: u64 = 67_108_864
-priv const PATCH_MANIFEST_LIMIT: u64 = 32 + 16 * PATCH_PARTS + PATCH_LIMIT
+priv const PATCH_MANIFEST_LIMIT: u64 = 56 + 16 * PATCH_PARTS + PATCH_LIMIT
 priv const PATCH_LOCATOR_BYTES: u64 = 166
 priv const PATCH_FRAME_COST: u64 = 100
 // Promoting a frame retires an index hash. A side needs a whole new
@@ -22,12 +24,13 @@ priv struct PatchPart {
 priv struct Patch {
     size: u64
     keep: u64
+    mode: Option<u64> = .None
+    mtime: Option<i64> = .None
     parts: Vec<PatchPart> = []
 }
 
 priv fn decode_patch(raw: [u8]) -> Patch fails {format.Invalid} {
-    if raw.len() < 32 || raw.len() > PATCH_MANIFEST_LIMIT ||
-       !std.bytes.eq(raw[0..8], "PATCH/1\n") { fail bad("invalid patch header") }
+    if raw.len() < 32 || raw.len() > PATCH_MANIFEST_LIMIT { fail bad("invalid patch header") }
     let size = std.bytes.load_u64_le(raw, 8)
     let keep = std.bytes.load_u64_le(raw, 16)
     let count = std.bytes.load_u64_le(raw, 24)
@@ -35,6 +38,18 @@ priv fn decode_patch(raw: [u8]) -> Patch fails {format.Invalid} {
        count > PATCH_PARTS { fail bad("invalid patch bounds") }
     let spec = Patch {size, keep}
     let pos: u64 = 32
+    if std.bytes.eq(raw[0..8], "PATCH/2\n") {
+        if raw.len() < 56 { fail bad("short patch metadata") }
+        let mode = std.bytes.load_u64_le(raw, 32)
+        let flag = std.bytes.load_u64_le(raw, 40)
+        let stamp = std.bytes.load_i64_le(raw, 48)
+        if mode > 511 || flag > 1 || (flag == 0 && stamp != 0) {
+            fail bad("invalid patch metadata")
+        }
+        spec.mode = .Some(mode)
+        if flag == 1 { spec.mtime = .Some(stamp) }
+        pos = 56
+    } else if !std.bytes.eq(raw[0..8], "PATCH/1\n") { fail bad("invalid patch header") }
     let previous: u64 = 0
     let left = PATCH_LIMIT
     for _ in 0..count {
@@ -434,7 +449,8 @@ priv fn patch_report(mut s: Session, branch: str, base: str, path: str,
     plan.rewrite(mut s, mut packer, spec, raw, rows[index].chunks)?
     rows[index].chunks = patch_chunks(move plan, rows[index].chunks)
     rows[index].size = spec.size
-    rows[index].mtime = std.sys.Clock.wall().ns
+    if spec.mode is .Some(mode) { rows[index].mode = mode }
+    rows[index].mtime = spec.mtime ?? std.sys.Clock.wall().ns
     packer.finish(mut s, mut rows)?
     let result = PatchResult {
         commit:"", patch_read_bytes:s.read_bytes - read, patch_write_bytes:s.sent_bytes - sent,

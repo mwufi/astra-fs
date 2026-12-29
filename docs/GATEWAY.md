@@ -33,7 +33,7 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | Request | Result |
 | --- | --- |
 | GET /healthz | Unauthenticated process liveness only |
-| GET /v1/access | This credential’s write branch and subtree, fork permission, expiry, per-file upload limit and optional patch limit. Null branch means read only |
+| GET /v1/access | This credential’s write branch and subtree, fork permission, expiry, per-file upload limit, optional patch limit and supported metadata fields. Null branch means read only |
 | GET /v1/branches | List the branch names visible in this workspace |
 | GET /v1/head?ref=main | Resolve to a commit |
 | GET /v1/tree?ref=main | Pin a commit with its flat index. The root is implicit. Each entry contains path, kind, mode, nanosecond mtime and, for regular files, size and content_id. No file data or chunk lists |
@@ -97,6 +97,23 @@ Both `path` and `to` must be nonempty workspace-relative paths within the write 
 
 Malformed requests return 400, oversized bodies 413 and writes outside the grant 403. A stale base, missing parent, occupied destination or other unmet file precondition returns 409 without publishing the batch. After a conflict or lost reply, inspect the branch tree and log before deciding what remains to do. This endpoint has no upload receipt. Replaying a successful request with its original base returns 409. Never blindly retry edits against a newer commit.
 
+## Publish content and metadata together
+
+Before sending an edit, check the capability associated with its route in `GET /v1/access`. The gateway advertises `upload_metadata: true` for full uploads and `patch_metadata: true` for sparse edits. Both routes accept the following optional top-level fields.
+
+| Field | Meaning |
+| --- | --- |
+| `mode` | Integer from 0 to 511. For example, 384 means 0600 and 493 means 0755. |
+| `mtime` | Signed 64-bit nanoseconds since the Unix epoch. Include `mode` when setting a timestamp. |
+
+Omit unused fields. Zero is a valid value for either field. The server publishes the final metadata and bytes in one conditional commit. With no explicit mode, replacement and patch operations inherit the previous permissions and a new upload defaults to 0644. Gateway authorization still depends on the credential.
+
+For full uploads, the requested fields participate in the stable upload ID. Check that every acknowledgement echoes the exact path, mode and any requested timestamp before proceeding. To resume, send the original request unchanged.
+
+For sparse edits, the gateway uses the original `PATCH/1` manifest when no metadata was requested. With metadata it uses `PATCH/2`, which adds the mode, a timestamp presence flag and the signed timestamp after the part count. All three fields are eight-byte little-endian values. An absent timestamp uses flag 0 and value 0. A present timestamp uses flag 1. Both versions write the same v1 storage format.
+
+Upgrade the Blood writer before the gateway and drive. A legacy writer rejects `PATCH/2` before publication. A mixed deployment can return HTTP 502. Reconcile the pinned history before retrying a failed request. When the gateway lacks the required capability, the drive keeps the edit queued. Never drop the requested fields or publish new bytes followed by a separate permission change.
+
 ## Edit part of a large file
 
 Check `GET /v1/access` for `patch_max` before using `POST /v1/patch`. A server without this field may require a full upload. The following example replaces six bytes with `edited` halfway through an existing 2 GiB file. Substitute the commit ID from `GET /v1/tree?ref=main`.
@@ -116,7 +133,7 @@ Check `GET /v1/access` for `patch_max` before using `POST /v1/patch`. A server w
 Set `size` to the final length in bytes. Set `keep` to the smallest of the original length, the final length and every intervening truncate length. The server starts with the first `keep` original bytes, fills the remaining space up to `size` with zeros, then overlays the supplied parts. For example, shrinking to 10 bytes and later extending to 20 requires `keep: 10`, even if the original file was larger. This prevents discarded bytes from reappearing.
 
 - Send up to 256 parts in ascending offset order. Each part has a nonnegative integer offset and nonempty canonical standard base64 with required padding. Parts must fit inside the final length and cannot overlap. Exact byte spans and complete 128 KiB dirty pages both work. Clip the final page at EOF. An empty array is valid for a resize or truncate followed by regrowth.
-- The path, grant, message and exact base checks from `/v1/apply` apply here. The target must be an existing regular file. The commit preserves its permission bits, updates its modification time and returns HTTP 200 with `{"commit":"<new ID>"}` by default. A stale base or missing file returns 409. After an uncertain reply, check the branch head and inspect the pinned changes before retrying.
+- The path, grant, message and exact base checks from `/v1/apply` apply here. The target must be an existing regular file. By default the commit preserves its permission bits, updates its modification time and returns HTTP 200 with `{"commit":"<new ID>"}` by default. A stale base or missing file returns 409. After an uncertain reply, check the branch head and inspect the pinned changes before retrying.
 - The final length must fit `max_upload`. Decoded data and the new suffix length (`size - keep`) must each fit `patch_max`, currently 4 MiB. Before any pack I/O, the gateway charges the full lengths of affected original chunks against a 64 MiB limit. Exceeding a size limit returns 413. Reconsider the edit or use a conditional whole-file upload if the complete data is available. Never turn a conflict into an unconditional overwrite.
 
 Both gateway modes use the [v1 frame patch writer](PATCHES.md). It verifies touched 128 KiB frames directly at storage, joins adjacent source reads and carries forward unaffected data from the pinned index. Dense edits and files near the metadata budget can require whole-chunk reads and writes. Appends can extend a short tail. Identical overwrites retain their chunk sequence. A fresh ingest of the same bytes with different boundaries can produce a different `content_id`. The gateway admits two patch requests at a time and shares publication capacity with uploads.
@@ -133,7 +150,7 @@ To check `binding`, compute the lowercase hexadecimal SHA-256 of the following a
 [1, branch, base, commit, message, path, keep, size, mode, mtime, content_id, triples]
 ```
 
-The checksum detects a mismatched reply. It relies on the same trusted gateway and transport as a tree response. Drive uses it for in-place overwrites with unchanged size and permissions, preserving directory timestamps and inode identities. A malformed or missing reply after publication still requires normal history and byte checks before retiring an uncertain edit. There is no separate receipt lookup.
+The checksum detects a mismatched reply. It relies on the same trusted gateway and transport as a tree response. Drive uses it for in-place overwrites, including explicit metadata changes. It checks the binding with the final mode and verifies any requested timestamp. Resize operations use the pinned tree. A malformed or missing reply after publication still requires normal history and byte checks before retiring an uncertain edit. There is no separate receipt lookup.
 
 ### Patch counters
 
@@ -165,13 +182,13 @@ When an editor changes the contents and name together, send a single upload with
 
 The successful JSON responses to initiation, each block, commit and cancellation echo both `move_from` and `path`. Check both paths byte for byte, including on an initiation replay. Older gateways reject the new field. Never silently retry as an ordinary upload. Omit the field entirely for a regular upload so existing stage IDs and receipts remain valid.
 
-The commit renames and replaces the file under a single branch precondition and keeps its mode bits. Other clients see either the old name with the old bytes or the new name with the new bytes. A lost commit response can be recovered by replaying the same request. Recovery verifies the receipt, the bytes at the destination and the absence of the old path. Missing metadata fails verification. A competing branch write can cause HTTP 409. Keep the local edit for review and refresh the branch before retrying.
+The commit renames and replaces the file under a single branch precondition and keeps its mode bits unless an explicit mode is requested. Other clients see either the old name with the old bytes or the new name with the new bytes. A lost commit response can be recovered by replaying the same request. Recovery verifies the receipt, the bytes at the destination and the absence of the old path. Missing metadata fails verification. A competing branch write can cause HTTP 409. Keep the local edit for review and refresh the branch before retrying.
 
 ## Durability and limits
 
 Each upload has a stable ID derived from its immutable request and credential. Repeat the identical initiation request to obtain the last durable offset or published commit. The stage is private to that credential. Rotating it abandons unfinished stages. Each block reaches disk before SQLite records its end offset. A crash can leave an unacknowledged tail, which the next block overwrites. The server verifies SHA-256 for the complete file and asks the engine to create missing authorized parent folders and put the file in one commit. A stale base returns 409. Never silently republish at a newer base.
 
-A receipt in the commit message permits recovery after losing the response to a successful branch update. On retry the gateway checks the first 64 first-parent commits for the matching direct child of the base and compares the published chunk hashes with the staged bytes. Beyond that history window, inspect the branch manually. A successful receipt persists before staging cleanup. Receipt records and idle uploads expire after 24 hours. Cancellation checks attempted publications against the branch before retiring a local stage. A confirmed competing direct child permits the losing worker to discard its stage. An ambiguous history can prevent cancellation. A completed publication survives a failed cleanup. The ledger tracks deferred cleanup and startup refuses unrecognized staged bytes or a missing ledger. Restore the matching database and files together. A failed full-file checksum before publication resets the durable offset to zero.
+A receipt in the commit message permits recovery after losing the response to a successful branch update. On retry the gateway checks the first 64 first-parent commits for the matching direct child of the base and verifies the requested metadata and published chunk hashes against the original request and staged bytes. Beyond that history window, inspect the branch manually. A successful receipt persists before staging cleanup. Receipt records and idle uploads expire after 24 hours. Cancellation checks attempted publications against the branch before retiring a local stage. A confirmed competing direct child permits the losing worker to discard its stage. An ambiguous history can prevent cancellation. A completed publication survives a failed cleanup. The ledger tracks deferred cleanup and startup refuses unrecognized staged bytes or a missing ledger. Restore the matching database and files together. A failed full-file checksum before publication resets the durable offset to zero.
 
 Defaults allow 32 GiB per file, 64 GiB of reserved staging across 256 unfinished transfers, two simultaneous publications and four pinned readers. Lower `--max-upload-bytes` and `--max-staged-bytes` to fit available disk. Reservations are accounting limits, not preallocated space. Allow room for the complete staged file, store growth, SQLite and temporary objects. Readers index a snapshot in memory. Concurrent first opens of the same commit share a reader. Opening another commit does not hold the reader table lock during storage I/O. Requests by branch always resolve the current head. Index and v1 page limits still apply. Use [audit and mirror](WORKFLOWS.md#retain-and-audit-history) for backup and independent recovery checks. Back up the state directory while the service is stopped if you need upload resume across a host loss. Maintain only one writer process per staging directory.
 

@@ -159,6 +159,7 @@ class FileSystem:
         self.scope = access["subtree"]
         self.limit = int(access["max_upload"])
         self.patch_max = min(4 << 20, int(access.get("patch_max", 0)))
+        self.patch_metadata = access.get("patch_metadata") is True
         self.upload_metadata = access.get("upload_metadata") is True
         self.lock = threading.RLock()
         self.sync_lock = threading.Lock()
@@ -824,16 +825,28 @@ class FileSystem:
             checks.append((edit.keep, len(suffix), hashlib.sha256(suffix).hexdigest()))
         payload = {"branch": self.ref, "base": base, "message": message, "path": edit.path,
                    "keep": edit.keep, "size": edit.size, "parts": parts}
-        attempt = Attempt(edit, base, message, checks=tuple(checks))
+        with self.lock:
+            metadata = bool(edit.mtime_version or edit.mode != self.entries[edit.path]["mode"])
+        if metadata:
+            # A legacy patch and a later chmod expose the intermediate file.
+            # Keep this edit queued instead of expanding it into a full upload.
+            astra.require(self.patch_metadata, "update the gateway to publish sparse edits with metadata")
+            payload["mode"] = edit.mode
+            if edit.mtime_version:
+                payload["mtime"] = edit.mtime
+        attempt = Attempt(edit, base, message, checks=tuple(checks), atomic_metadata=metadata)
         self._record(attempt)
         # An old gateway ignores the header and answers with just the commit.
-        overwrite = (edit.original == edit.keep == edit.size
-                     and not (edit.mode_changed or edit.mtime_version))
+        overwrite = edit.original == edit.keep == edit.size
         headers = {"X-Astra-Patch-Receipt": "1"} if overwrite else None
         try:
             reply = self.remote.json("patch", payload, repeat=False, timeout=300, headers=headers)
         except astra.Error as error:
             if not str(error).startswith("gateway returned HTTP 413"):
+                raise
+            if metadata and edit.size > self.patch_max:
+                # A rejected small metadata-bearing save on a large file
+                # must not silently trigger a multi-gigabyte full upload.
                 raise
             return None
         commit = astra.commit(reply.get("commit"))
@@ -855,6 +868,7 @@ class FileSystem:
                       "Inconsistent patch receipt")
         row = {"path": edit.path, "kind": "file", "mode": edit.mode, "size": edit.size,
                "mtime": receipt["mtime"], "content_id": content}
+        self._check_metadata(attempt, row)
         return self._PatchReceipt(attempt, row)
 
     def _patch_settle(self, receipt, edit):
@@ -863,7 +877,8 @@ class FileSystem:
         old = self.entries.get(edit.path, {})
         if (self.pin != attempt.base or self.writing != edit.key or attempt.edit != edit
                 or old.get("content_id") != edit.expected
-                or old.get("size") != edit.size or old.get("mode") != edit.mode):
+                or old.get("size") != edit.size
+                or (old.get("mode") != edit.mode and not attempt.atomic_metadata)):
             raise astra.Conflict("Patch base changed")
         node = self._node(self.paths[edit.path])
         if node.edit != edit:
@@ -917,8 +932,8 @@ class FileSystem:
             result = attempt.commit
         tree = self.remote.tree(result)
         current = next(row for row in tree["entries"] if row["path"] == edit.path)
-        if attempt is not None and attempt.sha256 is not None:
-            astra.require(result != base, "upload returned the unchanged base")
+        if attempt is not None:
+            astra.require(result != base, "content publication returned the unchanged base")
             self._check_metadata(attempt, current)
             return tree
         if result == base and current.get("content_id") != edit.expected:
@@ -928,7 +943,7 @@ class FileSystem:
         if ops:
             message = "Save file permissions" if stamp is None else "Save file metadata"
             change = {"branch": self.ref, "base": result, "message": message, "ops": ops}
-            # Keep the content receipt until both metadata fields are acknowledged.
+            # Only a metadata-only save or a pre-upgrade retry reaches here.
             ack = self.remote.json("apply", change, repeat=False)
             tree = self.remote.tree(astra.commit(ack["commit"]))
             saved = next(row for row in tree["entries"] if row["path"] == edit.path)
