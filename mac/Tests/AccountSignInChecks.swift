@@ -1,0 +1,285 @@
+// Synthetic responses only. This test target has no service origin, secrets,
+// real browser, workspace, credential store, or request on the network.
+import AppKit
+import SwiftUI
+
+private let service = AstraService("https://demo.example.workers.dev")!
+private let token = String(repeating: "a", count: 64)
+private let invite = String(repeating: "b", count: 64)
+private let identity = String(repeating: "c", count: 32)
+private let register = #"{"state":"register","code":"012345","interval":3,"expires":1400}"#
+private let login = #"{"state":"login","code":"902103","interval":3,"expires":1400}"#
+private let session = #"{"account":"\#(identity)","expires":4000}"#
+private let approved = #"{"account":"\#(identity)","expires":4000,"token":"\#(token)"}"#
+
+private actor MemoryVault: AccountVault {
+    private(set) var saved: String?
+    private(set) var reads = 0
+    var failSave = false
+
+    init(_ initial: String? = nil, failSave: Bool = false) {
+        saved = initial
+        self.failSave = failSave
+    }
+
+    func load(_ origin: AstraService) -> String? {
+        precondition(origin == service)
+        reads += 1
+        return saved
+    }
+    func save(_ value: String, for origin: AstraService) throws {
+        precondition(origin == service && value == token)
+        if failSave { throw AccountIssue.keychain }
+        saved = value
+    }
+    func remove(_ origin: AstraService) {
+        precondition(origin == service)
+        saved = nil
+    }
+}
+
+private actor Script {
+    private var replies: [(String, Int, String)]
+    private var deviceID = ""
+    private var invited: Bool
+
+    init(_ replies: [(String, Int, String)], invited: Bool = false) {
+        self.replies = replies
+        self.invited = invited
+    }
+
+    func done() { precondition(replies.isEmpty) }
+
+    func run(_ request: URLRequest) throws -> (Int, Data) {
+        precondition(!replies.isEmpty)
+        let (route, status, json) = replies.removeFirst()
+        precondition(request.url?.absoluteString == service.origin + "/v1/" + route)
+        precondition(request.httpMethod == "POST" && !request.httpShouldHandleCookies)
+        precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        let authorization = request.value(forHTTPHeaderField: "Authorization")
+        let fields = try JSONDecoder().decode([String: String].self, from: request.httpBody!)
+        switch route {
+        case "device":
+            deviceID = fields["id"] ?? ""
+            precondition(validID(deviceID) && authorization == nil)
+            precondition(fields == (invited ? ["id": deviceID, "invite": invite] : ["id": deviceID]))
+            invited = false
+        case "poll":
+            precondition(fields.count == 1 && authorization == nil)
+            let verifier = fields["verifier"] ?? ""
+            precondition(validID(verifier) && AstraService.digest(verifier) == deviceID)
+        case "logout", "session":
+            precondition(fields.isEmpty && authorization == "Bearer " + token)
+        default: preconditionFailure()
+        }
+        if status == 0 { throw URLError(.notConnectedToInternet) }
+        return (status, Data(json.utf8))
+    }
+}
+
+@MainActor
+enum AccountSignInChecks {
+    private static func check(_ value: Bool, line: Int = #line) {
+        precondition(value, "Account check failed at line \(line)")
+    }
+
+    private static func invalid(_ body: () throws -> Void) {
+        do { try body(); preconditionFailure("Unsafe invitation accepted") }
+        catch { check((error as? AccountIssue) == .unsafeInvite) }
+    }
+
+    private static func invitationChecks(_ directory: URL, _ file: URL) throws {
+        let store = AccountInvitation.Store(service: service, directory: directory)
+        check(try store.load() == nil)
+        try Data(invite.utf8).write(to: file)
+        check(chmod(file.path, 0o644) == 0)
+        invalid { _ = try store.load() }
+        check(chmod(file.path, 0o400) == 0)
+        check(try store.load()?.code == invite)
+        let alias = directory.appendingPathComponent("other")
+        check(link(file.path, alias.path) == 0)
+        invalid { _ = try store.load() }
+        check(unlink(alias.path) == 0)
+        check(rename(file.path, alias.path) == 0)
+        check(symlink(alias.path, file.path) == 0)
+        invalid { _ = try store.load() }
+        check(unlink(file.path) == 0)
+        check(mkfifo(file.path, 0o600) == 0)
+        invalid { _ = try store.load() }
+        check(unlink(file.path) == 0)
+        for malformed in [invite.uppercased(), invite + "0", invite + "\n\n", " " + invite] {
+            try Data(malformed.utf8).write(to: file)
+            invalid { _ = try store.load() }
+        }
+        try Data((invite + "\n").utf8).write(to: file)
+        let before = try store.load()!
+        try Data((invite + "\n").utf8).write(to: file, options: .atomic)
+        do { try store.consume(before); preconditionFailure("Replacement invitation deleted") }
+        catch { check((error as? AccountIssue) == .staleInvite) }
+        check(try store.load()?.code == invite)
+        let linked = directory.appendingPathComponent("linked", isDirectory: true)
+        check(symlink(directory.path, linked.path) == 0)
+        invalid { _ = try AccountInvitation.Store(service: service, directory: linked).load() }
+        check(unlink(linked.path) == 0)
+    }
+
+    static func run() async throws {
+        check(AstraService.configured == nil)
+        for address in ["http://demo.example.workers.dev", service.origin + "/", service.origin + "#x",
+                        service.origin + "?x", service.origin + ":443", service.origin + ".example.com",
+                        "https://foo@demo.example.workers.dev", "https://.example.workers.dev",
+                        "https://-bad.example.workers.dev", "https://a.b.c.workers.dev", "https://127.0.0.1"] {
+            check(AstraService(address) == nil)
+        }
+        let settings = AccountHTTP.configuration()
+        check(settings.httpCookieStorage == nil && settings.urlCache == nil && settings.urlCredentialStorage == nil)
+        check(!settings.httpShouldSetCookies)
+        let dummy = URLSession(configuration: settings)
+        let request = URLRequest(url: URL(string: service.origin)!)
+        let task = dummy.dataTask(with: request) // Never resumed.
+        let redirect = HTTPURLResponse(url: request.url!, statusCode: 307, httpVersion: nil, headerFields: nil)!
+        AccountHTTP().urlSession(dummy, task: task, willPerformHTTPRedirection: redirect, newRequest: request) {
+            precondition($0 == nil)
+        }
+        dummy.invalidateAndCancel()
+
+        // Foundation may spell the physical /private/var path via /var. The
+        // invitation reader deliberately rejects that symbolic link.
+        let physical = realpath(ProcessInfo.processInfo.environment["TMPDIR"]!, nil)!
+        defer { free(physical) }
+        let base = URL(fileURLWithPath: String(cString: physical), isDirectory: true)
+        let directory = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        check(mkdir(directory.path, 0o700) == 0)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent(AstraService.digest(service.origin) + ".invite")
+        try invitationChecks(directory, file)
+        let model = Workspace()
+        func render(_ account: AccountSignIn, _ name: String) throws {
+            let welcome = Welcome(model: model, account: account).frame(width: 940, height: 610)
+            try DesktopPresentationChecks.render(welcome, "account-" + name)
+        }
+
+        var browserOpened = false
+        func controller(_ wire: Script, _ vault: MemoryVault, pause: Bool = false,
+                        browser: Bool = true) -> AccountSignIn {
+            let api = AccountAPI(service: service, send: { try await wire.run($0) }, now: { 1000 },
+                                 wait: { interval in
+                                     precondition(interval == 3)
+                                     if pause { try await Task.sleep(for: .seconds(30)) }
+                                 })
+            return AccountSignIn(api: api, vault: vault, invitationDirectory: directory) { url in
+                check(url.absoluteString == service.origin + "/sign-in#" + (url.fragment ?? ""))
+                check(validID(url.fragment ?? "") && url.fragment != invite)
+                browserOpened = true
+                return browser
+            }
+        }
+
+        let memory = MemoryVault()
+        let wire = Script([("device", 200, register), ("poll", 202, #"{"pending":true}"#),
+                           ("poll", 200, approved), ("session", 200, session), ("logout", 200, #"{"ok":true}"#)],
+                          invited: true)
+        let user = controller(wire, memory)
+        user.welcome(launchingDrive: true)
+        check(user.job == nil)
+        check(await memory.reads == 0)
+        user.resume()
+        await user.job?.value
+        check(await memory.reads == 1)
+        try render(user, "welcome")
+        await user.job?.value
+        user.start()
+        await user.job?.value
+        check(browserOpened && user.identity?.account == identity && user.issue == nil)
+        check(await memory.saved == token)
+        check(!FileManager.default.fileExists(atPath: file.path))
+        check(!model.connected && model.r2 == nil)
+        try render(user, "connected")
+        let resumed = controller(wire, memory)
+        resumed.welcome(launchingDrive: false)
+        await resumed.job?.value
+        check(resumed.identity == user.identity)
+        resumed.signOut()
+        await resumed.job?.value
+        check(resumed.identity == nil && resumed.issue == nil)
+        check(await memory.saved == nil)
+        await wire.done()
+
+        try Data(invite.utf8).write(to: file)
+        let retry = Script([("device", 403, "{}"), ("device", 200, login), ("poll", 200, approved)], invited: true)
+        let fallback = controller(retry, memory)
+        fallback.start()
+        await fallback.job?.value
+        check(fallback.canSkipInvite)
+        try render(fallback, "invite")
+        fallback.start(skipInvite: true)
+        await fallback.job?.value
+        check(fallback.identity != nil && FileManager.default.fileExists(atPath: file.path))
+        await retry.done()
+
+        let waiting = Script([("device", 200, register)], invited: true)
+        let pending = controller(waiting, MemoryVault(), pause: true)
+        pending.start()
+        for _ in 0..<500 where pending.stage == .starting { await Task.yield() }
+        check(pending.stage == .comparing(try JSONDecoder().decode(AccountChallenge.self, from: Data(register.utf8))))
+        let active = pending.job
+        try render(pending, "compare")
+        pending.cancel()
+        await active?.value
+        check(pending.identity == nil && pending.issue == nil && pending.stage == .idle)
+        check(FileManager.default.fileExists(atPath: file.path))
+        await waiting.done()
+
+        let errors: [([(String, Int, String)], AccountIssue)] = [
+            ([("device", 0, "")], .offline), ([("device", 429, "")], .busy),
+            ([("device", 200, "{}")], .service), ([("device", 302, "{}")], .service),
+            ([("device", 200, register.replacingOccurrences(of: "1400", with: "999"))], .expired),
+            ([("device", 200, register.replacingOccurrences(of: "012345", with: "123"))], .service),
+            ([("device", 200, register), ("poll", 403, "{}")], .invalidInvite),
+            ([("device", 200, register), ("poll", 404, "{}")], .denied),
+            ([("device", 200, register), ("poll", 410, "{}")], .expired),
+            ([("device", 200, register), ("poll", 202, #"{"pending":false}"#)], .service),
+            ([("device", 200, register), ("poll", 200, session)], .service)
+        ]
+        for (steps, expected) in errors {
+            let script = Script(steps, invited: true)
+            let failed = controller(script, MemoryVault())
+            failed.start()
+            await failed.job?.value
+            check(failed.issue == expected && failed.identity == nil)
+            check(FileManager.default.fileExists(atPath: file.path))
+            await script.done()
+        }
+        let closed = controller(Script([("device", 200, register)], invited: true), MemoryVault(), browser: false)
+        closed.start()
+        await closed.job?.value
+        check(closed.issue == .browser)
+
+        let remote = Script([("session", 0, ""), ("logout", 0, "")])
+        let unreachable = controller(remote, memory)
+        unreachable.resume()
+        await unreachable.job?.value
+        check(unreachable.issue == .offline && unreachable.canRetrySession)
+        try render(unreachable, "offline")
+        unreachable.signOut()
+        await unreachable.job?.value
+        check(unreachable.issue == .localLogout)
+        check(await memory.saved == nil)
+        await remote.done()
+
+        let expiredVault = MemoryVault(token)
+        let expired = controller(Script([("session", 401, "")]), expiredVault)
+        expired.resume()
+        await expired.job?.value
+        check(expired.issue == .expiredSession)
+        check(await expiredVault.saved == nil)
+        let rollback = Script([("device", 200, register), ("poll", 200, approved), ("logout", 200, #"{"ok":true}"#)],
+                              invited: true)
+        let denied = controller(rollback, MemoryVault(failSave: true))
+        denied.start()
+        await denied.job?.value
+        check(denied.issue == .keychain && denied.identity == nil)
+        await rollback.done()
+        print("Astra passkey checks passed with synthetic requests, invitations and sessions")
+    }
+}

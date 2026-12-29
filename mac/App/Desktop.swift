@@ -79,16 +79,21 @@ final class AstraDelegate: NSObject, NSApplicationDelegate {
 
 struct Desktop: View {
     @ObservedObject var model: Workspace
+    @StateObject private var account = AccountSignIn()
     var body: some View {
         Group {
             if model.connected {
                 Browser(model: model)
             } else {
-                Welcome(model: model)
+                Welcome(model: model, account: account)
             }
         }
         .tint(Color(red: 0.26, green: 0.36, blue: 0.91))
         .frame(minWidth: 940, minHeight: 610)
+        .onChange(of: model.connected, initial: true) {
+            if model.connected { account.cancel() }
+            else { account.welcome(launchingDrive: CommandLine.arguments.dropFirst().first == "--open-r2") }
+        }
         .alert("Astra FS", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
@@ -96,7 +101,7 @@ struct Desktop: View {
             switch dialog {
             case .fork: BranchForm(model: model)
             case .history: History(model: model)
-            case .endpoint: ConnectionInfo(model: model)
+            case .endpoint: ConnectionInfo(model: model, account: account)
             case .location: LinkForm(model: model)
             case .drive: FinderDriveForm(model: model)
             case .offline: OfflineFolderForm(model: model)
@@ -148,7 +153,9 @@ struct OrbitalArt: View {
 
 struct Welcome: View {
     @ObservedObject var model: Workspace
-    @State private var tab = Companion.r2 == nil ? 1 : 0
+    @ObservedObject var account: AccountSignIn
+    @State private var advanced = false
+    @State private var editingR2 = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -160,99 +167,118 @@ struct Welcome: View {
                         .shadow(color: .black.opacity(0.28), radius: 20, y: 12)
                     Text("Astra FS").font(.system(size: 38, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white).padding(.top, 10)
-                    Text("Browse your agents’ files.\nStream the parts you need.")
+                    Text("Open cloud files in Finder.\nStream the parts you need.")
                         .font(.system(size: 16)).lineSpacing(4).multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.83)).padding(.top, 14)
                 }
             }.frame(maxWidth: .infinity)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Open a workspace").font(.system(size: 26, weight: .semibold))
-                        if !model.pendingLink.isEmpty {
-                            Text("Connect to your workspace to review the agent link.").foregroundStyle(.secondary)
+                    if advanced {
+                        Button { advanced = false; model.token = ""; model.remember = false } label: {
+                            Label("Back", systemImage: "chevron.left")
+                        }.buttonStyle(.link).controlSize(.regular)
+                        Text("Connect to a gateway").font(.title.bold())
+                        GatewayForm(model: model)
+                    } else {
+                        if !editingR2 {
+                            if account.available {
+                                AccountPanel(account: account)
+                                Divider()
+                            } else {
+                                Text("Open a workspace").font(.system(size: 26, weight: .semibold))
+                            }
+                            if !model.pendingLink.isEmpty {
+                                Text("Open your workspace to review the agent link.").foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    if Companion.r2 != nil {
-                        Picker("Storage", selection: $tab) {
-                            Text("Cloudflare R2").tag(0)
-                            Text("Gateway").tag(1)
-                            Text("This Mac").tag(2)
-                        }.pickerStyle(.segmented).labelsHidden().controlSize(.regular)
-                    }
-                    if tab == 0 {
-                        R2SignIn(model: model)
-                    } else if tab == 1 {
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                Text("Server address").fontWeight(.medium)
-                                Spacer()
-                                if !model.savedAddresses.isEmpty {
-                                    Menu("Saved workspaces") {
-                                        ForEach(model.savedAddresses, id: \.self) { address in
-                                            Button(address) { model.address = address }
-                                        }
-                                    }.fixedSize()
+                        if Companion.r2 != nil {
+                            R2SignIn(model: model, editing: $editingR2, hosted: account.available)
+                        }
+                        if !editingR2 {
+                            if Companion.workspace != nil {
+                                Button {
+                                    model.branch = "main"
+                                    Task { await model.connect(localMode: true) }
+                                } label: {
+                                    Label("Open local workspace", systemImage: "internaldrive")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                if model.autoMountLocal && Companion.finder != nil {
+                                    Button("Open without mounting the drive") {
+                                        Task { await model.connect(localMode: true, skipMount: true) }
+                                    }.buttonStyle(.link).controlSize(.regular)
                                 }
                             }
-                            TextField("https://astra.example.com", text: $model.address)
-                                .onChange(of: model.address) { model.token = ""; model.remember = false }
-                                .accessibilityLabel("Server address")
-                        }
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                Text("Access token").fontWeight(.medium)
-                                Spacer()
-                                Button("Choose file…") { model.chooseToken() }.buttonStyle(.link)
-                            }
-                            SecureField("Paste a token or choose a token file", text: $model.token)
-                                .accessibilityLabel("Access token")
-                            if model.hasKey && model.token.isEmpty {
-                                HStack {
-                                    Button("Use saved token") { Task { await model.connect(useKeychain: true) } }.buttonStyle(.link)
-                                    Spacer()
-                                    Button("Forget") { model.forget() }.buttonStyle(.link)
-                                }
-                            } else if model.address.lowercased().hasPrefix("https://") {
-                                Toggle(model.hasKey ? "Replace saved token" : "Remember in Keychain", isOn: $model.remember)
-                                    .controlSize(.regular)
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("Branch").fontWeight(.medium)
-                            TextField("main", text: $model.branch).accessibilityLabel("Branch")
-                        }
-                        Button { Task { await model.connect() } } label: {
-                            Text("Connect").fontWeight(.medium).frame(maxWidth: .infinity)
-                        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                            .disabled(model.address.isEmpty || model.token.isEmpty || !validBranch(model.branch))
-                    }
-                    if Companion.workspace != nil && (Companion.r2 == nil || tab == 2) {
-                        Divider()
-                        Button {
-                            model.branch = "main"
-                            Task { await model.connect(localMode: true) }
-                        } label: {
-                            Label("Open local workspace", systemImage: "internaldrive").frame(maxWidth: .infinity)
-                        }
-                        if model.autoMountLocal && Companion.finder != nil {
-                            Button("Open without mounting the drive") {
-                                Task { await model.connect(localMode: true, skipMount: true) }
+                            Button { account.cancel(); advanced = true } label: {
+                                Label("Advanced…", systemImage: "slider.horizontal.3")
                             }.buttonStyle(.link).controlSize(.regular)
+                                .help("Connect to a gateway with an access token")
                         }
-                        Text("Try the sample movie or add files on this Mac. Local files use Mac storage.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if let busy = model.busy {
                         HStack { ProgressView().controlSize(.small); Text(busy).foregroundStyle(.secondary) }
                     }
                 }
-                .frame(width: 364).padding(.vertical, 32).frame(maxWidth: .infinity)
+                .frame(width: 384).padding(.vertical, 32).frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.center)
+            .onChange(of: editingR2) { if editingR2 { account.cancel() } }
             .disabled(model.locked)
             .textFieldStyle(.roundedBorder).controlSize(.large)
             .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+private struct GatewayForm: View {
+    @ObservedObject var model: Workspace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("Server address").fontWeight(.medium)
+                    Spacer()
+                    if !model.savedAddresses.isEmpty {
+                        Menu("Saved workspaces") {
+                            ForEach(model.savedAddresses, id: \.self) { address in
+                                Button(address) { model.address = address }
+                            }
+                        }.fixedSize()
+                    }
+                }
+                TextField("https://astra.example.com", text: $model.address)
+                    .onChange(of: model.address) { model.token = ""; model.remember = false }
+                    .accessibilityLabel("Server address")
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("Access token").fontWeight(.medium)
+                    Spacer()
+                    Button("Choose file…") { model.chooseToken() }.buttonStyle(.link)
+                }
+                SecureField("Paste a token or choose a token file", text: $model.token)
+                    .accessibilityLabel("Access token")
+                if model.hasKey && model.token.isEmpty {
+                    HStack {
+                        Button("Use saved token") { Task { await model.connect(useKeychain: true) } }.buttonStyle(.link)
+                        Spacer()
+                        Button("Forget") { model.forget() }.buttonStyle(.link)
+                    }
+                } else if model.address.lowercased().hasPrefix("https://") {
+                    Toggle(model.hasKey ? "Replace saved token" : "Remember in Keychain", isOn: $model.remember)
+                        .controlSize(.regular)
+                }
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Branch").fontWeight(.medium)
+                TextField("main", text: $model.branch).accessibilityLabel("Branch")
+            }
+            Button { Task { await model.connect() } } label: {
+                Text("Connect").fontWeight(.medium).frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(model.address.isEmpty || model.token.isEmpty || !validBranch(model.branch))
         }
     }
 }

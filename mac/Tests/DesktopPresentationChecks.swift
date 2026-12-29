@@ -99,15 +99,17 @@ struct DesktopPresentationChecks {
         print(name, frame.size)
     }
 
-    static func main() throws {
+    static func main() async throws {
         precondition(Bundle.main.bundleIdentifier == "dev.astrafs.synthetic.presentation")
         NSApplication.shared.setActivationPolicy(.prohibited)
         precondition(Companion.r2 != nil && Companion.finder != nil && Companion.workspace != nil)
-        for symbol in ["folder.badge.plus", "arrow.down.circle", "externaldrive", "sidebar.left"] {
+        for symbol in ["folder.badge.plus", "arrow.down.circle", "externaldrive", "sidebar.left",
+                       "person.badge.key.fill", "person.crop.circle.badge.checkmark"] {
             precondition(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, symbol)
         }
         let profile = try R2Location(address: String(repeating: "0", count: 32), bucket: "studio-samples", prefix: "astra")
         try SavedR2().update(profile, keep: true)
+        try await AccountSignInChecks.run()
         let model = Workspace()
         precondition(!model.connected && model.savedR2 == [profile] && !model.canCopyFolder)
         func desktop(_ name: String) throws {

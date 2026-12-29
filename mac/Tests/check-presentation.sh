@@ -14,6 +14,7 @@ cat > "$contents/Info.plist" <<'EOF'
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>dev.astrafs.synthetic.presentation</string>
 <key>CFBundleExecutable</key><string>Presentation</string>
+<key>CFBundleIconFile</key><string>Astra.icns</string>
 <key>LSBackgroundOnly</key><true/>
 </dict></plist>
 EOF
@@ -24,7 +25,7 @@ chmod 700 "$contents/Helpers/astra-finder"
 # Give the test extensions file-private access only inside this throwaway build.
 cat mac/App/{Workspace,FolderTransferForm}.swift mac/Tests/DesktopPresentationChecks.swift > "$work/Fixture.swift"
 sed '/^@main$/d' mac/App/Desktop.swift > "$work/Desktop.swift"
-sources=("$work/Fixture.swift" "$work/Desktop.swift" mac/Playback/Sources/*.swift)
+sources=("$work/Fixture.swift" "$work/Desktop.swift" mac/Playback/Sources/*.swift mac/Tests/AccountSignInChecks.swift)
 for source in mac/App/*.swift; do
     case "$source" in
         mac/App/Desktop.swift|mac/App/Workspace.swift|mac/App/FolderTransferForm.swift) continue ;;
@@ -34,6 +35,8 @@ done
 isolated=(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 HOME="$work/home"
           CFFIXED_USER_HOME="$work/home" TMPDIR="$work/tmp/" CLANG_MODULE_CACHE_PATH="$work/cache")
 binary="$contents/MacOS/Presentation"
+"${isolated[@]}" xcrun --sdk macosx swift -swift-version 5 mac/Packaging/Icon.swift "$work/Astra.iconset"
+"${isolated[@]}" iconutil -c icns "$work/Astra.iconset" -o "$contents/Resources/Astra.icns"
 "${isolated[@]}" xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -warnings-as-errors \
     -target "$(uname -m)-apple-macosx14.0" "${sources[@]}" -o "$binary"
 "${isolated[@]}" "$binary" "$out"

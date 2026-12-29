@@ -343,9 +343,17 @@ struct History: View {
 
 struct ConnectionInfo: View {
     @ObservedObject var model: Workspace
+    @ObservedObject var account: AccountSignIn
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Workspace details").font(.title2.weight(.semibold))
+            if account.identity != nil {
+                AccountBadge(account: account)
+                Text("Signing out of Astra keeps this workspace open.").font(.callout).foregroundStyle(.secondary)
+                Divider()
+            } else if account.issue == .localLogout || account.issue == .keychain {
+                Text(account.issue?.message ?? "").font(.callout).foregroundStyle(.secondary)
+            }
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
                 GridRow {
                     Text("Server").foregroundStyle(.secondary)

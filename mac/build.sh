@@ -9,6 +9,7 @@ usage() {
     echo 'Use --with-workspace to include a local workspace and the generated sample video.'
     echo 'Use --with-r2 to include the workspace, private R2 helper and bundled Python S3 SDK.'
     echo 'Use --with-blood to include the verified native engine on Apple Silicon with macOS 15 or newer.'
+    echo 'Set ASTRA_SERVICE_ORIGIN to the exact HTTPS workers.dev sign-in origin to enable accounts.'
     echo 'Use --zip to add an app archive or --app-only to skip all packaging.'
 }
 
@@ -106,6 +107,12 @@ resources="$app/Contents/Resources"
 exe="$app/Contents/MacOS/$binary"
 mkdir -p "$resources" "$app/Contents/MacOS"
 cat "$info" > "$app/Contents/Info.plist"
+if [[ -n "${ASTRA_SERVICE_ORIGIN:-}" ]]; then
+    label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    origin_pattern="^https://${label}[.]${label}[.]workers[.]dev$"
+    [[ "$ASTRA_SERVICE_ORIGIN" =~ $origin_pattern ]] || fail 'Invalid Astra sign-in origin'
+    plutil -insert AstraServiceOrigin -string "$ASTRA_SERVICE_ORIGIN" "$app/Contents/Info.plist"
+fi
 if [[ "$blood" == yes ]]; then
     minimum=15.0
     plutil -replace LSMinimumSystemVersion -string "$minimum" "$app/Contents/Info.plist"

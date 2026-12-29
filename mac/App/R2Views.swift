@@ -2,6 +2,8 @@ import SwiftUI
 
 struct R2SignIn: View {
     @ObservedObject var model: Workspace
+    @Binding var editing: Bool
+    let hosted: Bool
     @State private var address = ""
     @State private var bucket = ""
     @State private var prefix = "astra"
@@ -9,14 +11,15 @@ struct R2SignIn: View {
     @State private var secret = ""
     @State private var remember = true
     @State private var initialize = false
-    @State private var editing = false
     @State private var forget: R2Location?
-
-    private var creating: Bool { editing || model.savedR2.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if creating {
+            if editing {
+                Button { clear() } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }.buttonStyle(.link).controlSize(.regular)
+                Text("Connect Cloudflare R2").font(.title.bold())
                 VStack(alignment: .leading, spacing: 5) {
                     Text("R2 account ID or S3 URL").fontWeight(.medium)
                     TextField("Account ID or https://…r2.cloudflarestorage.com", text: $address)
@@ -56,9 +59,13 @@ struct R2SignIn: View {
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 .disabled(address.isEmpty || prefix.isEmpty || keyID.isEmpty || secret.isEmpty)
-                if !model.savedR2.isEmpty {
-                    Button("Back to saved workspaces") { clear() }.buttonStyle(.link)
+            } else if model.savedR2.isEmpty {
+                Button { editing = true } label: {
+                    Label("Connect a private R2 bucket…", systemImage: "lock.icloud")
+                        .frame(maxWidth: .infinity)
                 }
+                Text("Astra FS connects directly to Cloudflare with your own R2 key.")
+                    .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Saved R2 workspaces").font(.headline)
                 ForEach(model.savedR2) { item in
@@ -66,7 +73,7 @@ struct R2SignIn: View {
                         Image(systemName: "lock.icloud").font(.title2).foregroundStyle(Color.accentColor)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.display).font(.headline).lineLimit(1).truncationMode(.middle)
-                            Text("Account ending in \(item.endpoint.dropFirst(8).prefix(32).suffix(6))")
+                            Text("R2 account ending in \(item.endpoint.dropFirst(8).prefix(32).suffix(6))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -91,7 +98,9 @@ struct R2SignIn: View {
                 Button { editing = true } label: {
                     Label("Add R2 workspace", systemImage: "plus")
                 }.buttonStyle(.link)
-                Text("Your files stay in private R2 storage. Opening a workspace loads its index. Apps request file data as needed.")
+                Text(hosted
+                     ? "Saved drives open directly from this Mac, even when you’re signed out of Astra."
+                     : "Opening a drive loads its index. Apps request file data as needed.")
                     .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
         }
