@@ -301,6 +301,44 @@ class PatchReceipt(unittest.TestCase):
                 self.assertEqual(fs.pin, self.base)
         self.assertEqual(fs.api.json("meter")["patches"], 1)
 
+    def test_a_later_byte_edit_does_not_replay_an_acknowledged_chmod(self):
+        fs, _, ino = self.connect()
+        for i, (lost, newer_mode) in enumerate(((False, None), (True, None), (True, 0o700))):
+            with self.subTest(lost=lost, newer_mode=newer_mode):
+                fs.write(ino, 0, bytes([i]))
+                fs.setattr(ino, mode=0o755)
+                send = fs.remote.json
+
+                def concurrent(route, *args, **kwargs):
+                    reply = send(route, *args, **kwargs)
+                    if route == "patch":
+                        fs.write(ino, 1, bytes([i + 1]))
+                        if newer_mode is not None:
+                            fs.setattr(ino, mode=newer_mode)
+                        fs.api.json("apply", {
+                            "branch": "main", "base": reply["commit"], "message": "peer",
+                            "ops": [{"op": "chmod", "path": "folder/file", "mode": 0o600}],
+                        })
+                        if lost:
+                            raise astra.Interrupted("lost patch response")
+                    return reply
+
+                with patch.object(fs.remote, "json", concurrent):
+                    if lost:
+                        with self.assertRaises(astra.Interrupted):
+                            fs.synchronize()
+                    else:
+                        self.assertTrue(fs.synchronize())
+                if lost:
+                    fs.close()
+                    fs, _, ino = self.connect()
+                self.assertEqual(fs.status()["pending"], 1)
+                self.assertTrue(fs.synchronize())
+                saved = self.repo.snapshot("main")
+                self.assertEqual(saved.entry("folder/file")["mode"], newer_mode or 0o600)
+                self.assertEqual(saved.read("folder/file")[:2], bytes([i, i + 1]))
+                self.assert_pinned(fs)
+
     def test_gateway_checks_expected_metadata_against_writer_receipt(self):
         fs, _, ino = self.connect()
         fs.write(ino, 0, b"X")

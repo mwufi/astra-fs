@@ -1141,9 +1141,13 @@ class FileSystem:
         if current.version == edit.version and not (mode_pending or time_pending):
             self.journal.forget(edit)
         else:
-            # Retry only fields still pending against this exact content.
+            # A later byte write inherits the old dirty chmod flag. Once
+            # that mode is acknowledged, keep only a distinct pending mode
+            # so a peer's subsequent chmod can take effect on refresh.
+            newer_mode = (current.version != edit.version and current.mode_changed
+                          and current.mode != edit.mode)
             updated = replace(current, expected=content, original=edit.size,
-                              mode_changed=mode_pending or (current.version != edit.version and current.mode_changed),
+                              mode_changed=mode_pending or newer_mode,
                               keep=min(current.keep, edit.size),
                               pin=pin, source=edit.path, source_content=content)
             self.journal.rebase(current, edit, updated)
