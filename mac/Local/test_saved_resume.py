@@ -1,9 +1,14 @@
 """Restart the packaged sync worker with the key from a completed first sync."""
 
 import contextlib
+import hashlib
 import io
 import json
+import os
+import plistlib
 import signal
+import sqlite3
+import stat
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_offline
 from scripts import astra_auth
+
+TAG_KEY = "com.apple.metadata:_kMDItemUserTags"
+NEW_TAG = plistlib.dumps(["approved\n4"], fmt=plistlib.FMT_BINARY)
 
 
 class SavedResume(unittest.TestCase):
@@ -108,6 +116,99 @@ offline.main()
             proc.stdin.close()
             self.assertEqual(proc.wait(timeout=10), -signal.SIGKILL)
         self.assertEqual(len(list(self.folder.glob(".astra-sync-*"))), 1)
+
+    def start_movie_move(self):
+        original, moved = self.folder / "raw.mov", self.folder / "edit.mov"
+        with original.open("wb") as stream:
+            stream.write(b"head")
+            stream.truncate((32 << 20) + 1)
+        self.lab.put_xattr(original, TAG_KEY, plistlib.dumps(["review\n6"], fmt=plistlib.FMT_BINARY))
+        self.resume("ready")
+        self.digest = self.movie_rows()[original.name]["sha"]
+        pin = self.peer_move(original, moved)
+        self.before = self.lab.meter()
+        return original, moved, pin
+
+    def peer_move(self, old, new):
+        return self.lab.api.json("apply", {
+            "branch": "shots", "base": self.lab.api.head("shots"), "message": "peer rename",
+            "ops": [{"op": "rename", "path": "work/" + old.name, "to": "work/" + new.name}],
+        })["commit"]
+
+    def movie_rows(self):
+        db, = (self.folder.parent / "state").glob("*.sqlite3")
+        with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            self.assertEqual(conn.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+            rows = {k: json.loads(v) for k, v in conn.execute("SELECT key,value FROM state")}
+        self.assertNotIn("local", rows)
+        self.assertEqual(list(self.folder.glob(".astra-sync-*")), [])
+        return {k[1:]: v for k, v in rows.items() if k.startswith("F") and k.endswith(".mov")}
+
+    def assert_movie(self, movie, pin):
+        self.assertEqual(self.lab.api.head("shots"), pin)
+        self.assertEqual(self.lab.meter(), self.before)
+        self.assertEqual(list(self.folder.glob("*.mov")), [movie])
+        digest = hashlib.sha256()
+        with movie.open("rb") as stream:
+            while block := stream.read(1 << 20):
+                digest.update(block)
+        self.assertEqual(digest.hexdigest(), self.digest)
+        self.assertEqual(self.lab.read_xattr(movie, TAG_KEY), NEW_TAG)
+        self.assertEqual(stat.S_IMODE(movie.stat().st_mode), 0o400)
+        rows = self.movie_rows()
+        self.assertEqual(set(rows), {movie.name})
+        self.assertEqual(rows[movie.name]["sha"], self.digest)
+        self.assertNotIn("moved_to", rows[movie.name])
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS open-file guard and Finder tags")
+    def test_stopped_busy_move_then_peer_revert_and_stale_source_removal(self):
+        original, moved, pin = self.start_movie_move()
+        with original.open("rb") as reader:
+            with self.mac.helper(resumeKey=self.key, commit=pin) as proc:
+                self.mac.wait(proc, "retrying")
+                proc.terminate()
+                self.assertEqual(proc.wait(timeout=5), 0)
+            self.assertEqual(reader.read(4), b"head")
+            self.assertTrue(os.path.samestat(os.fstat(reader.fileno()), original.stat()))
+        self.assertEqual(self.movie_rows()[original.name]["moved_to"], moved.name)
+        self.lab.put_xattr(moved, TAG_KEY, NEW_TAG)
+        moved.chmod(0o400)
+        restored = self.peer_move(moved, original)
+        with self.mac.helper(resumeKey=self.key, commit=pin) as proc:
+            self.mac.wait(proc, "changed")
+        review = self.resume("review")
+        self.assertEqual((review["deletesHere"], review["deletesThere"]), (1, 0))
+        self.assertEqual(self.lab.read_xattr(moved, TAG_KEY), NEW_TAG)
+        # Removing the stale copy must not authorize deleting the peer's restored name.
+        original.unlink()
+        self.assertEqual(self.resume("ready")["skipped"], 0)
+        self.assert_movie(original, restored)
+        original.unlink()
+        review = self.resume("review")
+        self.assertEqual((review["deletesHere"], review["deletesThere"]), (0, 1))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS APFS WAL and open-file guard")
+    def test_crash_at_busy_probe_then_second_peer_move(self):
+        original, moved, _ = self.start_movie_move()
+        with original.open("rb") as reader:
+            self.interrupt("link", "old", "probe", resumeKey=self.key)
+            wal, = (self.folder.parent / "state").glob("*.sqlite3-wal")
+            self.assertGreater(wal.stat().st_size, 32)
+            self.assertFalse(original.exists())
+            self.lab.put_xattr(moved, TAG_KEY, NEW_TAG)
+            moved.chmod(0o400)
+            final = self.folder / "final.mov"
+            tip = self.peer_move(moved, final)
+            review = self.resume("review")
+            self.assertEqual((review["deletesHere"], review["deletesThere"]), (1, 0))
+            self.assertTrue(os.path.samestat(os.fstat(reader.fileno()), original.stat()))
+            self.assertFalse(final.exists())
+            rows = self.movie_rows()
+            self.assertEqual(rows[original.name]["moved_to"], moved.name)
+            self.assertEqual(rows[original.name]["id"], rows[moved.name]["id"])
+        with self.mac.helper(commit=tip) as proc:
+            self.assertEqual(self.mac.wait(proc)["skipped"], 0)
+        self.assert_movie(final, tip)
 
     def test_interrupted_manual_removal_is_restored_before_resume_review(self):
         (self.lab.a / "note.txt").unlink()
