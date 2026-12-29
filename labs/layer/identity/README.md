@@ -27,3 +27,37 @@ The reference uses Python object references and a new version token per write. S
 The model assumes trusted, unbounded serials, one linearized publisher and one flat directory of regular files. Production needs conditional publication, crash-safe storage for the root and drafts, and protection against issuing an old identity after rollback, counter exhaustion or competing offline allocations. A checkpoint must preserve live identities and the allocator or deliberately start a new epoch that rejects old drafts. Optional pins cannot be required for allocation or conflict checks.
 
 The tests simulate restart in memory. They do not prove persistence, concurrent locking, lost-reply deduplication, merge policy, permissions, hard links or mount behavior. Closed handles and detached bytes do not survive restart. Uncertain writes require separate reconciliation.
+
+## What v1 can distinguish
+
+The local Astra FS 0.7.1 Blood CLI wrote a synthetic five-byte regular file. A create, an identical `apply replace` from the same source and a delete followed by a create yielded three different commits with identical file metadata, timestamps and locators. Two creates in one transaction also shared all file fields. A same-byte `patch` advanced the commit and issued zero pack PUTs. Duplicate exclusive creation failed and stale-base patches exited 3, even after an unrelated create.
+
+The model agrees on file bytes and exclusive creation. It treats a regular replacement as a write and a delete/create pair as a new lifetime. It can accept a draft after an unrelated create by rechecking identity and revision at the authority. V1 checks the branch base. This experiment cannot recover lifetime identity from v1 file rows. Import into a new epoch would require fresh IDs and invalidation or explicit reconciliation of old drafts.
+
+## Isolated Blood field experiment
+
+[codec.blood](codec.blood) encodes a regular file's birth and last write revision. Assume a trusted enclosing root with one workspace epoch and durable high-water serial. A possible 16-byte epoch plus 8-byte counter would cost 24 bytes once per root. Those fields are outside this codec. A batch must allocate consecutive serials to distinct operations and commit the new high-water mark with the root. Reusing a single publication number for multiple creates would collide.
+
+The first canonical unsigned LEB128 integer is twice the birth serial plus one if the file was written since creation. Only in that case a second integer stores the positive difference between revision and birth. The decoder consumes exactly one field and enforces `1 <= birth <= revision <= serial <= 2^63 - 1`. It rejects overlong integers, overflow, truncation and trailing bytes. The caller must bind the epoch, validate uniqueness across files and refuse exhaustion.
+
+| Operation in the native CLI comparison | Birth | Revision | Field hex |
+| --- | ---: | ---: | --- |
+| Create | 1 | 1 | `02` |
+| Same-byte replacement | 1 | 2 | `03 01` |
+| Delete then recreate | 4 | 4 | `08` |
+| Changed patch | 4 | 5 | `09 01` |
+| Same-byte patch | 4 | 6 | `09 02` |
+
+The native Blood test encoded and decoded 10,000 sequential births, then rewrote each once in creation order. The fields totaled **21,746 bytes** initially and **41,746 bytes** after the writes. Two fixed u64s would take 160,000 bytes in either case. Variable fields take 1–19 bytes, require decoding and can exceed that fixed width for large serials. These counts exclude framing, compression, lookup indexes and root metadata. V1 adds zero such bytes. No existing format or mount consumes the experimental field.
+
+### Reproduce
+
+Run inside `labs/layer/identity` with Blood 0.0.25 and an absolute path to a trusted v1 `drift` binary. The comparison uses a temporary local store. Without both binary paths the three CLI tests skip.
+
+```sh
+blood check
+blood test --release --engine native
+blood build --release -o /path/to/scratch/stamp
+DRIFT_BIN=/path/to/drift ASTRA_STAMP_BIN=/path/to/scratch/stamp \
+    python3 -IB -m unittest discover -s . -v
+```

@@ -1,0 +1,137 @@
+namespace identity
+
+// Experimental per-file field. The containing root supplies the epoch and serial.
+priv const LIMIT: u64 = 9_223_372_036_854_775_807
+
+@derive(Copy, Eq)
+pub struct Stamp {
+    pub birth: u64
+    pub revision: u64
+}
+
+pub struct Invalid { pub reason: str }
+priv fn invalid() -> Invalid { Invalid {reason:"invalid generation field"} }
+
+priv fn append(mut out: std.bytes.Bytes, value: u64) {
+    let n = value
+    while n >= 128 {
+        out.push_byte(((n & 127) | 128).to_u8())
+        n = n >> 7
+    }
+    out.push_byte(n.to_u8())
+}
+
+pub fn encode(file: Stamp, serial: u64) -> std.bytes.Bytes fails {Invalid} {
+    if file.birth == 0 || file.birth > file.revision || file.revision > serial || serial > LIMIT {
+        fail invalid()
+    }
+    let out = std.bytes.Bytes.new()
+    let delta = file.revision - file.birth
+    append(mut out, (file.birth << 1) | (if delta == 0 { 0 } else { 1 }))
+    if delta != 0 { append(mut out,delta) }
+    out
+}
+
+priv fn number(raw: [u8], start: u64) -> (u64,u64) fails {Invalid} {
+    let value = 0u64
+    let shift = 0u64
+    for i in start..raw.len() {
+        let b = raw[i].to_u64()
+        // Only the high bit of a u64 can occupy the tenth digit.
+        if shift == 63 && b != 1 { fail invalid() }
+        value = value | ((b & 127) << shift)
+        if b < 128 {
+            if b == 0 && i != start { fail invalid() }
+            return (value,i+1)
+        }
+        shift += 7
+    }
+    fail invalid()
+}
+
+pub fn decode(raw: [u8], serial: u64) -> Stamp fails {Invalid} {
+    if raw.len() > 19 || serial > LIMIT { fail invalid() }
+    let (tag,pos) = number(raw,0)?
+    let birth = tag >> 1
+    if birth == 0 || birth > serial { fail invalid() }
+    if tag & 1 == 0 {
+        if pos != raw.len() { fail invalid() }
+        return Stamp {birth,revision:birth}
+    }
+    let (delta,end) = number(raw,pos)?
+    if delta == 0 || delta > serial - birth || end != raw.len() { fail invalid() }
+    Stamp {birth,revision:birth+delta}
+}
+
+test "model trace distinguishes birth from revision" {
+    assert std.bytes.eq(encode(Stamp {birth:1,revision:1},1)?, [2u8])
+    assert std.bytes.eq(encode(Stamp {birth:1,revision:2},2)?, [3u8,1])
+    assert std.bytes.eq(encode(Stamp {birth:4,revision:4},4)?, [8u8])
+}
+
+test "canonical variable-length fields and complete consumption" {
+    let file = Stamp {birth:64,revision:192}
+    let raw = encode(file,192)?
+    assert std.bytes.eq(raw, [129u8,1,128,1])
+    assert decode(raw,192)? == file
+    for i in 0..raw.len() {
+        assert (try decode(raw.view_range(0,i),192)).is_err()
+    }
+    assert (try decode([0u8],1)).is_err()
+    assert (try decode([2u8,1],1)).is_err()
+    assert (try decode([3u8,0],2)).is_err()
+    assert (try decode([130u8,0],2)).is_err()
+    assert (try decode([3u8,129,0],2)).is_err()
+    assert (try decode([3u8,1,1],2)).is_err()
+    assert (try decode(raw,191)).is_err()
+    assert (try encode(Stamp {birth:2,revision:1},2)).is_err()
+    assert (try encode(file,191)).is_err()
+}
+
+test "serial boundaries and overflows fail before addition" {
+    let large = Stamp {birth:4_611_686_018_427_387_904,revision:LIMIT}
+    let maximum = encode(large,LIMIT)?
+    assert maximum.len() == 19
+    assert decode(maximum,LIMIT)? == large
+    maximum.set(9,2)
+    assert (try decode(maximum,LIMIT)).is_err()
+    let last = encode(Stamp {birth:LIMIT,revision:LIMIT},LIMIT)?
+    assert last.len() == 10
+    assert decode(last,LIMIT)?.birth == LIMIT
+    last.set(0,255)
+    last.push_byte(1)
+    assert (try decode(last,LIMIT)).is_err()
+    assert (try decode([2u8],LIMIT+1)).is_err()
+    assert (try encode(large,LIMIT+1)).is_err()
+}
+
+test "measure ten thousand creates and one later write per file" {
+    let created = 0u64
+    let written = 0u64
+    for id in 1..10_001 {
+        let file = Stamp {birth:id,revision:id}
+        let first = encode(file,10_000)?
+        assert decode(first,10_000)? == file
+        created += first.len()
+        let next = Stamp {birth:id,revision:id+10_000}
+        let saved = encode(next,20_000)?
+        assert decode(saved,20_000)? == next
+        written += saved.len()
+    }
+    assert created == 21_746 && written == 41_746
+}
+
+// Print one checked binary field for the isolated model comparison.
+pub fn main() -> u8 needs {std.sys.Host} {
+    let args = std.os.args()
+    if args.len() != 3 { return 2 }
+    let birth = std.num.parse_u64(args[0]) catch { _ => return 2 }
+    let revision = std.num.parse_u64(args[1]) catch { _ => return 2 }
+    let serial = std.num.parse_u64(args[2]) catch { _ => return 2 }
+    let stamp = Stamp {birth,revision}
+    let raw = encode(stamp,serial) catch { _ => return 2 }
+    let check = decode(raw,serial) catch { _ => return 1 }
+    if check != stamp { return 1 }
+    std.sys.Stdio.write_out(raw) catch { _ => return 1 }
+    0
+}
