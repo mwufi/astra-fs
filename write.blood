@@ -311,6 +311,14 @@ pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, sourc
     rows[i].size = info.len
     p.capture(mut s, source, mut rows[i], info)?
     p.finish(mut s, mut rows)?
+    let pages = replace_page(mut s, c, pos, rows)?
+    s.publish(branch,base,"","replace $path",move pages)?
+}
+
+// Only for a replacement that leaves every path and page boundary intact.
+// write_block can still split an oversized replacement page.
+priv fn replace_page(mut s: Session, c: format.Commit, pos: u64, rows: [format.Entry])
+    -> Vec<format.Page> needs {std.sys.Fs, std.sys.Process} fails {format.Invalid, store.Problem} {
     let known:Set<str> = Set.new()
     known.insert(c.pages[pos].id.clone())
     let pages:Vec<format.Page> = []
@@ -318,7 +326,7 @@ pub fn Session.replace_file(mut s:Session, branch:str, base:str, path:str, sourc
         if j == pos { s.write_block(rows,known,mut pages)? }
         else { pages.push(c.pages[j].clone()) }
     }
-    s.publish(branch,base,"","replace $path",move pages)?
+    pages
 }
 
 pub fn Session.seal(mut s:Session, branch:str, spool:str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc }

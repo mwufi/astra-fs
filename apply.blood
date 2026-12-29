@@ -150,6 +150,8 @@ pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, mess
         let row = old.pop() catch { _ => fail bad("missing base entry") }
         edits.nodes.insert(row.path.clone(), Staged { row })
     }
+    let replacement = changes.len() == 1 && (changes[0].op == "put" || changes[0].op == "replace") &&
+                      edits.nodes.contains(changes[0].path)
     let sources: Map<str, std.sys.Stat> = Map.new()
     for i in 0..changes.len() {
         let edit = changes[i]
@@ -189,5 +191,18 @@ pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, mess
         rows.push(move node.row)
     }
     packer.finish(mut s, mut rows)?
+    // Keep whole-tree validation and cross-page chunk reuse. A single
+    // replacement preserves the sorted path set, so untouched pages retain
+    // their exact IDs even when another encoder compressed the base.
+    if replacement {
+        check_writable(rows)?
+        let c = s.commit(base)?
+        let pos = page_for(c, changes[0].path)?
+        let first = file_index(rows, c.pages[pos].first)?
+        let end = if pos+1 < c.pages.len() { file_index(rows, c.pages[pos+1].first)? }
+                  else { rows.len() }
+        let pages = replace_page(mut s, c, pos, rows[first..end])?
+        return s.publish(branch, base, "", message, move pages)?
+    }
     s.save(branch, base, "", message, rows)?
 }
