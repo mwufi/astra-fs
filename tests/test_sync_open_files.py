@@ -99,11 +99,11 @@ class GuardTests(unittest.TestCase):
             with self.note.open("r+b") as writer:
                 worker = sync.Sync(self.args, folder)
                 with patch.object(
-                    worker, "reconcile", side_effect=lambda: self.replace(folder)
+                    worker, "reconcile", side_effect=lambda *, probe: self.replace(folder)
                 ) as run:
                     with self.assertRaisesRegex(astra.Interrupted, "open"):
                         worker.once(None)
-                    run.assert_called_once()
+                    run.assert_called_once_with(probe=False)
                 self.assertTrue(os.path.samestat(os.fstat(writer.fileno()), self.note.stat()))
                 self.edit(writer)
             self.assertEqual(self.note.read_bytes(), b"mine")

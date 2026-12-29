@@ -658,6 +658,10 @@ class Folder:
                             and stamp(old)[:width] == job["previous"][:width],
                             f"changed file retained in {stage}/old, manual recovery required",
                         )
+                        if preserved or restored or returning:
+                            # Restoring the visible name changes the link count
+                            # and ctime. We release only our staging alias here.
+                            job.pop("verified", None)
                         if not (preserved or restored):
                             if returning:
                                 os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
