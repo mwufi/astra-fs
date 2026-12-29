@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +49,90 @@ class Replay(unittest.TestCase):
         with Layer(LAYER, self.root, readonly=True) as reader:
             for fid, data in expected.items():
                 self.assertEqual(reader.read(fid, 0, len(data)), data)
+
+    def cache(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        # The native exporter declines to save a record in the base's clock tick.
+        time.sleep(0.02)
+        return Path(directory.name).resolve()
+
+    def test_optional_cache_hit_and_replay_keep_wal_checks(self):
+        cache = self.cache()
+        record = cache / "apack-base-v1"
+        first = self.receive(fingerprint_cache=cache)
+        initial = record.stat()
+        self.assertEqual(record.read_bytes()[40:72], BASE)
+        before = self.wal.read_bytes()
+        self.store.calls.clear()
+        self.assertEqual(self.receive(first, fingerprint_cache=cache), first)
+        self.assertEqual(self.store.calls, [("GET", REF)])
+        self.assertEqual(self.wal.read_bytes(), before)
+        head = self.advance()
+        second = self.receive(first, expected=head[0], fingerprint_cache=cache)
+        self.check_bytes(SECOND_BYTES)
+        self.assertEqual(second.digest, head[0])
+        self.assertEqual((record.stat().st_ino, record.stat().st_ctime_ns),
+                         (initial.st_ino, initial.st_ctime_ns))
+        with self.assertRaises(publish.Conflict):
+            self.receive(first, fingerprint_cache=cache)
+
+    def test_cached_current_receipt_checks_untouched_file_even_with_restored_mtime(self):
+        # The WAL never mentions file 2. Only the base inventory can catch this.
+        self.peer = mirror(Storage())
+        self.peer.publish(pack(edits=[(10, 0, b"X")]), EMPTY)
+        cache = self.cache()
+        receipt = self.receive(fingerprint_cache=cache)
+        self.assertTrue((cache / "apack-base-v1").is_file())
+        before = self.wal.read_bytes()
+        target = self.root / "base/2"
+        st = target.stat()
+        target.write_bytes(b"X23456789")
+        os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))
+        with self.assertRaises(publish.Conflict):
+            self.receive(receipt, fingerprint_cache=cache)
+        self.assertEqual(self.wal.read_bytes(), before)
+
+    def test_cached_hit_cannot_bind_replacement_after_preflight(self):
+        cache = self.cache()
+        self.peer = mirror(Storage())
+        receipt = self.receive(fingerprint_cache=cache)
+        self.peer.publish(pack(), EMPTY)
+        record = cache / "apack-base-v1"
+        inode = record.stat().st_ino
+        real = subprocess.check_output
+
+        def replace(*args, **kwargs):
+            digest = real(*args, **kwargs)
+            self.assertEqual(record.stat().st_ino, inode)
+            target = self.root / "base/2"
+            replacement = self.root / "replacement"
+            replacement.write_bytes(FILES[2])
+            replacement.replace(target)
+            return digest
+
+        with patch.object(subprocess, "check_output", replace), self.assertRaises(OSError):
+            self.receive(receipt, fingerprint_cache=cache)
+        self.assertEqual(self.wal.read_bytes(), b"ALOG/02\n" + bytes(32))
+
+    def test_unsafe_cache_fails_closed_and_default_never_uses_it(self):
+        cache = self.cache()
+        record = cache / "apack-base-v1"
+        first = self.receive(fingerprint_cache=cache)
+        before = self.wal.read_bytes()
+        record.write_bytes(b"damaged")
+        self.assertEqual(self.receive(first), first)
+        self.assertEqual(record.read_bytes(), b"damaged")
+        self.assertEqual(self.receive(first, fingerprint_cache=cache), first)
+        self.assertEqual(record.read_bytes()[40:72], BASE)
+        self.advance()
+        record.chmod(0o644)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.receive(first, fingerprint_cache=cache)
+        for path in ("", self.root, self.root / "base"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.receive(first, fingerprint_cache=path)
+        self.assertEqual(self.wal.read_bytes(), before)
 
     def test_multiple_packs_one_durable_batch_then_exact_retry(self):
         head = self.advance()
@@ -116,15 +201,18 @@ class Replay(unittest.TestCase):
         self.check_bytes(FIRST_BYTES)
 
     def test_marker_rejects_identical_replacement_then_original_can_catch_up(self):
-        receipt = self.receive()
+        warm = self.cache()
+        receipt = self.receive(fingerprint_cache=warm)
+        self.assertTrue((warm / "apack-base-v1").is_file())
         marker = self.root / "layer.init"
         init = marker.read_bytes()
         self.assertEqual(init[:8], b"INIT/01\n")
         head = self.advance()
         saved = self.wal.rename(self.root / "original")
         self.wal.write_bytes(saved.read_bytes())
-        with self.assertRaises(OSError):
-            self.receive(receipt)
+        for cache in (None, warm):
+            with self.subTest(cache=cache), self.assertRaises(OSError):
+                self.receive(receipt, fingerprint_cache=cache)
         self.assertEqual(self.wal.read_bytes(), saved.read_bytes())
         self.assertEqual(marker.read_bytes(), init)
         saved.replace(self.wal)

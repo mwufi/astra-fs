@@ -95,5 +95,113 @@
       "cpu_ms": 132.923,
       "native_ms": 0.0
     }
-  ]
+  ],
+  "current_comparison": {
+    "moto": "5.2.7",
+    "boto3": "1.45.8",
+    "trials": 7,
+    "base": 67108864,
+    "block": 4096,
+    "medians": [
+      {
+        "sequence": 1,
+        "mode": "fill",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 69.675,
+        "cpu_ms": 43.438,
+        "native_ms": 35.548,
+        "fingerprint_ms": 51.676,
+        "fingerprint_cpu_ms": 33.459
+      },
+      {
+        "sequence": 1,
+        "mode": "hit",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 22.658,
+        "cpu_ms": 12.133,
+        "native_ms": 4.243,
+        "fingerprint_ms": 4.493,
+        "fingerprint_cpu_ms": 2.069
+      },
+      {
+        "sequence": 1,
+        "mode": "current",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 55.404,
+        "cpu_ms": 43.827,
+        "native_ms": 35.307,
+        "fingerprint_ms": 35.471,
+        "fingerprint_cpu_ms": 32.987
+      },
+      {
+        "sequence": 32,
+        "mode": "fill",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 65.626,
+        "cpu_ms": 46.206,
+        "native_ms": 36.103,
+        "fingerprint_ms": 48.174,
+        "fingerprint_cpu_ms": 33.813
+      },
+      {
+        "sequence": 32,
+        "mode": "hit",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 26.411,
+        "cpu_ms": 14.991,
+        "native_ms": 4.732,
+        "fingerprint_ms": 5.604,
+        "fingerprint_cpu_ms": 2.32
+      },
+      {
+        "sequence": 32,
+        "mode": "current",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 60.186,
+        "cpu_ms": 46.298,
+        "native_ms": 35.931,
+        "fingerprint_ms": 37.422,
+        "fingerprint_cpu_ms": 33.575
+      },
+      {
+        "sequence": 128,
+        "mode": "fill",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 68.556,
+        "cpu_ms": 46.697,
+        "native_ms": 35.953,
+        "fingerprint_ms": 46.372,
+        "fingerprint_cpu_ms": 33.245
+      },
+      {
+        "sequence": 128,
+        "mode": "hit",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 26.245,
+        "cpu_ms": 14.533,
+        "native_ms": 4.466,
+        "fingerprint_ms": 5.578,
+        "fingerprint_cpu_ms": 1.991
+      },
+      {
+        "sequence": 128,
+        "mode": "current",
+        "gets": 1,
+        "body_bytes": 32,
+        "wall_ms": 57.482,
+        "cpu_ms": 46.858,
+        "native_ms": 36.22,
+        "fingerprint_ms": 37.915,
+        "fingerprint_cpu_ms": 33.853
+      }
+    ]
+  }
 }

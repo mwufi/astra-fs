@@ -8,6 +8,12 @@ immutable base fingerprint and sizes used by verify_chain. The native exporter
 checks the actual base. Use a layer build with layer.init and session-wide
 file identity checks so changes after fingerprinting invalidate staged writes.
 
+By default every call hashes the full base. To reuse validated inventories,
+pass fingerprint_cache=path to a dedicated existing private directory (0700)
+outside the layer on the same filesystem. See pack.md. Trust the path and
+contents, file identities and change times. Leave this off for metadata
+rollback, untrusted storage or checks for silent corruption.
+
 Use a private, stable root and immutable base. Only cooperating native writers
 may access the WAL. A failed SYNC or lost receipt can leave a complete batch
 or an invalid log. Reconcile before proceeding. Never reset the receipt to
@@ -48,7 +54,8 @@ def _wal_state(wal):
         os.close(fd)
 
 
-def receive(mirror, binary, exporter, root, base, sizes, previous=None, *, expected=None) -> Receipt:
+def receive(mirror, binary, exporter, root, base, sizes, previous=None, *,
+            expected=None, fingerprint_cache=None) -> Receipt:
     """Verify one observed head, then append only if the peer still matches."""
     if previous is None:
         previous = Receipt(apply.ZERO, 0, base, apply.ZERO, 0)
@@ -75,6 +82,15 @@ def receive(mirror, binary, exporter, root, base, sizes, previous=None, *, expec
         fetch, head, previous.digest, previous.sequence, base, sizes
     )
     root = os.path.abspath(root)
+    command = [os.path.abspath(exporter)]
+    if fingerprint_cache is not None:
+        if not os.fspath(fingerprint_cache):
+            raise ValueError("empty fingerprint cache path")
+        cache = Path(os.path.abspath(fingerprint_cache))
+        if cache.resolve(strict=True).is_relative_to(Path(root).resolve(strict=True)):
+            raise ValueError("fingerprint cache must be outside the layer")
+        # Pass the original final component so the exporter enforces no-follow.
+        command.extend(("--cache", cache))
     wal = Path(root) / "layer.wal"
     if previous.sequence:
         wal.lstat()  # Do not initialize a missing, previously acknowledged log.
@@ -95,10 +111,7 @@ def receive(mirror, binary, exporter, root, base, sizes, previous=None, *, expec
         # Pin touched files before hashing. A first observation after hashing
         # could silently bind a write to a different, same-sized base file.
         pending = apply._preflight(local, edits)
-        actual = subprocess.check_output(
-            [os.path.abspath(exporter), "fingerprint", root],
-            env={}, timeout=120,
-        )
+        actual = subprocess.check_output([*command, "fingerprint", root], env={}, timeout=120)
         if actual != base.hex().encode() + b"\n":
             raise publish.Conflict("local base fingerprint changed")
         if not edits:
