@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mount a live Astra branch in the foreground on Linux with FUSE 3.
+"""Mount a live Astra branch or immutable commit on Linux with FUSE 3.
 
 Set ASTRA_URL and ASTRA_TOKEN_FILE. Use a dedicated, empty mode 0700 directory.
 Unmount from another shell with fusermount3 -u MOUNTPOINT and wait for exit.
@@ -489,12 +489,15 @@ def serve(ops, point):
             fh = fip.contents.fh if fip else None
             return ops.utimens(os.fsdecode(path) if path else None, times, fh)
 
+    # Only a commit has an immutable namespace. Even a read-only branch
+    # must revalidate every lookup so a peer's changes appear after refresh.
+    ttl = 60 if not ops.fs.writable and getattr(ops.fs, "pinned", False) else 0
     # Fall back to hard_remove on older libfuse without request observation.
     Linux(
         ops, str(point), fsname="astra", foreground=True, nothreads=True,
         use_ino=True, hard_remove=True, default_permissions=True, ro=not ops.fs.writable,
         nosuid=True, nodev=True, noexec=True, direct_io=True,
-        attr_timeout=0, entry_timeout=0, negative_timeout=0,
+        attr_timeout=ttl, entry_timeout=ttl, negative_timeout=ttl,
     )
 
 
@@ -560,7 +563,8 @@ def run(args):
         raise astra.Error("run as an ordinary Linux user")
     if not Path("/dev/fuse").is_char_device() or not shutil.which("fusermount3"):
         raise astra.Error("need /dev/fuse and fusermount3")
-    branch = astra.branch(args.branch)
+    pin = getattr(args, "pin", None)
+    ref = astra.commit(pin) if pin is not None else astra.branch(args.branch)
     point, state = (Path(os.path.abspath(p)) for p in (args.mountpoint, args.state_dir))
     token = os.getenv("ASTRA_TOKEN_FILE")
     astra.require(token, "set ASTRA_TOKEN_FILE to a private token file")
@@ -581,12 +585,13 @@ def run(args):
         )
         # A read-only session cannot consume or publish a writable session's journal.
         root = private_folder(state / "ReadOnly") if args.read_only else state
-        folder = journal_folder(root, api, branch, False)
-        fs = FileSystem(api, branch, folder, writable=not args.read_only)
+        folder = journal_folder(root, api, ref, False)
+        fs = FileSystem(api, ref, folder, writable=not args.read_only)
         sync = Sync(fs)
 
         def ready():
             sync.thread.start()
+            branch = None if fs.pinned else ref
             print(json.dumps(dict(fs.status(), mountpoint=str(point), branch=branch)), flush=True)
 
         try:
@@ -613,13 +618,18 @@ def main(argv=None):
     default = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "astra-mount"
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mountpoint", type=Path)
-    parser.add_argument("-b", "--branch", default=os.getenv("ASTRA_BRANCH", "main"))
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("-b", "--branch", default=os.getenv("ASTRA_BRANCH", "main"))
+    source.add_argument("--pin", metavar="COMMIT",
+                        help="mount an immutable commit with --read-only, without following updates")
     parser.add_argument(
         "--state-dir", type=Path, default=os.getenv("ASTRA_MOUNT_STATE_DIR") or default,
         help="private journal directory outside the mountpoint",
     )
-    parser.add_argument("--read-only", action="store_true", help="follow updates without writing")
+    parser.add_argument("--read-only", action="store_true", help="disable writes and follow updates unless pinned")
     args = parser.parse_args(argv)
+    if args.pin is not None and not args.read_only:
+        parser.error("--pin requires --read-only")
     prior = os.umask(0o077)
     try:
         return run(args)

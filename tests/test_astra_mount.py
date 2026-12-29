@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import io
 import json
 import os
 import select
@@ -322,7 +323,7 @@ class Mount(unittest.TestCase):
             live.run(None)
 
     @contextlib.contextmanager
-    def kernel(self, *, readonly=False):
+    def kernel(self, *, readonly=False, pin=None):
         # Keep the mount outside the gateway fixture. Never recursively clean
         # any mountpoint until a successful unmount is independently observed.
         scratch = Path(tempfile.mkdtemp(prefix="astra-live-mount-"))
@@ -332,6 +333,8 @@ class Mount(unittest.TestCase):
             "--state-dir", scratch / "journal",
         ]
         environment = self.env.copy()
+        if pin is not None:
+            command += ["--pin", pin]
         if readonly:
             command.append("--read-only")
             environment["ASTRA_TOKEN_FILE"] = str(self.root / "tokens/viewer.token")
@@ -344,7 +347,11 @@ class Mount(unittest.TestCase):
             line = proc.stdout.readline()
             if not line:
                 self.fail(f"mount failed: {proc.stderr.read()!r}")
-            self.assertEqual(json.loads(line)["writable"], not readonly)
+            status = json.loads(line)
+            self.assertEqual(status["writable"], not readonly)
+            if pin is not None:
+                self.assertEqual(status["commit"], pin)
+                self.assertIsNone(status["branch"])
             self.assertTrue(live.mounted(point))
             yield point
         finally:
@@ -371,6 +378,59 @@ class Mount(unittest.TestCase):
         subprocess.run(
             [sys.executable, "-IB", "-c", setup + source, point], check=True, timeout=35
         )
+
+    def test_pin_requires_read_only_and_excludes_explicit_branch(self):
+        for flags in ([], ["-b", "shots", "--read-only"]):
+            with patch.object(live, "run") as run, patch("sys.stderr"), self.assertRaises(SystemExit):
+                live.main(["unused", "--pin", "a" * 64, *flags])
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
+    def test_real_pin_rejects_a_branch_name(self):
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(live.main(["unused", "--read-only", "--pin", "shots"]), 1)
+        self.assertIn("expected a lowercase commit ID", error.getvalue())
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
+    def test_real_pin_is_immutable_while_readonly_branch_follows_peer(self):
+        self.lab.seed(b"old")
+        old = self.lab.api.head("shots")
+        with self.kernel(readonly=True, pin=old) as snapshot, self.kernel(readonly=True) as branch:
+            for point in (snapshot, branch):
+                self.client(point, """
+check = unittest.TestCase()
+check.assertEqual(path.with_name("note.txt").stat().st_size, 3)
+check.assertFalse(path.exists())
+""")
+            (self.lab.a / "note.txt").write_bytes(b"changed")
+            (self.lab.a / "sample").write_bytes(b"new")
+            self.lab.invoke(self.lab.a)
+            self.client(branch, """
+deadline = time.monotonic() + 15
+while not path.exists() and time.monotonic() < deadline:
+    time.sleep(.05)
+check = unittest.TestCase()
+check.assertEqual(path.read_bytes(), b"new")
+check.assertEqual(path.with_name("note.txt").read_bytes(), b"changed")
+""")
+            # Neither client read the old body before the branch advanced.
+            self.client(snapshot, """
+import errno
+check = unittest.TestCase()
+note = path.with_name("note.txt")
+check.assertFalse(path.exists())
+check.assertEqual(note.read_bytes(), b"old")
+check.assertEqual(note.stat().st_size, 3)
+with check.assertRaises(OSError) as denied:
+    note.write_bytes(b"overwrite")
+check.assertIn(denied.exception.errno, (errno.EROFS, errno.EACCES))
+""")
+        self.assertNotEqual(self.lab.api.head("shots"), old)
+        with self.kernel(readonly=True, pin=old) as cold:
+            self.client(cold, """
+unittest.TestCase().assertEqual(path.with_name("note.txt").read_bytes(), b"old")
+unittest.TestCase().assertFalse(path.exists())
+""")
 
     @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
     def test_real_linux_volume(self):

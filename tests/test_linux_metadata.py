@@ -134,6 +134,22 @@ class Metadata(unittest.TestCase):
         return mfusepy, bridge
 
     @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
+    def test_only_read_only_commits_cache_kernel_metadata(self):
+        with patch.dict(os.environ, FUSE_LIBRARY_NAME="fuse3"):
+            import mfusepy
+            for writable, pinned, ttl in ((True, False, 0), (False, False, 0), (False, True, 60)):
+                self.ops.fs.writable, self.ops.fs.pinned = writable, pinned
+                with patch.object(mfusepy.FUSE, "__init__", return_value=None) as init:
+                    local.live.serve(self.ops, Path("unused"))
+                options = init.call_args.kwargs
+                self.assertEqual(options["ro"], not writable)
+                self.assertFalse(options.get("allow_other"))
+                for key in ("direct_io", "default_permissions", "nosuid", "nodev", "noexec"):
+                    self.assertTrue(options[key], key)
+                for key in ("attr_timeout", "entry_timeout", "negative_timeout"):
+                    self.assertEqual(options[key], ttl, key)
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
     def test_fixed_image_mount_needs_no_directory_index(self):
         from types import SimpleNamespace
 
