@@ -1,5 +1,6 @@
 // Isolated app entry point. Uses the real Workspace, pipe protocol and packaged helper.
 import Foundation
+import Combine
 import Darwin
 
 @main
@@ -48,9 +49,18 @@ struct OfflineChecks {
         let directory = first.status.directory
         let note = directory.appendingPathComponent("note.txt")
         let bookmark = try directory.bookmarkData()
+        // Applying settings from another location must keep the original branch and subtree.
+        workspace.navigate()
+        workspace.sheet = .offline
+        await workspace.reviewWorkingFolder(first, .settings(limit: first.selection.fileLimit, resume: true))
+        let managed = try await ready(workspace)
+        guard managed.status.key == first.status.key, managed.selection.subtree == "work",
+              SavedWorkingFolder.read(args[1])?.key == managed.status.key, !workspace.resumePending else {
+            throw AstraError("Applying settings lost the bound folder.")
+        }
         guard first.status.skipped == 1, workspace.mounted == nil,
               try Data(contentsOf: note) == Data("base".utf8), await workspace.pauseOffline(),
-              workspace.offline == nil else {
+              workspace.offline == nil, workspace.sheet == nil else {
             throw AstraError("Initial offline sync was incomplete.")
         }
         try Data("offline".utf8).write(to: note, options: .atomic)
@@ -86,10 +96,30 @@ struct OfflineChecks {
             samples.append(Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000))
             pin = result.status.commit
         }
+        // Returning from a pinned version in Videos should resume the bound grant
+        // without enabling fresh sync setup in this library.
+        workspace.navigate(section: .video)
+        await workspace.changeBranch(commit: pin)
+        guard workspace.isPast, workspace.offline == nil else { throw AstraError("Sync followed a pin.") }
+        await workspace.changeBranch()
+        let returned = try await ready(workspace)
+        guard workspace.library == .video, !workspace.canSyncFolder, returned.status.key == first.status.key else {
+            throw AstraError("A library selection changed the bound folder.")
+        }
         await workspace.changeBranch("main")
         guard workspace.offline == nil, workspace.branch == "main", !workspace.canSyncFolder,
-              try Data(contentsOf: note) == Data("offline".utf8), await workspace.disconnect() else {
+              try Data(contentsOf: note) == Data("offline".utf8) else {
             throw AstraError("Branch switch did not leave a private working copy.")
+        }
+        workspace.sheet = .endpoint
+        await workspace.changeBranch("shots")
+        guard workspace.sheet == .endpoint, workspace.offline == nil else {
+            throw AstraError("Resume interrupted workspace details.")
+        }
+        workspace.sheet = nil
+        let deferred = try await ready(workspace)
+        guard deferred.status.key == first.status.key, await workspace.disconnect() else {
+            throw AstraError("Closing workspace details dropped the deferred resume.")
         }
         func reconnect() async throws {
             workspace.address = args[1]
@@ -112,20 +142,33 @@ struct OfflineChecks {
             throw AstraError("The chosen folder did not follow reconnect.")
         }
         try FileManager.default.removeItem(at: obsolete)
+        // Observe publication itself, before helper EOF. An immediate disconnect
+        // can otherwise cancel the monitor before it clears the saved choice.
+        var safeAtReview: Bool?
+        let observer = workspace.$offline.sink { copy in
+            if let copy, copy.status.phase == .review, safeAtReview == nil {
+                safeAtReview = copy.resume && SavedWorkingFolder.read(args[1]) == nil
+            }
+        }
         try await reconnect()
         let deadline = ContinuousClock.now + .seconds(10)
         while workspace.sheet != .offline && ContinuousClock.now < deadline {
             if let error = workspace.error { throw AstraError(error) }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard let review = workspace.offline, review.status.phase == .review, review.resume,
+        observer.cancel()
+        guard safeAtReview == true, let review = workspace.offline, review.status.phase == .review, review.resume,
               review.status.sampleThere == ["editor/retire-me.txt"], review.status.deletesHere == 0,
               review.status.deletesThere == 1, review.status.commit == reopened.status.commit,
               SavedWorkingFolder.read(args[1]) == nil else {
             throw AstraError("Sync did not stop for the disconnected deletion.")
         }
         workspace.navigate()
-        await workspace.reviewWorkingFolder(review, confirm: true)
+        await workspace.reviewWorkingFolder(review, .settings(limit: 0, resume: true))
+        guard workspace.offline == review, workspace.sheet == .offline else {
+            throw AstraError("Changing settings bypassed deletion review.")
+        }
+        await workspace.reviewWorkingFolder(review, .confirmDeletions)
         let confirmed = try await ready(workspace)
         guard confirmed.status.commit != reopened.status.commit, workspace.folder == "work",
               confirmed.selection.subtree == "work", confirmed.status.key == reopened.status.key,

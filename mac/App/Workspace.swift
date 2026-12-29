@@ -51,7 +51,24 @@ final class Workspace: ObservableObject {
         didSet { if search != oldValue { selection = nil } }
     }
     @Published var error: String?
-    @Published var sheet: Dialog?
+    // An old helper completion must not act on a second presentation of the same sheet.
+    private(set) var sheetID = UUID()
+    private(set) var setupFolder: OfflineSelection?
+    private var deferredResume = false
+    @Published var sheet: Dialog? {
+        didSet {
+            guard oldValue != sheet else { return }
+            sheetID = UUID()
+            setupFolder = nil
+            if sheet == .offline, offline == nil, let tree, canSyncFolder {
+                setupFolder = OfflineSelection(branch: branch, subtree: folder, commit: tree.commit, fileLimit: 32 << 20)
+            }
+            if deferredResume, oldValue == .endpoint {
+                deferredResume = false
+                if sheet == nil { Task { await resumeWorkingFolder() } }
+            }
+        }
+    }
     @Published var busy: String?
     @Published var transfer: Transfer?
     @Published var mounted: URL?
@@ -149,11 +166,17 @@ final class Workspace: ObservableObject {
     var title: String { r2?.bucket ?? (localMode ? "On My Mac" : api?.origin.url.host ?? "Workspace") }
     var revision: String { String((tree?.commit ?? "").prefix(10)) }
     var selected: RemoteFile? { tree?.entries.first { $0.path == selection } }
-    var canUpload: Bool { !isPast && access?.writable(branch) == true && library == .files }
+    private var writableBranch: Bool { !isPast && access?.writable(branch) == true }
+    var canUpload: Bool { writableBranch && library == .files }
     var canSyncFolder: Bool { canSync(folder) }
 
     func canSync(_ path: String) -> Bool {
-        guard connected, canUpload, !locked, drive?.disconnecting != true else { return false }
+        library == .files && canSyncInBackground(path)
+    }
+
+    // The selected library controls new setups, never the grant on a bound copy.
+    private func canSyncInBackground(_ path: String) -> Bool {
+        guard connected, writableBranch, !locked, !driveClosing else { return false }
         if let scope = access?.subtree, !scope.isEmpty {
             return path.utf8.elementsEqual(scope.utf8) || path.utf8.starts(with: (scope + "/").utf8)
         }
@@ -165,10 +188,18 @@ final class Workspace: ObservableObject {
         return localMode ? "local" : api?.origin.url.absoluteString
     }
 
+    var resumePending: Bool {
+        guard let copy = offline, copy.resume, !copy.status.paused, ![.ready, .stopping].contains(copy.status.phase),
+              let identity = workingIdentity else { return false }
+        return SavedWorkingFolder.read(identity)?.key != copy.status.key
+    }
+
     private func resumeWorkingFolder() async {
-        guard pendingLink.isEmpty, sheet == nil, error == nil, offline == nil,
+        guard pendingLink.isEmpty, error == nil, offline == nil,
               let identity = workingIdentity, let choice = SavedWorkingFolder.read(identity),
-              let tree, choice.branch == branch, canSync(choice.subtree) else { return }
+              let tree, choice.branch == branch, canSyncInBackground(choice.subtree) else { return }
+        if sheet == .endpoint { deferredResume = true; return }
+        guard sheet == nil else { return }
         let selection = OfflineSelection(branch: branch, subtree: choice.subtree, commit: tree.commit,
                                          fileLimit: choice.fileLimit)
         await startOffline(selection, resume: true, resumeKey: choice.key)
@@ -405,7 +436,9 @@ final class Workspace: ObservableObject {
             guard await ejectDrive() else { throw CancellationError() }
         }
         if let copy = offline, copy.selection.branch != ref {
+            let pending = resumePending
             guard await finishOffline() else { throw CancellationError() }
+            if pending { notify("The first sync hadn’t finished. Choose Work locally again when you return.") }
         }
         tree = snapshot
         branches = listed
@@ -536,11 +569,29 @@ final class Workspace: ObservableObject {
         catch { report(error) }
     }
 
+    func matchesSetup(_ selection: OfflineSelection) -> Bool {
+        canSync(selection.subtree) && branch == selection.branch && tree?.commit == selection.commit &&
+            folder.utf8.elementsEqual(selection.subtree.utf8)
+    }
+
+    func beginFolderSettings() {
+        // A delayed first sync must leave the settings editor open.
+        sheetID = UUID()
+    }
+
+    @discardableResult
+    func closeFolderSheet(_ id: UUID) -> Bool {
+        guard sheet == .offline, sheetID == id else { return false }
+        sheet = nil
+        return true
+    }
+
     func startOffline(_ selection: OfflineSelection, resume: Bool = false, resumeKey: String? = nil,
                       approvedDeletes: String? = nil, showInFinder: Bool = false) async {
-        guard canSync(selection.subtree), let api, let identity = workingIdentity, copier == nil, offline == nil,
-              branch == selection.branch, tree?.commit == selection.commit,
-              resumeKey != nil || folder.utf8.elementsEqual(selection.subtree.utf8) else {
+        let presentation = sheetID
+        guard canSyncInBackground(selection.subtree), let api, let identity = workingIdentity,
+              copier == nil, offline == nil, branch == selection.branch, tree?.commit == selection.commit,
+              resumeKey != nil || matchesSetup(selection) else {
             error = "Open the current writable folder and review its latest version before syncing."
             return
         }
@@ -552,6 +603,7 @@ final class Workspace: ObservableObject {
                                                       resumeKey: resumeKey, approvedDeletes: approvedDeletes)
             if resumeKey == nil { SavedWorkingFolder.clear(identity) }
             copier = helper
+            setupFolder = nil
             offline = OfflineCopy(selection: selection, status: first, resume: resume)
             copyMonitor = Task { [weak self, weak helper] in
                 guard let helper else { return }
@@ -565,6 +617,12 @@ final class Workspace: ObservableObject {
                     if state.conflicts > (self.offline?.status.conflicts ?? 0) {
                         self.notify("Check the conflict copies in your local folder.")
                     }
+                    // Disconnect can stop the monitor immediately after the paused state
+                    // is published. Revoke auto-resume first, without losing the review choice.
+                    if state.paused {
+                        SavedWorkingFolder.clear(identity)
+                        if state.phase != .review { self.offline?.resume = false }
+                    }
                     if self.offline?.status.phase != .stopping { self.offline?.status = state }
                     if state.phase == .ready && self.offline?.status.phase != .stopping {
                         if opening {
@@ -574,10 +632,7 @@ final class Workspace: ObservableObject {
                                                    subtree: selection.subtree, fileLimit: selection.fileLimit)
                                     .save(identity)
                             }
-                            if showInFinder && self.sheet == .offline {
-                                self.sheet = nil
-                                self.revealOffline()
-                            }
+                            if showInFinder && self.closeFolderSheet(presentation) { self.revealOffline() }
                         }
                         if self.folderWatch == nil {
                             self.folderWatch = WorkingFolderWatch(directory: state.directory, helper: helper)
@@ -589,15 +644,11 @@ final class Workspace: ObservableObject {
                 if self.offline?.status.phase == .stopping {
                     self.offline = nil
                 } else if self.offline?.status.paused != true {
-                    self.offline?.status.phase = .blocked
-                }
-                if self.offline?.status.paused == true {
                     SavedWorkingFolder.clear(identity)
-                    if self.offline?.status.phase == .review {
-                        if self.sheet == nil { self.sheet = .offline }
-                    } else {
-                        self.offline?.resume = false
-                    }
+                    self.offline?.resume = false
+                    self.offline?.status.phase = .blocked
+                } else if self.offline?.status.phase == .review && self.sheet == nil && self.sheetID == presentation {
+                    self.sheet = .offline
                 }
                 self.folderWatch = nil
                 self.copier = nil
@@ -605,7 +656,7 @@ final class Workspace: ObservableObject {
             }
         } catch {
             helper.stop()
-            sheet = nil
+            closeFolderSheet(presentation)
             if resumeKey != nil {
                 SavedWorkingFolder.clear(identity)
                 self.error = "Folder sync stayed paused. Check the original folder and workspace access, then choose Work locally again."
@@ -613,28 +664,45 @@ final class Workspace: ObservableObject {
         }
     }
 
+    enum FolderChange {
+        case settings(limit: Int64, resume: Bool)
+        case confirmDeletions
+    }
+
     // Refresh before selecting the folder. A browser refresh can otherwise
     // fall back to the root when a peer renames the selected directory.
-    func reviewWorkingFolder(_ copy: OfflineCopy, confirm: Bool = false) async {
+    func reviewWorkingFolder(_ copy: OfflineCopy, _ change: FolderChange) async {
         let original = copy.selection
+        let presentation = sheetID
         guard sheet == .offline, !locked, !isPast, branch == original.branch,
-              offline?.status.key == copy.status.key, offline?.selection == original,
+              let current = offline, current.status.key == copy.status.key, current.selection == original,
               let api, let identity = workingIdentity else { return }
-        if confirm {
+        let limit: Int64, resume: Bool, approval: String?
+        // A first run can pause before it has a binding. Existing copies and all
+        // deletion approvals must reopen the exact bound directory.
+        let bound = current.status.phase == .ready || SavedWorkingFolder.read(identity)?.key == current.status.key
+        switch change {
+        case let .settings(value, enabled):
+            guard ![.moved, .review, .stopping].contains(current.status.phase) else { return }
+            (limit, resume, approval) = (value, enabled, nil)
+        case .confirmDeletions:
             guard copy.status.phase == .review, let review = copy.status.reviewKey, validID(review),
-                  offline?.status.reviewKey == review, offline?.status.phase == .review else { return }
+                  current.status.reviewKey == review, current.status.phase == .review else { return }
+            (limit, resume, approval) = (original.fileLimit, copy.resume, review)
         }
-        guard await pauseOffline(), sheet == .offline else { return }
         busy = "Checking the original folder…"
         defer { busy = nil }
+        // Only an explicit Apply or deletion confirmation reaches this point.
+        SavedWorkingFolder.clear(identity)
+        guard await finishOffline(), sheetID == presentation else { return }
         do {
             try await load(api, ref: original.branch, newBranch: nil, keepFolder: true)
         } catch {
-            if sheet == .offline { sheet = nil }
+            closeFolderSheet(presentation)
             report(error)
             return
         }
-        guard sheet == .offline, identity == workingIdentity, branch == original.branch else { return }
+        guard sheetID == presentation, identity == workingIdentity, branch == original.branch else { return }
         let path = original.subtree
         busy = nil
         guard let tree, path.isEmpty || tree.entries.contains(where: {
@@ -650,21 +718,21 @@ final class Workspace: ObservableObject {
             error = "You no longer have write access to the original folder. Sync is paused."
             return
         }
-        if confirm {
-            let current = OfflineSelection(branch: branch, subtree: path, commit: tree.commit,
-                                           fileLimit: original.fileLimit)
-            await startOffline(current, resume: copy.resume, resumeKey: copy.status.key,
-                               approvedDeletes: copy.status.reviewKey)
-        }
+        let selection = OfflineSelection(branch: branch, subtree: path, commit: tree.commit, fileLimit: limit)
+        await startOffline(selection, resume: resume, resumeKey: bound || approval != nil ? copy.status.key : nil,
+                           approvedDeletes: approval)
     }
 
     @discardableResult
     func pauseOffline() async -> Bool {
-        guard !locked else { return false }
+        guard !locked, offline != nil else { return false }
+        let presentation = sheetID
         if let identity = workingIdentity { SavedWorkingFolder.clear(identity) }
         busy = "Pausing folder sync…"
         defer { busy = nil }
-        return await finishOffline()
+        guard await finishOffline() else { return false }
+        closeFolderSheet(presentation)
+        return true
     }
 
     private func finishOffline() async -> Bool {

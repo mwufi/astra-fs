@@ -72,6 +72,13 @@ extension Workspace {
 }
 
 extension OfflineFolderForm {
+    @MainActor fileprivate init(editing model: Workspace) {
+        self.init(model: model)
+        _editing = State(initialValue: model.offline)
+        _limit = State(initialValue: model.offline!.selection.fileLimit)
+        _resume = State(initialValue: model.offline!.resume)
+    }
+
     @MainActor fileprivate init(sample model: Workspace, limit: Int64) {
         self.init(model: model)
         _limit = State(initialValue: limit)
@@ -150,6 +157,7 @@ struct DesktopPresentationChecks {
             try render(VStack(alignment: .leading) { WorkingFolderMenu(model: model) }
                 .padding(16).frame(width: 300), name)
         }
+        model.sheet = .offline
         for (limit, deferred) in [(Int64(1 << 30), 1), (0, 0)] {
             let selection = OfflineSelection(branch: model.branch, subtree: "", commit: pin, fileLimit: limit)
             let plan = selection.estimate(model.tree!)
@@ -157,6 +165,21 @@ struct DesktopPresentationChecks {
             precondition(plan.bytes == (deferred == 1 ? 50_629_228 : 2_200_922_569))
             try render(OfflineFolderForm(sample: model, limit: limit), limit == 0 ? "sync-unlimited" : "sync-1gib")
         }
+
+        let earlier = model.sheetID
+        model.sheet = nil
+        model.navigate(folderName)
+        model.sheet = .offline
+        let target = model.setupFolder!
+        precondition(!model.closeFolderSheet(earlier) && model.sheet == .offline)
+        precondition(model.matchesSetup(target))
+        model.advanceBranch()
+        precondition(model.setupFolder == target && !model.matchesSetup(target))
+        try render(OfflineFolderForm(model: model), "sync-stale-setup")
+        let invalidated = model.sheetID
+        model.sheet = .endpoint
+        precondition(!model.closeFolderSheet(invalidated) && model.sheet == .endpoint)
+        model.sheet = nil
 
         model.simulateAgent(nil)
         precondition(!model.canUpload && !model.canSyncFolder)
@@ -166,20 +189,40 @@ struct DesktopPresentationChecks {
         model.simulateAgent(model.branch, scope: folderName)
         precondition(!model.canSyncFolder && !model.canSync(folderName + "-old"))
         precondition(model.canSync(folderName) && model.canSync(folderName + "/child"))
+        model.sheet = .offline
+        precondition(model.setupFolder == nil)
         try render(OfflineFolderForm(model: model), "sync-outside-scope")
+        model.sheet = nil
         model.navigate(folderName)
         precondition(model.canSyncFolder)
+        model.sheet = .offline
         try render(OfflineFolderForm(model: model), "sync-in-scope")
+        model.sheet = nil
 
         model.navigate()
         model.simulateAgent(model.branch)
+        model.simulateSync(.starting)
+        precondition(model.resumePending)
+        try render(OfflineFolderForm(model: model), "sync-pending")
         model.simulateSync(.ready)
         try menu("sync-menu-active")
         let identity = model.api!.origin.url.absoluteString
         SavedWorkingFolder(key: pin, branch: model.branch, subtree: "", fileLimit: 32 << 20).save(identity)
-        precondition(SavedWorkingFolder.read(identity)?.key == pin)
+        precondition(SavedWorkingFolder.read(identity)?.key == pin && !model.resumePending)
+        let active = model.offline!
+        model.navigate(folderName)
+        model.sheet = .offline
+        precondition(model.setupFolder == nil)
+        let opening = model.sheetID
+        model.beginFolderSettings()
+        precondition(!model.closeFolderSheet(opening) && model.sheet == .offline)
+        try render(OfflineFolderForm(editing: model), "sync-settings")
+        model.sheet = nil
+        precondition(model.offline == active && SavedWorkingFolder.read(identity)?.key == pin)
+        model.sheet = .offline
         let paused = await model.pauseOffline()
         precondition(paused && SavedWorkingFolder.read(identity) == nil && model.offline == nil)
+        precondition(model.sheet == nil && model.setupFolder == nil)
 
         // A paused working copy can belong to an older revision than the browser.
         model.advanceBranch()
@@ -324,7 +367,9 @@ struct DesktopPresentationChecks {
         var reopened = 0
         delegate.showWorkspace = { reopened += 1 }
         precondition(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        model.sheet = .offline
         try render(OfflineFolderForm(model: model), "work-locally")
+        model.sheet = nil
         model.simulateSync(.ready)
         precondition(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
         precondition(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))

@@ -110,13 +110,14 @@ struct OfflineFolderForm: View {
     @ObservedObject var model: Workspace
     @State private var limit: Int64 = 32 << 20
     @State private var resume = true
-
+    @State private var editing: OfflineCopy?
     @State private var confirmRemoval = false
 
     private func settings(_ copy: OfflineCopy) {
+        model.beginFolderSettings()
         limit = copy.selection.fileLimit
         resume = copy.resume
-        Task { await model.reviewWorkingFolder(copy) }
+        editing = copy
     }
 
     @ViewBuilder
@@ -134,6 +135,7 @@ struct OfflineFolderForm: View {
     }
 
     var body: some View {
+        let presentation = model.sheetID
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Label(model.offline == nil ? "Work locally" : "Folder sync", systemImage: "folder")
@@ -143,7 +145,7 @@ struct OfflineFolderForm: View {
                     .font(.title2).foregroundStyle(.secondary).buttonStyle(.plain)
                     .keyboardShortcut(.cancelAction).accessibilityLabel("Close")
             }
-            if let copy = model.offline {
+            if let copy = model.offline, editing == nil || [.review, .moved].contains(copy.status.phase) {
                 Text(copy.selection.location).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 8) {
                     Label(copy.status.title, systemImage: copy.status.icon)
@@ -169,10 +171,15 @@ struct OfflineFolderForm: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                 if !copy.status.paused {
-                    Text(copy.resume
-                         ? "Sync continues when the window closes and resumes when you reopen this workspace. Pausing keeps your files on this Mac."
-                         : "Sync continues when the window closes. Pausing or quitting keeps your files on this Mac.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Group {
+                        if model.resumePending {
+                            Text("The resume setting will be saved when the first sync finishes. Keep this workspace and branch open until then.")
+                        } else if copy.resume {
+                            Text("Sync continues when the window closes and resumes when you reopen this workspace. Pausing keeps your files on this Mac.")
+                        } else {
+                            Text("Sync continues when the window closes. Pausing or quitting keeps your files on this Mac.")
+                        }
+                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     if copy.status.phase == .review {
@@ -180,13 +187,17 @@ struct OfflineFolderForm: View {
                             .disabled(model.locked || copy.status.reviewKey == nil)
                             .confirmationDialog("Apply deletions and resume sync?", isPresented: $confirmRemoval) {
                                 Button("Apply and resume", role: .destructive) {
-                                    Task { await model.reviewWorkingFolder(copy, confirm: true) }
+                                    Task {
+                                        guard model.sheetID == presentation else { return }
+                                        editing = nil
+                                        await model.reviewWorkingFolder(copy, .confirmDeletions)
+                                    }
                                 }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
                                 Text("This removes \(copy.status.deletesHere ?? 0) items on this Mac and \(copy.status.deletesThere ?? 0) in the workspace. If the list changes, Astra FS will ask again.")
                             }
-                    } else if copy.status.phase != .moved {
+                    } else if ![.moved, .stopping].contains(copy.status.phase) {
                         Button(copy.status.paused ? "Review settings…" : "Change settings…") { settings(copy) }
                             .buttonStyle(.link).disabled(model.locked)
                     }
@@ -199,7 +210,7 @@ struct OfflineFolderForm: View {
                 Divider()
                 HStack {
                     Button(copy.status.paused ? "Stop sync" : "Pause sync") {
-                        Task { if await model.pauseOffline() { model.sheet = nil } }
+                        Task { if model.sheetID == presentation { await model.pauseOffline() } }
                     }.disabled(model.locked)
                     Spacer()
                     Button("Pin in Finder…") { model.sheet = nil; model.revealOffline(pin: true) }
@@ -207,37 +218,59 @@ struct OfflineFolderForm: View {
                     Button("Open local folder") { model.sheet = nil; model.revealOffline() }
                         .keyboardShortcut(.defaultAction)
                 }
-            } else if let tree = model.tree, model.canSyncFolder || model.busy != nil {
-                let selection = OfflineSelection(branch: model.branch, subtree: model.folder,
-                                                 commit: tree.commit, fileLimit: limit)
+            } else if let tree = model.tree, let target = editing?.selection ?? model.setupFolder {
+                let selection = OfflineSelection(branch: target.branch, subtree: target.subtree,
+                                                 commit: target.commit, fileLimit: limit)
                 let plan = selection.estimate(tree)
                 Text((model.r2?.display ?? model.title) + " / " + selection.location)
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Text("Edit in Finder, even offline. While this workspace is open, edits and deletions sync both ways in the background.")
-                    .fixedSize(horizontal: false, vertical: true)
+                if editing == nil && !model.locked && !model.matchesSetup(selection) {
+                    Text("The folder or branch changed. Close this window and review the folder again.")
+                        .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Edit in Finder, even offline. While this workspace is open, edits and deletions sync both ways in the background.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("Download limit", selection: $limit) {
                         Text("32 MiB each").tag(Int64(32 << 20))
                         Text("256 MiB each").tag(Int64(256 << 20))
                         Text("1 GiB each").tag(Int64(1 << 30))
                         Text("No size limit").tag(Int64(0))
-                    }
+                    }.disabled(model.locked)
                     HStack {
-                        Label("Up to \(plan.files) files · \(fileBytes(plan.bytes))", systemImage: "internaldrive")
+                        Label("Up to \(plan.files) \(plan.files == 1 ? "file" : "files") · \(fileBytes(plan.bytes))",
+                              systemImage: "internaldrive")
                         Spacer()
                         if plan.deferred > 0 { Text("\(plan.deferred) over limit") }
                     }.font(.callout.weight(.medium)).monospacedDigit()
                     Text("The limit applies to downloads. Open larger files on the Finder drive. Hidden files and protected names are excluded.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-                Toggle("Resume sync when I reopen this workspace", isOn: $resume)
+                Toggle("Resume sync when I reopen this workspace", isOn: $resume).disabled(model.locked)
                 HStack {
                     Button("Cancel") { model.sheet = nil }
                     Spacer()
-                    Button("Sync and open in Finder") {
-                        Task { await model.startOffline(selection, resume: resume, showInFinder: true) }
-                    }.keyboardShortcut(.defaultAction)
+                    if let editing {
+                        Button(editing.status.paused ? "Resume sync" : "Apply settings") {
+                            Task {
+                                guard model.sheetID == presentation else { return }
+                                await model.reviewWorkingFolder(editing, .settings(limit: limit, resume: resume))
+                                self.editing = nil
+                            }
+                        }.keyboardShortcut(.defaultAction)
+                            .disabled(!editing.status.paused && limit == editing.selection.fileLimit && resume == editing.resume)
+                    } else {
+                        Button("Sync and open in Finder") {
+                            Task {
+                                guard model.sheetID == presentation else { return }
+                                await model.startOffline(selection, resume: resume, showInFinder: true)
+                            }
+                        }.keyboardShortcut(.defaultAction).disabled(!model.matchesSetup(selection))
+                    }
                 }.disabled(model.locked)
+            } else if let busy = model.busy {
+                ProgressView(busy).controlSize(.small)
             } else {
                 Text("In All files, open a folder on a writable branch. If your agent has a limited write grant, choose a folder inside that grant.")
                     .fixedSize(horizontal: false, vertical: true)

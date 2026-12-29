@@ -33,7 +33,7 @@ struct AstraDesktopApp: App {
                     .keyboardShortcut("s").disabled(model.selected?.isFile != true || model.locked)
                 Divider()
                 Button("Refresh Branch") { Task { await model.changeBranch() } }
-                    .keyboardShortcut("r").disabled(!model.connected || model.locked)
+                    .keyboardShortcut("r").disabled(!model.connected || model.locked || model.sheet != nil)
                 Button("Version History") { Task { await model.history() } }
                     .keyboardShortcut("h", modifiers: [.command, .shift]).disabled(!model.connected || model.locked)
                 if Companion.workspace != nil {
@@ -104,8 +104,8 @@ private struct WorkingFolderMenu: View {
             if !copy.status.paused {
                 Button("Pause Sync") {
                     showApp()
-                    Task { await model.pauseOffline() }
-                }.disabled(model.locked)
+                    Task { if model.sheet == nil { await model.pauseOffline() } }
+                }.disabled(model.locked || model.sheet != nil)
             }
             Divider()
         }
