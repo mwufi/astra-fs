@@ -19,11 +19,20 @@ python3 tests/test_astra_gateway.py
 python3 -IB tests/test_patch_edges.py
 python3 -IB tests/test_patch_native.py
 python3 -IB tests/test_patch_ranges.py
+python3 -IB tests/test_native_package_links.py
+python3 -IB tests/test_explicit_mtime.py
+python3 -IB tests/test_verify_folder.py
+python3 -IB tests/test_astra_folder.py
+bash tests/import_folder.sh 250
+python3 -IB store/test_s3_bridge.py
 python3 tests/test_astra_storage_check.py
 python3 tests/test_astra_cli.py
 python3 -IB tests/test_astra_sync.py
 python3 -IB tests/test_astra_live.py
 python3 -IB tests/test_astra_mount.py
+python3 -IB tests/test_linux_handles.py
+python3 -IB mac/Drive/test_drive_journal.py
+python3 -IB tests/fs_conformance/nfs_links.py --bin "$DRIFT_BIN"
 # Journal recovery and concurrent editors use the same engine on Linux and Mac.
 python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_eject_recovery.py
