@@ -174,7 +174,7 @@ class Drive:
 
 
 @contextlib.contextmanager
-def pair(path):
+def pair(path, *, binary=None):
     with tempfile.TemporaryDirectory(prefix="astra-oracle-") as scratch:
         oracle = Native(Path(scratch))
         if path is not None:
@@ -183,10 +183,10 @@ def pair(path):
             return
 
         # Reuse the repository's loopback fixture, including temporary test
-        # credentials and the Python reference store.
+        # credentials and the reference store or a trusted native executable.
         from drive_contention import service
 
         with tempfile.TemporaryDirectory(prefix="astra-drive-") as tmp:
             home = Path(tmp).resolve()
-            with service(home, [], None) as url, contextlib.closing(Drive(home, url)) as drive:
+            with service(home, [], binary) as url, contextlib.closing(Drive(home, url)) as drive:
                 yield oracle, drive

@@ -85,9 +85,12 @@ def held_publication(drive, point, action):
             check(select.select([client.stdout], [], [], 30)[0], "descriptor test timed out")
             check(client.stdout.readline() == "held\n", "client failed before publication")
             fs = drive.fs
-            for _ in range(fs.status()["pending"]):
+            status = fs.status()
+            check(status["retained"] == 1, "missing local kernel rename")
+            for _ in range(status["pending"] - status["retained"]):
                 check(fs.synchronize(force=True), "pending edit did not publish")
-            drive.check_queue(0)
+            check(not fs.synchronize(force=True), "published a retained inode")
+            drive.check_queue(1)
             held = fs.api.tree("main")
             current = io.BytesIO()
             fs.api.read(held["commit"], "document", current, len(NEW))
@@ -106,8 +109,8 @@ def held_publication(drive, point, action):
                     client.wait(timeout=5)
 
 
-def run(action):
-    with pair(None) as (oracle, drive):
+def run(action, binary):
+    with pair(None, binary=binary) as (oracle, drive):
         for fs in (oracle, drive):
             put(fs, "document", ORIGINAL)
             if action == "open-replace":
@@ -120,27 +123,31 @@ def run(action):
         check(snapshot(drive) == snapshot(oracle), "different cold tree after last close")
         check([e["path"] for e in drive.fs.api.tree("main")["entries"]] == ["document"],
               "unexpected entry published after close")
-        # A clean head does not prove that earlier commits were private. Report
-        # both observations without requiring future servers to expose orphans.
-        temporary = [e for e in held["entries"] if e["path"].startswith(".nfs")]
-        edits_in_history = False
-        for entry in temporary:
-            if entry["size"] == 4:
-                body = io.BytesIO()
-                drive.fs.api.read(held["commit"], entry["path"], body, 4)
-                edits_in_history |= body.getvalue() == b"past"
+        # Check all revisions, including the rename before the retained write.
+        check(drive.fs.status()["retained"] == 0, "retained inode leaked after close")
+        check([e["path"] for e in held["entries"]] == ["document"], "published a kernel rename")
+        history = drive.fs.api.json("log?ref=main&limit=64")["commits"]
+        check(not history[-1]["parents"], "history check did not reach the initial commit")
+        for commit in history:
+            for row in drive.fs.api.tree(commit["id"])["entries"]:
+                check(row["path"] in ("document", "draft"), "temporary name entered history")
+                check(row["size"] in (len(ORIGINAL), len(NEW)), "retained bytes entered history")
+                data = io.BytesIO()
+                drive.fs.api.read(commit["id"], row["path"], data, row["size"])
+                check(data.getvalue() in (ORIGINAL, NEW), "unexpected historical content")
         print(json.dumps({
-            "case": action, "status": "PASS", "published_nfs_names_while_open": len(temporary),
-            "published_nfs_names_after_close": 0, "retained_edit_in_history": edits_in_history,
+            "case": action, "status": "PASS", "checked_commits": len(history),
+            "published_nfs_names": 0, "retained_edit_in_history": False,
         }), flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mount", action="store_true", required=True)
+    parser.add_argument("--bin", type=Path, help="trusted native Blood executable")
     args = parser.parse_args()
     if sys.platform != "darwin" or os.geteuid() == 0:
         parser.error("requires a regular macOS user account")
     os.umask(0o077)
     for name in ("open-unlink", "open-replace"):
-        run(name)
+        run(name, args.bin.resolve(strict=True) if args.bin else None)

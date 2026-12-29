@@ -34,7 +34,7 @@ The runner creates and cleans up a unique child per case. It never mounts or unm
 
 ## Test matrix
 
-On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The truncate and path-validation fixes brought the direct run to 9 passes and 5 gaps. Source `aee3cce` passed the symlink probe for **10 passes and 4 gaps**. All 14 cases passed against an ordinary native temporary directory. The direct and native targets also completed 1,000 randomized steps with seed `88071`. The direct and native controls used no Finder volume. The separate kernel regression below uses isolated scratch mounts.
+On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The truncate and path-validation fixes brought the direct run to 9 passes and 5 gaps. Source `aee3cce` passed the symlink probe. With explicit mtime support on `66a4b10`, the direct run reached **11 passes and 3 gaps**. All 14 cases passed against an ordinary native temporary directory. The direct and native targets also completed 1,000 randomized steps with seed `88071`. The direct and native controls used no Finder volume. The separate kernel regression below uses isolated scratch mounts.
 
 | Case | Required observation | Direct result |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The trunc
 | `open-move` | Read, edit, truncate and fsync the original handle after rename. The moved file reflects the changes. | PASS |
 | `open-replace`, `open-unlink` | A retained descriptor continues to access the old bytes. Writes through it leave the replacement or recreated name alone. | GAP × 2. The retained inode returns `ESTALE` on read. |
 | `negative-truncate` | Reject negative lengths on pending and published files with `EINVAL`. Preserve the original bytes and reserve `EFBIG` for lengths above the configured upload limit. | PASS |
-| `mtime` | Preserve an explicit modification time across fsync and reopen. | GAP. The clean file reverts to the publication time. |
+| `mtime` | Preserve an explicit modification time across fsync and reopen. | PASS |
 | `hardlink` | Share an inode and edits, decrement link count on unlink, and keep recreated names independent. | GAP. NFSv3 LINK returns 10004. |
 | `symlink` | Read the relative target, write through it, observe a dangling link after deletion and follow the recreated name. | PASS on `aee3cce` for NFSv3 creation, lookup, readlink and removal. Path mode exercises the full application sequence. |
 | `normalized-name` | Validate component and descendant byte limits before accepting a create or rename. Preserve existing work across rejection, reopen and publication. | PASS against the drive's source and NFC byte limits. |
@@ -73,21 +73,37 @@ A direct `fsync` protects a local journal edit. Publication drains a bounded que
 
 ## Retained descriptors on macOS
 
-Run this [kernel regression](../tests/fs_conformance/kernel_handles.py) as a regular macOS user. The explicit flag enables two temporary, writable, non-browsable NFS volumes in sequence. Each uses a private socket and its own disposable loopback store. The test never touches Finder Favorites or an existing workspace. It uses normal eject, verifies detachment and removes the empty mountpoint without recursive cleanup.
+On Darwin 27.3.0 the NFSv3 client kept the original descriptor working through both open-unlink with recreation and open-replace. The kernel looked up a missing name such as `.nfs.20051025.fee3`, renamed the open regular file into that slot in the same directory and sent REMOVE on last close. Direct inode tests bypass this kernel behavior and still report `ESTALE`.
+
+On `71baa86` and `aee3cce` each kernel case published one temporary name while open. The final head was clean, yet an earlier revision still contained the four bytes written after unlink or replacement. These tests force publication while the descriptor is open. They do not measure how often this timing occurs in ordinary use. Existing history remains unchanged.
+
+Run the [in-process RPC tests](../tests/fs_conformance/nfs_retained.py) without mounting anything. They cover sparse edits without a download, durable local writes, failed deletion, name reuse, peer conflicts, ancestor moves and recovery after abrupt process exit.
+
+```sh
+python3 -IB tests/fs_conformance/nfs_retained.py
+DRIFT_BIN="$PWD/drift" python3 -IB tests/fs_conformance/nfs_retained.py
+```
+
+Run the [kernel regression](../tests/fs_conformance/kernel_handles.py) as a regular macOS user. The explicit flag enables two temporary, writable, non-browsable NFS volumes in sequence. Each uses a private socket and its own disposable loopback store. The test never touches Finder Favorites or an existing workspace. It uses normal eject, verifies detachment and removes the empty mountpoint without recursive cleanup.
 
 ```sh
 python3 -IB tests/fs_conformance/kernel_handles.py --mount
+python3 -IB tests/fs_conformance/kernel_handles.py --mount --bin ./drift
 ```
 
-The direct inode probes above return `ESTALE` when the server removes a name or replaces its target. On Darwin 27.3.0, the kernel NFSv3 client first renames an open file to a temporary `.nfs.*` name. It removes that name on last close. Both open-unlink with recreation and open-replace passed on a Mac using source `71baa86` and again on `aee3cce`. No additional server-side inode retention is needed for these two application paths.
+A separate client process holds the original descriptor through a read, positional write, truncate, fsync and forced publication. The test checks the replacement while the old descriptor is live, then closes it and compares a fresh journal with the native control. It also checks the paths and bytes of every file in every revision back to the initial commit. With retention enabled, both the reference and native Blood gateways passed. The 7 open-unlink revisions and 9 open-replace revisions per run contained **zero temporary names and zero retained writes**.
 
-A separate client process holds the original descriptor through a read, positional write, truncate, fsync and a forced publication. The test compares the old descriptor and current name, checks the published replacement, then closes the descriptor and verifies the final tree from a fresh journal. Any failed descriptor check, failed cleanup or unexpected final entry fails the run.
+### Scope and recovery
 
-**The old descriptor's writes can enter history.** Both runs published one temporary name while the descriptor was open and zero at the final head. After close the test could still read the four edited bytes from the intermediate commit. The JSON field `retained_edit_in_history` reports that observation separately from the POSIX result. Unlink and replacement do not guarantee that subsequent writes through retained descriptors stay private. The test publishes deliberately while the descriptor is open. It does not measure the prevalence of this timing in normal use.
+NFSv3 sends no explicit indication of intent. The adapter recognizes a same-directory rename of a regular file into a vacant name matching `\.nfs\.[0-9a-f]{8}\.[0-9a-f]{4,5}` following one of the 64 most recent matching negative lookups. Ordinary creates, unprobed renames and other `.nfs` names still publish. A user reproducing the exact sequence can also trigger retention. Clients with a different naming convention or probe sequence can still publish their temporary names.
+
+The drive conditionally deletes the original published path and keeps the immutable source reference and dirty extents locally. An auxiliary SQLite table associates retention with the edit key in the same transaction as the local name change. The drive limits retained edits and outstanding kernel removal guards to 8,192 each. The `pending` count includes `retained` edits. Forced sync still publishes other work. Last close removes the matching local edit without a remote commit. A stale REMOVE cannot delete a peer's replacement.
+
+If the process exits before REMOVE, reopen the same workspace with the updated drive and show hidden files. Inspect the temporary file or its conflict copy. Rename it to an ordinary name to publish it, or delete it if no longer needed. Renaming an ancestor keeps the hold in place. Resolve retained files before downgrading the drive because older versions ignore the retention table.
 
 ## Independent NFSv3 symlink gate
 
-Run the [NFS probes](../tests/fs_conformance/nfs_links.py) separately. They use a generated native tree and a disposable local store. No kernel mount is required. The default command uses the reference gateway. The second selects a trusted Linux Blood executable for the gateway's native reads and publications.
+Run the [NFS probes](../tests/fs_conformance/nfs_links.py) separately. They use a generated native tree and a disposable local store. No kernel mount is required. The default command uses the reference gateway. The second selects a trusted native Blood executable for the gateway's reads and publications.
 
 ```sh
 python3 -IB tests/fs_conformance/nfs_links.py
