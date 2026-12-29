@@ -395,8 +395,14 @@ class Faults(unittest.TestCase):
         with self.open() as writer:
             writer.write(1, 1, b"X")
             old = self.wal.read_bytes()
-            self.replace_file(self.wal, old)
+            saved = self.root / "saved"
+            self.wal.rename(saved)
+            self.wal.write_bytes(old)
             self.refused_sync(writer, old)
+        # The initialization marker binds the log inode. Even an exact copy
+        # cannot silently stand in for the original when a client restarts.
+        self.refuse(old)
+        saved.replace(self.wal)
         with self.open(True) as reader:
             self.verify(reader, self.original)
 
