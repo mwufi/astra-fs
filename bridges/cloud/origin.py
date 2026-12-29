@@ -24,7 +24,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
-from bridges.mount import Engine, Snapshot, revision_id
+from bridges.mount import Engine, Snapshot, VerifiedFrames, revision_id
 from reference.driftfs.cache import Corrupt, digest
 from reference.driftfs.layout import FRAME, MAX_PAGE, Packer, check_path, check_target, encode, key
 from reference.driftfs.repo import Repo
@@ -568,6 +568,7 @@ class Origin:
         self.stats = stats
         self.limit = readers
         self._views = OrderedDict()
+        self._frames = VerifiedFrames()
         self._lock = threading.Lock()
         self._publishing = threading.BoundedSemaphore(2)
 
@@ -630,7 +631,7 @@ class Origin:
     def _open_view(self, pin):
         if self.engine:
             try:
-                return Snapshot(self.engine, pin, stats=self.stats)
+                return Snapshot(self.engine, pin, stats=self.stats, frames=self._frames)
             except OSError:
                 # Translate a missing commit to 404 without requiring a
                 # duplicate descriptor GET before every native reader.
@@ -680,6 +681,7 @@ class Origin:
             for future, _ in self._views.values():
                 _close(future.result())
             self._views.clear()
+            self._frames.clear()
 
     def tree(self, ref):
         with self.view(ref) as view:

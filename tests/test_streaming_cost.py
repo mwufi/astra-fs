@@ -154,12 +154,12 @@ class StreamingCost(unittest.TestCase):
             self.assertEqual(reply.status, 200)
             new = json.loads(reply.read())["commit"]
             edited = measure("edited", new, updated, 0, block)
-            self.assertEqual(edited["pack_bytes"], block)
-            # Keep the current cost as a ceiling. The control below joins adjacent
-            # immutable ranges on each side of the edit in the same native reader.
-            self.assertLessEqual(edited["pack_requests"], 5)
+            # Only one original frame was edited. The three other frames
+            # and the entire next response are shared with the prior pin.
+            self.assertEqual(edited["pack_bytes"], FRAME)
+            self.assertLessEqual(edited["pack_requests"], 3)
             following = measure("edited-next", new, updated, block, block)
-            self.assertEqual((following["metadata_requests"], following["pack_requests"]), (0, 1))
+            self.assertFalse(any(following.values()))
             self.assertFalse(any(measure("original", pin, data, 0, block).values()))
             direct = measure("edited-native", new, updated, 0, block, direct=True)
             self.assertEqual(direct["pack_bytes"], block)

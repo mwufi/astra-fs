@@ -43,7 +43,14 @@ class ReuseFrames(unittest.TestCase):
                     "unrelated", "rename", "copy", "repacked_copy", "replace",
                     "edit_outside", "edit_inside",
                 })
-                for steps in report["cases"].values():
+                for name, steps in report["cases"].items():
+                    self.assertEqual(steps["original"]["pack_gets"], 1)
+                    for step in ("shared", "child_shared", "original_again"):
+                        self.assertEqual(steps[step], dict(pack_gets=0, pack_bytes=0))
+                    if name in ("replace", "edit_inside"):
+                        self.assertGreater(steps["child"]["pack_bytes"], 0)
+                    else:
+                        self.assertEqual(steps["child"], dict(pack_gets=0, pack_bytes=0))
                     self.assertEqual(list(steps), [
                         "original", "shared", "child", "child_shared", "original_again",
                     ])

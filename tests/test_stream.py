@@ -132,10 +132,29 @@ class StreamTests(unittest.TestCase):
                     self.assertEqual(view.read("asset", FRAME - 1, 2), b"\x00\x01")
                     fetch.assert_not_called()
                 view.close()
-                self.assertFalse(view._frames)
+                self.assertFalse(view._frames.blocks)
+
+    def test_shared_frames_are_scoped_and_admitted_only_after_all_slices_match(self):
+        data = hashlib.shake_256(b"frame admission").digest(8 * FRAME)
+        self.push(asset=data)
+        cache = mount.VerifiedFrames()
+        view = self.view(frames=cache)
+        with patch.object(view, "_fetch", return_value=data[:FRAME] + bytes(FRAME)):
+            with self.assertRaisesRegex(OSError, "frame does not match"):
+                view.read("asset", 0, 2 * FRAME)
+        self.assertFalse(cache.blocks)
+        self.assertEqual(view.read("asset", 0, FRAME), data[:FRAME])
+        view.close()
+        second = self.view(frames=cache)
+        with patch.object(second, "_fetch", side_effect=AssertionError("unnecessary GET")):
+            self.assertEqual(second.read("asset", 0, FRAME), data[:FRAME])
+        isolated = self.view(frames=mount.VerifiedFrames())
+        with patch.object(isolated, "_fetch", wraps=isolated._fetch) as fetch:
+            self.assertEqual(isolated.read("asset", 0, FRAME), data[:FRAME])
+            fetch.assert_called_once()
 
     def test_frame_budget_eviction_and_short_final_frame(self):
-        data = bytes(MAX) + b"x" * 257
+        data = b"".join(bytes([i]) * FRAME for i in range(8)) + b"x" * 257
         self.push(asset=data)
         view = self.view()
         with (
@@ -148,11 +167,11 @@ class StreamTests(unittest.TestCase):
                 self.assertLess(call.args[2], len(data) // 2)
             self.assertEqual(view.read("asset", 0, 1), b"\x00")
             self.assertEqual(view.read("asset", MAX, FRAME), b"x" * 257)
-            self.assertEqual(len(view._frames), 8)
-            self.assertLessEqual(sum(map(len, view._frames.values())), MAX)
+            self.assertEqual(len(view._frames.blocks), 8)
+            self.assertLessEqual(sum(map(len, view._frames.blocks.values())), MAX)
             fetch.reset_mock()
             self.assertEqual(view.read("asset", 0, 1), b"\x00")
-            self.assertEqual(view.read("asset", FRAME, 1), b"\x00")
+            self.assertEqual(view.read("asset", FRAME, 1), b"\x01")
             fetch.assert_called_once_with("asset", FRAME, FRAME)
 
     def test_dense_pack_reuse_and_sparse_large_asset(self):
@@ -187,7 +206,7 @@ class StreamTests(unittest.TestCase):
         sparse = self.view()
         with self.assertRaises(OSError):
             sparse.read("asset", 0, FRAME + 1)
-        self.assertFalse(sparse._frames)
+        self.assertFalse(sparse._frames.blocks)
         view = self.view(prefetch_packs=True)
         child = view.reader.process
         with self.assertRaises(OSError) as error:

@@ -5,6 +5,7 @@ A failed try-acquire or a completed warm read releases the cold fetch.
 Timeouts only guard against hangs. Both outcomes are valid diagnostic results.
 """
 
+import hashlib
 import itertools
 import json
 import os
@@ -88,7 +89,10 @@ def probe(stage, gate, read, owner, field="lock"):
 
 def snapshot():
     gate = Gate()
-    entries = {p: {"size": len(b), "chunks": [(None, len(b))]} for p, b in DATA.items()}
+    entries = {
+        p: {"size": len(b), "chunks": [(hashlib.sha256(b).hexdigest(), len(b), None, 0, len(b), [])]}
+        for p, b in DATA.items()
+    }
     with patch.object(mount, "_Stream") as stream:
         stream.return_value = Mock(id=PIN, entries=entries, read=gate.fetch)
         with closing(mount.Snapshot(None, PIN)) as view:

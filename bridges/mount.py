@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
@@ -188,6 +189,38 @@ class _Stream:
             raise OSError(errno.EIO, f"Blood reader exited with status {status}")
 
 
+class VerifiedFrames:
+    """One bounded memory cache per workspace. Never cache names or mutable refs."""
+
+    def __init__(self):
+        self.blocks = OrderedDict()
+        self.lock = threading.Lock()
+
+    def get(self, key):
+        with self.lock:
+            data = self.blocks.get(key)
+            if data is not None:
+                self.blocks.move_to_end(key)
+            return data
+
+    def install(self, frames):
+        # A native whole-chunk read can validate the chunk without checking
+        # each constituent frame. Validate all keys before sharing any slice.
+        for (digest, size), data in frames:
+            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+                raise OSError(errno.EIO, "frame does not match the pinned index")
+        with self.lock:
+            for key, data in frames:
+                self.blocks[key] = data
+                self.blocks.move_to_end(key)
+                if len(self.blocks) > MAX_FRAMES:
+                    self.blocks.popitem(last=False)
+
+    def clear(self):
+        with self.lock:
+            self.blocks.clear()
+
+
 class Snapshot:
     def __init__(
         self,
@@ -198,6 +231,7 @@ class Snapshot:
         stats=False,
         legacy_reader=False,
         timeout=120,
+        frames=None,
     ):
         if prefetch_packs and legacy_reader:
             raise ValueError("pack prefetch requires the persistent reader")
@@ -218,14 +252,16 @@ class Snapshot:
         else:
             self.reader = _Stream(engine, revision, *self._options)
             self.id, self.entries = self.reader.id, self.reader.entries
-        self._frames = OrderedDict()
+        self._own_frames = frames is None
+        self._frames = VerifiedFrames() if frames is None else frames
         self._on_frame_hit = getattr(engine, "on_frame_hit", None)
         self._bounds = lru_cache(maxsize=64)(self._chunk_bounds)
 
     def close(self):
         with self._lock:
             self._closed = True
-            self._frames.clear()
+            if self._own_frames:
+                self._frames.clear()
             self._bounds.cache_clear()
             if self.reader is not None:
                 self.reader.close()
@@ -259,6 +295,12 @@ class Snapshot:
             raise OSError(errno.EIO, "short or oversized Blood range read")
         return block
 
+    def _frame_key(self, path, index, pos):
+        chunk = self.entries[path]["chunks"][index]
+        offset = pos - self._bounds(path)[index]
+        digest = chunk[5][offset // FRAME] if chunk[5] else chunk[0]
+        return digest, min(FRAME, chunk[1] - offset)
+
     def _fill(self, path, start, end, chunk_start, chunk_end):
         """Read adjacent missing frames in one bounded, verified native reply."""
         count = min(MAX_READ // FRAME, (end - start + FRAME - 1) // FRAME)
@@ -272,51 +314,56 @@ class Snapshot:
                 if boundary - stop != FRAME:
                     break
                 stop = boundary
-        for pos in range(start + FRAME, stop, FRAME):
-            if (path, pos) in self._frames:
-                stop = pos
-                break
         # Blood switches to whole-chunk I/O at half a chunk. Avoid fetching
         # the entire chunk for each batch when splitting a partial read.
         size = chunk_end - chunk_start
         if size // 2 <= stop - start < size:
             sparse_frames = max(1, (size // 2 - 1) // FRAME)
             stop = min(stop, start + sparse_frames * FRAME)
-        block = self._fetch(path, start, stop - start)
+        bounds = self._bounds(path)
+        keys = []
         for pos in range(start, stop, FRAME):
-            if len(self._frames) == MAX_FRAMES:
-                self._frames.popitem(last=False)
-            # Copy slices so retaining one frame never pins the larger reply.
-            self._frames[path, pos] = block[pos - start : pos - start + FRAME]
+            key = self._frame_key(path, bisect_right(bounds, pos) - 1, pos)
+            if keys and self._frames.get(key) is not None:
+                stop = pos
+                break
+            keys.append(key)
+        block = self._fetch(path, start, stop - start)
+        frames = [(key, block[i * FRAME:(i + 1) * FRAME]) for i, key in enumerate(keys)]
+        self._frames.install(frames)
+        # Keep the requested frame even if another reader evicts it immediately.
+        return frames[0][1]
 
     def read(self, path, offset, length):
         size = self.entries[path]["size"]
         if offset < 0 or length < 0:
             raise OSError(errno.EINVAL, "negative file range")
+        if self._closed:
+            raise OSError(errno.EBADF, "snapshot is closed")
         end = min(size, offset + length)
-        with self._lock:
-            if self._closed:
-                raise OSError(errno.EBADF, "snapshot is closed")
-            if offset >= end:
-                return b""
-            # Verification frames restart at each chunk, including a short final frame.
-            bounds = self._bounds(path)
-            index = bisect_right(bounds, offset) - 1
-            result = bytearray()
-            while offset < end:
-                pos = offset - (offset - bounds[index]) % FRAME
-                key = (path, pos)
-                if key not in self._frames:
-                    self._fill(path, pos, end, bounds[index], bounds[index + 1])
-                elif self._on_frame_hit is not None:
-                    self._on_frame_hit()
-                self._frames.move_to_end(key)
-                frame = self._frames[key]
-                result.extend(frame[offset - pos : end - pos])
-                offset = pos + len(frame)
-                if offset == bounds[index + 1]:
-                    index += 1
-            return bytes(result)
+        # The immutable index and verified cache need no access to the reader pipe.
+        # A warm read can finish while an unrelated range is waiting for storage.
+        bounds = self._bounds(path)
+        index = bisect_right(bounds, offset) - 1
+        result = bytearray()
+        while offset < end:
+            pos = offset - (offset - bounds[index]) % FRAME
+            key = self._frame_key(path, index, pos)
+            frame = self._frames.get(key)
+            if frame is None:
+                with self._lock:
+                    if self._closed:
+                        raise OSError(errno.EBADF, "snapshot is closed")
+                    frame = self._frames.get(key)
+                    if frame is None:
+                        frame = self._fill(path, pos, end, bounds[index], bounds[index + 1])
+            elif self._on_frame_hit is not None:
+                self._on_frame_hit()
+            result.extend(frame[offset - pos:end - pos])
+            offset = pos + len(frame)
+            if offset == bounds[index + 1]:
+                index += 1
+        return bytes(result)
 
 
 def mount(engine, revision, mountpoint, spool=None, **reader_options):
