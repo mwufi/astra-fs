@@ -1,5 +1,15 @@
 # Astra FS verification
 
+## 0.7.3 local working folder
+
+The 0.7.3 Mac app was built from `b4013ba`. The local working folder holds ordinary, complete APFS files and publishes eligible changes in the background. The separate Finder drive reads remote originals by range. A successful local save does not mean another machine has received the edit.
+
+The native Blood and Moto [working-folder runner](TEST-LAB.md#check-the-local-working-folder) passed 219 Python cases and the Swift offscreen presentation check. The signed app passed 47 packaged Mac integration cases covering Finder, NFS, playback, range seeking, folder sync and open file handles. The [stale-head drill](SYNC-RECOVERY.md) passed two native Blood restart cases. These are generated fixtures, not a live R2 or production endurance test.
+
+In [paired warm APFS trials](benchmarks/working-folder.md), listing and statting 512 files took 3.234 ms in the Astra folder and 3.262 ms in a neighboring ordinary folder. Reading 512 small files took 13.461 versus 13.344 ms; a 4 KiB fsync-and-rename save took 0.452 versus 0.460 ms. The differences are within trial variation. A [separate loopback trial](benchmarks/working-folder.md#publishing-a-small-edit-beside-a-render) made a 4 KiB edit peer-readable in 77–81 ms while a 33 MiB render was queued. These numbers describe warm local I/O and a loopback sync case, not WAN, physical cold storage or Premiere performance.
+
+The folder excludes dot and protected paths; visible links stop a sync pass, so an active `node_modules` tree needs the [archive workflow](FINDER.md#keep-an-offline-working-copy). Large originals are deferred by default and remain available through the on-demand drive. This is a review build; [production gates](ROADMAP.md) remain open.
+
 ## 0.7.2 release checks
 
 The [Boat run](benchmarks/boat-three-3c91fcc.json) used `3c91fcc` (build 14), two Linux FUSE guests and a Mac NFS volume. The guests produced identical executables. Each passed 68 native tests and completed 600 randomized filesystem steps. One ran another 10,000 steps. Exactly one concurrent writer advanced the branch. Both peers agreed on the winning, recovered and integrated commits.
