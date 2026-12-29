@@ -4,6 +4,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Retain this object for the lifetime of the player item or image generator.
+/// Launch with --astra-adaptive-scrub to try shorter read-ahead after paused seeks.
 @MainActor
 public final class AstraVideo {
     public let asset: AVURLAsset
@@ -93,7 +94,9 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
     private var waiting: [Read] = []
     private var active: Transfer?
     private var cache: VideoPages
-    private var ahead = VideoReadAhead()
+    private var ahead = VideoReadAhead(
+        adaptiveScrub: ProcessInfo.processInfo.arguments.contains("--astra-adaptive-scrub")
+    )
     private var wake: DispatchTime?
 
     init(source: URL, url: URL, token: String, size: Int64, type: UTType?) {

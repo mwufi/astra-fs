@@ -33,6 +33,7 @@ from scripts import astra, astra_auth
 
 SIZE, CHUNK, PATH = 2 << 30, 16 << 20, "timeline.mov"
 LATE = 111 * CHUNK
+PLAYING = ("play", "pressure")
 
 # Link the actual player LRU and planner. Only the history supplied to missing()
 # differs. Each miss waits for verified v1 bytes before continuing this sample.
@@ -40,7 +41,7 @@ DRIVER = r"""
 import Foundation
 
 var pages = VideoPages(size: Int64(CommandLine.arguments[2])!)
-var ahead = VideoReadAhead()
+var ahead = VideoReadAhead(adaptiveScrub: CommandLine.arguments[1] == "adaptive")
 var usage = rusage()
 func reply(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
@@ -49,7 +50,13 @@ reply("ready")
 while let line = readLine() {
     let arg = line.split(separator: " ").map { Int64($0)! }
     let sample = arg[0]..<(arg[0] + arg[1])
-    if arg[2] == 1 { ahead.seek() }
+    if arg[2] == 1 {
+        if arg.count == 4 {
+            ahead.update(duration: 128, position: Double(arg[0]) / Double(16 << 20),
+                         playing: arg[3] == 1, size: Int64(CommandLine.arguments[2])!, now: 0)
+        }
+        ahead.seek()
+    }
     _ = ahead.observe(sample)
     var result = Data()
     while result.count < sample.count {
@@ -180,13 +187,15 @@ def read(api, pin, start, size):
     return buf.getvalue()
 
 
-def replay(api, pin, store, driver, policy):
+def replay(api, pin, store, driver, policy, observe):
     results = {}
     peak, rss = 0, 0
     with subprocess.Popen([driver, policy, str(SIZE)], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as swift:
         require(swift.stdout.readline() == b"ready\n", "Swift driver failed to start")
         for name, samples in trace():
+            # Supply identical playback observations to both arms only in the opt-in run.
+            state = f" {int(name in PLAYING)}" if observe else ""
             before = store.stats.copy()
             times = []
             calls = transferred = hits = useful = 0
@@ -194,7 +203,7 @@ def replay(api, pin, store, driver, policy):
                 useful += length
                 previous = calls
                 t = time.perf_counter_ns()
-                swift.stdin.write(f"{start} {length} {int(seek)}\n".encode())
+                swift.stdin.write(f"{start} {length} {int(seek)}{state}\n".encode())
                 swift.stdin.flush()
                 while True:
                     action, a, b = swift.stdout.readline().split()
@@ -273,6 +282,8 @@ def main():
     parser.add_argument("--binary", type=Path, default=os.environ.get("DRIFT_BIN", ROOT / "drift"))
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--delay-ms", type=int, default=4, help="synthetic delay per pack GET")
+    parser.add_argument("--adaptive", action="store_true",
+                        help="compare standard read-ahead with --astra-adaptive-scrub on paused seeks")
     args = parser.parse_args()
     if platform.system() != "Darwin" or args.rounds < 1 or args.delay_ms < 0:
         parser.error("requires macOS, positive rounds and nonnegative delay")
@@ -291,15 +302,17 @@ def main():
         packs, rows = fixture()
         store = Synthetic(root / "objects", packs, args.delay_ms)
         base = Repo(store)._finish("main", None, None, rows, "fixture").id
-        runs = {"demand": [], "ahead": []}
+        runs = {"ahead": [], "adaptive": []} if args.adaptive else {"demand": [], "ahead": []}
         for i in range(args.rounds):
             for policy in (reversed(runs) if i % 2 else runs):
                 with gateway(root, store, binary) as api:
-                    runs[policy].append(replay(api, base, store, driver, policy))
+                    runs[policy].append(replay(api, base, store, driver, policy, args.adaptive))
         report = dict(size_bytes=SIZE, rounds=args.rounds, pack_get_delay_ms=args.delay_ms,
                       trace_sha256=hashlib.sha256(json.dumps(list(trace())).encode()).hexdigest(),
                       arch=platform.machine(), macos=platform.mac_ver()[0],
                       edits=edits(root, store, binary, base))
+        if args.adaptive:
+            report["playing_phases"] = PLAYING
         for policy, trials in runs.items():
             summary = trials[0]
             summary["swift_peak_rss_bytes"] = max(t["swift_peak_rss_bytes"] for t in trials)
@@ -311,6 +324,13 @@ def main():
                     else:
                         require(len(set(values)) == 1, f"unstable {policy} {name} {field}")
             report[policy] = summary
+        if args.adaptive:
+            for name, previous in report["ahead"]["phases"].items():
+                current = report["adaptive"]["phases"][name]
+                for field in ("ranges", "range_bytes", "pack_gets", "pack_bytes"):
+                    require(current[field] <= previous[field], f"adaptive {name} increased {field}")
+                if name in ("jumps", "cut_at_four"):
+                    require(current["pack_bytes"] < previous["pack_bytes"], f"no savings on {name}")
         print(json.dumps(report, indent=2))
 
 

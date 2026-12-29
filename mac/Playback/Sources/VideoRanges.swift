@@ -118,9 +118,8 @@ struct VideoPages {
         if let previous = ahead.sequentialEnd, start - previous == pageSize, pages[previous] == nil {
             start = previous
         }
-        let prefetch = ahead.shouldPrefetch(from: start)
         let needed = 1 + (range.upperBound - start - 1) / pageSize
-        let count = min(8, max(needed, prefetch ? 4 : 1))
+        let count = min(8, max(needed, ahead.batchPages(from: start)))
         let limit = start + min(count * pageSize, size - start)
         var end = start + min(pageSize, limit - start)
         while end < limit && pages[end] == nil { end += min(pageSize, limit - end) }
@@ -148,6 +147,8 @@ struct VideoPages {
 /// Give the larger samples a chance to catch up before fetching distant pages.
 /// The deadline also lets unrecognized sample layouts make progress.
 struct VideoReadAhead {
+    private let adaptiveScrub: Bool
+    private var trimNextBurst = false
     private var anchor: Int64?
     private(set) var sequentialEnd: Int64?
     private var adjacent = 0
@@ -159,6 +160,10 @@ struct VideoReadAhead {
     private var lastObservation: TimeInterval = 0
     private var lastMovement: TimeInterval = 0
     private var delayedSince: TimeInterval?
+
+    init(adaptiveScrub: Bool = false) {
+        self.adaptiveScrub = adaptiveScrub
+    }
 
     mutating func update(duration: Double, position: Double, playing: Bool, size: Int64, now: TimeInterval) {
         guard duration.isFinite, duration > 0, position.isFinite else { return }
@@ -175,6 +180,7 @@ struct VideoReadAhead {
         }
         lastObservation = now
         hasPlayed = hasPlayed || playing
+        if playing { trimNextBurst = false }
         self.playing = playing
         self.position = position
         // Allow roughly six seconds at the average bitrate. A fixed distance
@@ -183,6 +189,9 @@ struct VideoReadAhead {
     }
 
     mutating func seek() {
+        // A paused jump often stops before the next sample. Keep unobserved
+        // clients and ordinary playback on the original sequential policy.
+        trimNextBurst = adaptiveScrub && position != nil && !playing
         hasPlayed = playing
         anchor = nil
         lastSmall = nil
@@ -216,9 +225,14 @@ struct VideoReadAhead {
         return true
     }
 
-    mutating func shouldPrefetch(from start: Int64) -> Bool {
+    mutating func batchPages(from start: Int64) -> Int64 {
         adjacent = sequentialEnd == start ? adjacent + 1 : 0
-        return adjacent >= 3
+        guard adjacent >= 3 else { return 1 }
+        // Trim one burst per paused seek. Sustained demand and interleaved
+        // tracks then use full bursts even before play resumes.
+        guard trimNextBurst else { return 4 }
+        trimNextBurst = false
+        return 3
     }
 
     mutating func completed(_ range: Range<Int64>) {

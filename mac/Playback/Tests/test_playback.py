@@ -184,8 +184,10 @@ class PlaybackTests(unittest.TestCase):
         print(f"Decoded {times} in {len(reads)} ranges, {total} of {self.size} bytes")
 
     def test_paused_open_seeks_then_play(self):
-        print(self.run_tool(self.checks, "play").stdout.strip())
-        self.assertLess(sum(b - a + 1 for a, b in self.server.reads), self.size // 2)
+        for flags in ([], ["--astra-adaptive-scrub"]):
+            with self.subTest(flags=flags):
+                print(self.run_tool(self.checks, "play", *flags).stdout.strip())
+                self.assertLess(sum(b - a + 1 for a, b in self.server.reads), self.size // 2)
 
     def test_frame_larger_than_request_limit(self):
         path = self.proof.parent / "large-frames.mp4"

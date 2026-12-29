@@ -106,7 +106,49 @@ struct PlayerChecks {
         precondition(delayed(2.2) && !delayed(3.1))
         ahead.seek()
         precondition(!delayed(2.5))
+        checkScrubbing()
         print("Coverage, quality switches, bounded eviction, stalled playback and paused seeks passed")
+    }
+
+    private static func checkScrubbing() {
+        let size: Int64 = 2 << 30
+        let pages = VideoPages(size: size)
+        let page = pages.pageSize
+        for enabled in [false, true] {
+            var ahead = VideoReadAhead(adaptiveScrub: enabled)
+            func progress(_ position: Double, playing: Bool = false) {
+                ahead.update(duration: 128, position: position, playing: playing, size: size, now: 1)
+            }
+            func fetch(_ index: Int64, count: Int64 = 1) -> Int64 {
+                let demand = (index * page)..<((index + count) * page)
+                let range = pages.missing(demand, ahead: &ahead)
+                precondition(range.lowerBound == demand.lowerBound)
+                ahead.completed(range)
+                return Int64(range.count) / page
+            }
+            func burst(_ first: Int64, expected: Int64) {
+                for i in 0..<3 { precondition(fetch(first + Int64(i)) == 1) }
+                precondition(fetch(first + 3) == expected)
+            }
+
+            ahead.seek() // No player observations, e.g. a thumbnail generator.
+            burst(0, expected: 4)
+            progress(0)
+            burst(100, expected: 4) // Paused startup alone is not a seek.
+            ahead.seek()
+            burst(200, expected: enabled ? 3 : 4)
+            precondition(fetch(ahead.sequentialEnd! / page) == 4) // Still paused, now continuous.
+            precondition(fetch(ahead.sequentialEnd! / page, count: 9) == 8)
+            burst(250, expected: 4) // A new run alone cannot re-arm the smaller burst.
+            progress(10) // Built-in AVPlayerView seeks can skip beginSeek().
+            burst(300, expected: enabled ? 3 : 4)
+            ahead.seek()
+            for i in 0..<3 { precondition(fetch(350 + Int64(i)) == 1) }
+            progress(10, playing: true)
+            precondition(fetch(353) == 4)
+            ahead.seek()
+            burst(400, expected: 4)
+        }
     }
 
     @MainActor
@@ -146,6 +188,7 @@ struct PlayerChecks {
         precondition(item.status == .readyToPlay)
         try await Task.sleep(for: .milliseconds(750))
         let opened = video.bytesReceived
+        video.observe(duration: item.duration.seconds, position: 0, playing: false)
         var earlier: Task<Bool, Never>?
         if supersede {
             earlier = Task {
@@ -156,6 +199,7 @@ struct PlayerChecks {
             precondition(video.bytesReceived - opened == 4096)
         }
         for seconds in supersede ? [14] : [45, 70, 14] {
+            video.beginSeek()
             let target = CMTime(value: Int64(seconds), timescale: 1)
             let done = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
             precondition(done)
@@ -175,6 +219,7 @@ struct PlayerChecks {
         }
         let sought = video.bytesReceived
         player.play()
+        video.observe(duration: item.duration.seconds, position: player.currentTime().seconds, playing: true)
         try await Task.sleep(for: .seconds(2))
         precondition(player.currentTime().seconds > 15)
         print("AVPlayer opened at \(opened) bytes, sought at \(sought), played at \(video.bytesReceived)")
