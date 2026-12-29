@@ -670,19 +670,22 @@ class Plan:
 
 
 class Sync:
-    def __init__(self, args, folder, *, before_apply=None, batch_small=False):
+    def __init__(self, args, folder, *, before_apply=None, batch_small=False, checkpoint=None):
         self.args = args
         self.folder = folder
         self.ledger = folder.ledger
         self.tree = None
         self.before_apply = before_apply
         self.batch_small = batch_small
+        # A caller may raise to pause between operations. Never interrupt journal recovery.
+        self.checkpoint = checkpoint if checkpoint is not None else lambda: None
 
     def remote(self, path):
         return astra.relative(self.args.subtree + "/" + path if self.args.subtree else path)
 
     def apply(self, operations):
         def send(batch):
+            self.checkpoint()
             self.mutating = True
             self.folder.check_root()
             result = self.api.json(
@@ -736,13 +739,17 @@ class Sync:
         )
         self.ledger.put("F" + path, dict(row, id=entry["id"]))
 
+    def check_upload(self, path, row):
+        self.checkpoint()
+        self.folder.unchanged(path, row)
+
     def publish(self, paths, local):
         if not paths:
             return
         for path in sorted(paths):
             row = local[path]
             payload = self.payload(path, self.pin, row)
-            self.folder.unchanged(path, row)
+            self.check_upload(path, row)
             with contextlib.ExitStack() as stack:
                 try:
                     fd = stack.enter_context(self.folder.parent(path))
@@ -766,7 +773,7 @@ class Sync:
                 self.mutating = True
                 self.pin = astra.transfer(
                     self.api, Source(source, row["stamp"]), payload,
-                    lambda path=path, row=row: self.folder.unchanged(path, row),
+                    lambda path=path, row=row: self.check_upload(path, row),
                 )
         # All writes form one conditional chain. One pinned tree is enough to
         # learn every new content_id, even if a peer has since moved the branch.
@@ -803,6 +810,8 @@ class Sync:
                     self.api.read(self.pin, name, stream, size)
                 else:
                     require(stream.write(data) == len(data), "short local write")
+            # A pause during a download must precede displacement of the local file.
+            self.checkpoint()
 
         copy = None
         if path in plan.conflicts:
@@ -868,8 +877,10 @@ class Sync:
                     self.remember(path, local[path], remote[path])
 
         for path in sorted(make_here):
+            self.checkpoint()
             local[path] = self.folder.mkdir(path)
         for path in pulls:
+            self.checkpoint()
             self.fetch(path, local, remote, plan, batch=batch)
 
         # A metadata move is conditional on the same tree as our comparison.
@@ -905,8 +916,10 @@ class Sync:
         if self.api.head(branch) != self.pin:
             raise astra.Conflict("branch advanced during synchronization")
         for path in sorted(plan.remove_here):
+            self.checkpoint()
             self.folder.install(path, local[path])
         for path in sorted(empty_here, reverse=True):
+            self.checkpoint()
             self.folder.rmdir(path, local[path])
             with self.ledger.db:
                 self.ledger.put("F" + path, None)
@@ -927,6 +940,7 @@ class Sync:
             self.mutating = False
             self.folder.check_root()
             self.folder.recover()
+            self.checkpoint()
             try:
                 return self.reconcile()
             except (astra.Conflict, astra.Interrupted, FileExistsError) as exc:
