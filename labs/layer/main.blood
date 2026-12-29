@@ -43,7 +43,13 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
         let stat = std.bytes.eq(op,"STAT")
         if n > MAX_IO {
             reply(22,[])?
-            if write { return }
+            // Reject oversized writes without allocating their declared length.
+            let left = n
+            while write && left > 0 {
+                let chunk = std.num.min(left,65_536)
+                if !receive(mut data,chunk)? { fail std.sys.io(.UnexpectedEof,"write data") }
+                left -= chunk
+            }
             continue
         }
         if write {
@@ -79,7 +85,14 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
     let l = Layer {base:std.path.join(root, "base")}
     if !(std.sys.Fs.lstat(l.base)?.kind is .Dir) { fail corrupt() }
     let path = std.path.join(root, "layer.wal")
-    let fresh = !std.sys.Fs.exists(path)?
+    let fresh = try {
+        let info = std.sys.Fs.lstat(path)?
+        if !(info.kind is .File) || info.nlink != 1 { fail corrupt() }
+        false
+    } catch {
+        std.sys.IoError {kind:.NotFound,..} => true,
+        _ => ?
+    }
     if observer && fresh { serve(mut l,dir,true)?; return }
     let how: std.sys.OpenHow = if observer { .ReadNonBlockNoFollow }
                                else if fresh { .ReadWriteCreateNew } else { .ReadWriteNoFollow }
@@ -89,8 +102,7 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
     let st = std.sys.Fs.stat_fd(fd)?
     if !(st.kind is .File) || st.nlink != 1 || st.len > MAX_LOG { fail corrupt() }
     if fresh {
-        l.bytes.push_str(MAGIC)
-        std.sys.Fs.write_all(fd,MAGIC)?
+        l.initialize(fd)?
     } else {
         if std.sys.Fs.read_at(fd,0,st.len,mut l.bytes)? != st.len { fail corrupt() }
         l.replay()?

@@ -1,0 +1,77 @@
+namespace layer
+
+priv fn load(base: str, bytes: [u8]) -> Layer needs {std.sys.Fs} fails {std.sys.IoError} {
+    let copy = Layer {base:base.clone()}
+    copy.bytes.push_bytes(bytes)
+    copy.replay()?
+    copy
+}
+
+test "unaligned multi-file overlaps agree in memory and after two barriers" {
+    provide {std.sys.Host} {
+        let tmp = std.r#test.TempDir.with_prefix("layer")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(tmp.join("1")?, "abcdefgh")?
+        std.sys.write_text(tmp.join("2")?, "12345678")?
+        let a = metadata(tmp.path(),1)?
+        let b = metadata(tmp.path(),2)?
+        let file = tmp.join("wal")?
+        let fd = std.sys.Fs.open(file,.ReadWriteCreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let l = Layer {base:tmp.path().clone()}
+        l.initialize(fd)?
+        assert l.stage(1,a,1,"ABCDEF") == 0
+        assert l.stage(2,b,2,"xx") == 0
+        assert l.stage(1,a,3,"!!") == 0
+        assert l.stage(1,a,std.u64.MAX,"Q") == 22
+        let out = std.bytes.Bytes.new()
+        l.read(1,a,1,6,mut out)?
+        assert std.bytes.eq(out,"AB!!EF")
+        assert std.sys.Fs.stat_fd(fd)?.len == START
+        l.sync(fd)?
+        let boundary = l.end
+        l.sync(fd)?
+        assert std.sys.Fs.stat_fd(fd)?.len == boundary
+        assert l.stage(1,a,4,"?") == 0
+        l.sync(fd)?
+        let raw = std.sys.Fs.read(file)?
+        let copy = load(tmp.path(),raw)?
+        out.clear()
+        copy.read(1,a,0,20,mut out)?
+        copy.read(2,b,0,8,mut out)?
+        assert std.bytes.eq(out,"aAB!?EFh12xx5678")
+        // A complete last batch lost at its exact boundary is also detected.
+        assert (try load(tmp.path(), raw[0..boundary])).is_err()
+        for n in 0..raw.len() {
+            assert (try load(tmp.path(), raw[0..n])).is_err()
+            raw[n] = raw[n] ^ 1
+            assert (try load(tmp.path(),raw)).is_err()
+            raw[n] = raw[n] ^ 1
+        }
+        std.sys.write_text(tmp.join("2")?, "truncated")?
+        assert (try load(tmp.path(),raw)).is_err()
+    }
+}
+
+test "bounded operation sizes and a full-cover read need no source bytes" {
+    provide {std.sys.Host} {
+        let tmp = std.r#test.TempDir.with_prefix("layer")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("1")?
+        let data = std.bytes.Bytes.zeroed(MAX_IO+1)
+        std.sys.Fs.write_atomic(path,data)?
+        let info = metadata(tmp.path(),1)?
+        let l = Layer {base:tmp.path().clone()}
+        let fd = std.sys.Fs.open(tmp.join("wal")?,.ReadWriteCreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        l.initialize(fd)?
+        assert l.stage(1,info,0,data) == 22
+        assert l.stage(1,info,1,data.view_range(0,MAX_IO)) == 0
+        assert l.stage(1,info,MAX_IO,"X") == 0
+        std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
+        let out = std.bytes.Bytes.new()
+        l.read(1,info,MAX_IO-4095,4096,mut out)?
+        assert out.len() == 4096 && out.byte(4095) == 'X'
+        assert (try l.read(1,info,0,2,mut out)).is_err()
+    }
+}
