@@ -62,6 +62,17 @@ def milliseconds(records, field):
     return f"{median(row[field] for row in records) / 1e6:.3f}"
 
 
+def route_timing(records, field):
+    # A patch receipt can eliminate a tree request. A missing interval and a
+    # measured zero have different meanings. Show coverage for mixed paths.
+    count = sum(field in row for row in records)
+    if not count:
+        return "No call"
+    if count < len(records):
+        return f"{count} of {len(records)} writes"
+    return milliseconds(records, field)
+
+
 def p95(records):
     values = sorted(row["total_ns"] for row in records)
     return values[ceil(len(values) * .95) - 1] / 1e6
@@ -177,7 +188,7 @@ def render(data):
         y = 641 + 38 * j
         text(36, y, title, 18, 650, color)
         for i, (field, _) in enumerate(labels):
-            text(428 + 226 * i, y, milliseconds(sample, field), 18, 650, color, "end")
+            text(428 + 226 * i, y, route_timing(sample, field), 18, 650, color, "end")
     add('<path d="M36 712H1116" stroke="#d6d9e3"/>')
     text(36, 744, "Gateway work is included in the patch request. LSVD flushes a block image without a branch or file tree.",
          16, 500, "#434962")

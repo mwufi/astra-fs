@@ -1,0 +1,183 @@
+diff --git a/main.blood b/main.blood
+index 290f48906cc2e25c81f41132cabe28ef7fcca573..c7299848de8189443ba91deb0b8dec813ce3b551 100644
+--- a/main.blood
++++ b/main.blood
+@@ -173,7 +173,7 @@ priv fn report_stats(s:Session) needs {std.sys.Stdio} {
+ }
+
+ priv fn dispatch(mut s:Session, a:Args)
+-    needs {std.sys.Host, std.os.Libc}
++    needs {std.sys.Host, std.os.Libc, std.tasks.Tasks}
+     fails {format.Invalid,store.Problem,std.sys.IoError} {
+     if a.cmd == "audit" { s.audit(a.pins,a.inventory)?; return }
+     if a.cmd == "branches" {
+@@ -262,7 +262,7 @@ priv fn store_root(path:str) -> str needs {std.sys.Fs} fails {format.Invalid,std
+     std.sys.Fs.resolve(path)?
+ }
+
+-priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
++priv fn run() needs {std.sys.Host,std.os.Libc,std.tasks.Tasks} fails {format.Invalid,store.Problem,std.sys.IoError} {
+     let a = parse_args(std.os.args())?
+     if a.cmd == "help" { output(USAGE)?; return }
+     if a.cmd == "version" { output("Astra FS 0.7.0 (drift, storage v1)")?; return }
+@@ -309,7 +309,7 @@ priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Probl
+
+ pub fn main() -> u8 needs {std.sys.Host, std.os.Libc} {
+     try {
+-        run()?
++        provide {std.tasks.PoolTasks} { run()? }
+         0
+     } catch {
+         format.Invalid {reason} => { std.sys.Stdio.eprintln("drift: $reason"); 1 },
+diff --git a/objects.blood b/objects.blood
+index a247ad773ab6e6b24a14db122b1f63d00a9dfef2..1d5a5b1e43f93a12ff6d92a0444f9373efd37d9a 100644
+--- a/objects.blood
++++ b/objects.blood
+@@ -28,6 +28,8 @@ pub struct Session {
+     puts: u64 = 0
+     sent_bytes: u64 = 0
+     hits: u64 = 0
++    batching: bool = false
++    pending: Vec<store.DeferredWrite> = []
+ }
+
+ pub fn Session.head(mut s: Session, branch: str) -> str needs { std.sys.Fs, std.sys.Process }
+@@ -59,7 +61,21 @@ pub fn Session.advance(mut s: Session, branch: str, expected: str, id: str) need
+
+ pub fn Session.put(mut s: Session, kind: str, id: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Process }
+     fails { format.Invalid, store.Problem } {
+-    store.put(mut s.client, obj_key(kind, id)?, bytes)?
++    let key = obj_key(kind,id)?
++    // Bound the queue independently of manifest size. A larger publication
++    // reverts to the ordinary ordered writer, including all earlier objects.
++    if s.batching && (bytes.len() > PACK_BYTES || s.pending.len() >= 4) {
++        for item in s.pending { store.put(mut s.client,item.key,item.bytes)? }
++        s.pending.clear()
++        s.batching = false
++    }
++    if s.batching {
++        let data: Vec<u8> = []
++        data.push_bytes(bytes)
++        s.pending.push(store.DeferredWrite { key, bytes:data })
++    } else {
++        store.put(mut s.client, key, bytes)?
++    }
+     s.puts += 1
+     s.sent_bytes += bytes.len()
+ }
+diff --git a/patch.blood b/patch.blood
+index 391eb1f96377787785fdbbfeb758f82fac671fe9..4e1f97d37c7c66ccfb30efd9c585f9ff81e836dd 100644
+--- a/patch.blood
++++ b/patch.blood
+@@ -380,7 +380,7 @@ priv fn Session.patch_parents(mut s: Session, c: format.Commit, page: u64,
+ }
+
+ pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, manifest: str, message: str) -> str
+-    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
++    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc, std.tasks.Tasks}
+     fails {std.sys.IoError, format.Invalid, store.Problem} {
+     format.check_id(base)?
+     format.check_path(path)?
+@@ -399,6 +399,8 @@ pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, man
+     let puts = s.puts
+     let read = s.read_bytes
+     let sent = s.sent_bytes
++    s.batching = !s.root.starts_with("s3://")
++    defer { s.pending.clear(); s.batching = false }
+     let packer = Packer.start([])
+     plan.rewrite(mut s, mut packer, spec, raw, rows[index].chunks)?
+     rows[index].chunks = patch_chunks(move plan, rows[index].chunks)
+@@ -419,6 +421,13 @@ pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, man
+         if i == page { s.write_block(rows, known, mut pages)? }
+         else { pages.push(c.pages[i].clone()) }
+     }
+-    result.commit = s.publish(branch, base, "", message, move pages)?
++    let id = s.stage_commit(base, "", message, move pages)?
++    if s.batching {
++        store.put_local_batch(s.client,s.pending)?
++        s.pending.clear()
++        s.batching = false
++    }
++    s.publish_candidate(branch,base,id)?
++    result.commit = id
+     std.json.encode(result)
+ }
+diff --git a/store/batched.blood b/store/batched.blood
+new file mode 100644
+index 0000000000000000000000000000000000000000..69e277f42490aab62b6410e303e4069001f1fad4
+--- /dev/null
++++ b/store/batched.blood
+@@ -0,0 +1,57 @@
++namespace drift.store
++
++pub struct DeferredWrite {
++    pub key: str
++    pub bytes: Vec<u8>
++}
++
++priv struct Staged {
++    path: str
++    tmp: std.path.OsPath
++}
++
++priv fn prepare_one(root: str, write: DeferredWrite) -> Staged needs {std.sys.Fs} fails {std.sys.IoError} {
++    let path = object_path(root, write.key, true)?
++    let staged = std.sys.AtomicFile.create(path, 384)?
++    let (tmp, fd) = std.sys.AtomicFile.into_parts(move staged)
++    errdefer { let _ = try std.sys.Fs.remove_os(tmp) }
++    stage_bytes(move fd, write.bytes)?
++    Staged { path, tmp }
++}
++
++priv fn prepare_all(root: str, items: [DeferredWrite]) -> Vec<Result<Staged, std.sys.IoError>>
++    needs {std.sys.Fs, std.tasks.Tasks} {
++        std.tasks.for_n_bounded(items.len(), 4, |i| { try prepare_one(root,items[i]) })
++}
++
++// Stage unrelated object bytes in parallel. No immutable name can become
++// visible until all of the data files have been written and synced.
++pub fn put_local_batch(c: Client, items: [DeferredWrite])
++    needs {std.sys.Fs, std.tasks.Tasks} fails {Problem} {
++    if c.root.starts_with("s3://") { fail Problem {reason:"local batch requires a directory"} }
++    for item in items {
++        validate(c.root, item.key)?
++        if !item.key.starts_with("packs/") && !item.key.starts_with("pages/") && !item.key.starts_with("commits/") {
++            fail Problem {reason:"local batch requires immutable data"}
++        }
++        if item.bytes.len() > MAX_OBJECT_BYTES { fail Problem {reason:"object too large"} }
++    }
++    let ready = prepare_all(c.root, items)
++    defer discard_all(ready)
++    // Even on partial failure all tasks joined and their temp files are covered
++    // by the cleanup above. Install the immutable names in dependency order.
++    for result in ready {
++        if result is .Err(e) { fail io_problem(e) }
++    }
++    for i in 0..items.len() {
++        let .Ok(done) = ready[i] else { fail Problem {reason:"incomplete staging"} }
++        let item = items[i]
++        install_local(c.root, item.key, item.bytes, done.path, done.tmp) catch { e => fail io_problem(e) }
++    }
++}
++
++priv fn discard_all(ready: [Result<Staged,std.sys.IoError>]) needs {std.sys.Fs} {
++    for result in ready {
++        if result is .Ok(done) { let _ = try std.sys.Fs.remove_os(done.tmp) }
++    }
++}
+diff --git a/store/store.blood b/store/store.blood
+index 341e19567ed0876e3c830c482a84e38c7a07c1d9..2b04d817b5af1f3858b6511a0e26237963a10470 100644
+--- a/store/store.blood
++++ b/store/store.blood
+@@ -130,6 +130,11 @@ priv fn write_local(root: str, key: str, data: [u8]) needs { std.sys.Fs } fails
+     let (tmp, fd) = std.sys.AtomicFile.into_parts(move staged)
+     defer { let _ = try std.sys.Fs.remove_os(tmp) }
+     stage_bytes(move fd, data)?
++    install_local(root,key,data,path,tmp)?
++}
++
++priv fn install_local(root: str, key: str, data: [u8], path: str, tmp: std.path.OsPath)
++    needs {std.sys.Fs} fails {std.sys.IoError} {
+     std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(path)) catch {
+         std.sys.IoError { kind: .Exists, .. } => {
+             let prior = read_local(root, key, 0, .None, data.len())?

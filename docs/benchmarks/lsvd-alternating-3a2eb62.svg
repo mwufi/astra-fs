@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">One write at a time on Boat</title>
+<desc id="caption">Each of four engines wrote and published each address before the next address. Paired differences and intervals are in milliseconds. The lower panels track absolute times in the same trace.</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="33" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">One write at a time on Boat</text>
+<text x="1113" y="48" font-weight="550" font-size="18" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">One VM  ·  local storage</text>
+<text x="36" y="82" font-weight="500" font-size="18" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Each edit rotates through three Astra builds and LSVD. Timing includes publication and the guest disk barrier.</text>
+<path d="M36 103H1116" stroke="#d6d9e3"/>
+<text x="36" y="136" font-weight="650" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra revisions</text>
+<text x="269" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Edit</text>
+<text x="360" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">From</text>
+<text x="442" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">To</text>
+<text x="825" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Paired Δ</text>
+<text x="1018" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">95% interval</text>
+<text x="1114" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Faster</text>
+<text x="603" y="136" font-weight="650" font-size="16" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Change in time · ms</text>
+<path d="M477 153V324" stroke="#d6d9e3"/>
+<text x="477" y="347" font-weight="500" font-size="15" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">−3</text>
+<path d="M603 153V324" stroke="#535c70"/>
+<text x="603" y="347" font-weight="500" font-size="15" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">0</text>
+<path d="M729 153V324" stroke="#d6d9e3"/>
+<text x="729" y="347" font-weight="500" font-size="15" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">+3</text>
+<text x="36" y="182" font-weight="600" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">25aa1a1 → 54f042e</text>
+<text x="269" y="182" font-weight="500" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">4 KiB</text>
+<text x="360" y="182" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">25.44</text>
+<text x="442" y="182" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">23.88</text>
+<path d="M502.70 176H597.15" stroke="#126655" stroke-width="4" stroke-linecap="round"/>
+<circle cx="557.55" cy="176" r="6" fill="#126655" stroke="white" stroke-width="1"/>
+<text x="825" y="182" font-weight="700" font-size="18" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−1.08</text>
+<text x="1018" y="182" font-weight="550" font-size="16" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−2.39 to −0.14</text>
+<text x="1114" y="182" font-weight="600" font-size="16" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">23/32</text>
+<text x="36" y="224" font-weight="600" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">25aa1a1 → 54f042e</text>
+<text x="269" y="224" font-weight="500" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">16 KiB</text>
+<text x="360" y="224" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">24.37</text>
+<text x="442" y="224" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">22.84</text>
+<path d="M517.46 218H596.34" stroke="#126655" stroke-width="4" stroke-linecap="round"/>
+<circle cx="557.73" cy="218" r="6" fill="#126655" stroke="white" stroke-width="1"/>
+<text x="825" y="224" font-weight="700" font-size="18" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−1.08</text>
+<text x="1018" y="224" font-weight="550" font-size="16" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−2.04 to −0.16</text>
+<text x="1114" y="224" font-weight="600" font-size="16" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">23/32</text>
+<text x="36" y="266" font-weight="600" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">54f042e → 3a2eb62</text>
+<text x="269" y="266" font-weight="500" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">4 KiB</text>
+<text x="360" y="266" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">23.88</text>
+<text x="442" y="266" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">23.08</text>
+<path d="M549.35 260H609.96" stroke="#535c70" stroke-width="4" stroke-linecap="round"/>
+<circle cx="592.19" cy="260" r="6" fill="#535c70" stroke="white" stroke-width="1"/>
+<text x="825" y="266" font-weight="700" font-size="18" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.26</text>
+<text x="1018" y="266" font-weight="550" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">−1.28 to +0.17</text>
+<text x="1114" y="266" font-weight="600" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">19/32</text>
+<text x="36" y="308" font-weight="600" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">54f042e → 3a2eb62</text>
+<text x="269" y="308" font-weight="500" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">16 KiB</text>
+<text x="360" y="308" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">22.84</text>
+<text x="442" y="308" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">22.95</text>
+<path d="M561.01 302H625.57" stroke="#535c70" stroke-width="4" stroke-linecap="round"/>
+<circle cx="590.28" cy="302" r="6" fill="#535c70" stroke="white" stroke-width="1"/>
+<text x="825" y="308" font-weight="700" font-size="18" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.30</text>
+<text x="1018" y="308" font-weight="550" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">−1.00 to +0.54</text>
+<text x="1114" y="308" font-weight="600" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">20/32</text>
+<text x="36" y="347" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Negative values favor the second build.</text>
+<path d="M36 371H1116" stroke="#d6d9e3"/>
+<text x="36" y="402" font-weight="700" font-size="22" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Median ms per four addresses</text>
+<rect x="495" y="389" width="12.00" height="12" fill="#bd601a" rx="3"/>
+<text x="516" y="402" font-weight="600" font-size="16" fill="#bd601a" text-anchor="start" style="font-variant-numeric:tabular-nums">25aa1a1</text>
+<rect x="643" y="389" width="12.00" height="12" fill="#536882" rx="3"/>
+<text x="664" y="402" font-weight="600" font-size="16" fill="#536882" text-anchor="start" style="font-variant-numeric:tabular-nums">54f042e</text>
+<rect x="791" y="389" width="12.00" height="12" fill="#5833bd" rx="3"/>
+<text x="812" y="402" font-weight="600" font-size="16" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">3a2eb62</text>
+<rect x="948" y="389" width="12.00" height="12" fill="#00746a" rx="3"/>
+<text x="969" y="402" font-weight="600" font-size="16" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD a73bbe5</text>
+<text x="80" y="443" font-weight="700" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB</text>
+<text x="540" y="443" font-weight="600" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">LSVD 2.56   ·   3a2eb62 23.08 ms</text>
+<path d="M80 627h460" stroke="#d6d9e3"/>
+<text x="67" y="632" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">0</text>
+<path d="M80 587h460" stroke="#d6d9e3"/>
+<text x="67" y="592" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">8</text>
+<path d="M80 547h460" stroke="#d6d9e3"/>
+<text x="67" y="552" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">16</text>
+<path d="M80 507h460" stroke="#d6d9e3"/>
+<text x="67" y="512" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">24</text>
+<path d="M80 467h460" stroke="#d6d9e3"/>
+<text x="67" y="472" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">32</text>
+<text x="80" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">1</text>
+<text x="146" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">2</text>
+<text x="211" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">3</text>
+<text x="277" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">4</text>
+<text x="343" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">5</text>
+<text x="409" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">6</text>
+<text x="474" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">7</text>
+<text x="540" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">8</text>
+<polyline points="80.00,483.04 145.71,502.09 211.43,497.59 277.14,498.81 342.86,499.55 408.57,507.56 474.29,500.62 540.00,506.63" stroke="#bd601a" stroke-width="2.5" fill="none"/>
+<circle cx="80.00" cy="483.04" r="3.5" fill="#bd601a"/>
+<circle cx="145.71" cy="502.09" r="3.5" fill="#bd601a"/>
+<circle cx="211.43" cy="497.59" r="3.5" fill="#bd601a"/>
+<circle cx="277.14" cy="498.81" r="3.5" fill="#bd601a"/>
+<circle cx="342.86" cy="499.55" r="3.5" fill="#bd601a"/>
+<circle cx="408.57" cy="507.56" r="3.5" fill="#bd601a"/>
+<circle cx="474.29" cy="500.62" r="3.5" fill="#bd601a"/>
+<circle cx="540.00" cy="506.63" r="3.5" fill="#bd601a"/>
+<polyline points="80.00,503.61 145.71,513.11 211.43,505.24 277.14,503.38 342.86,511.36 408.57,508.36 474.29,508.32 540.00,503.13" stroke="#536882" stroke-width="2.5" fill="none"/>
+<circle cx="80.00" cy="503.61" r="3.5" fill="#536882"/>
+<circle cx="145.71" cy="513.11" r="3.5" fill="#536882"/>
+<circle cx="211.43" cy="505.24" r="3.5" fill="#536882"/>
+<circle cx="277.14" cy="503.38" r="3.5" fill="#536882"/>
+<circle cx="342.86" cy="511.36" r="3.5" fill="#536882"/>
+<circle cx="408.57" cy="508.36" r="3.5" fill="#536882"/>
+<circle cx="474.29" cy="508.32" r="3.5" fill="#536882"/>
+<circle cx="540.00" cy="503.13" r="3.5" fill="#536882"/>
+<polyline points="80.00,504.39 145.71,511.66 211.43,513.36 277.14,508.97 342.86,510.74 408.57,511.77 474.29,511.70 540.00,514.83" stroke="#5833bd" stroke-width="2.5" fill="none"/>
+<circle cx="80.00" cy="504.39" r="3.5" fill="#5833bd"/>
+<circle cx="145.71" cy="511.66" r="3.5" fill="#5833bd"/>
+<circle cx="211.43" cy="513.36" r="3.5" fill="#5833bd"/>
+<circle cx="277.14" cy="508.97" r="3.5" fill="#5833bd"/>
+<circle cx="342.86" cy="510.74" r="3.5" fill="#5833bd"/>
+<circle cx="408.57" cy="511.77" r="3.5" fill="#5833bd"/>
+<circle cx="474.29" cy="511.70" r="3.5" fill="#5833bd"/>
+<circle cx="540.00" cy="514.83" r="3.5" fill="#5833bd"/>
+<polyline points="80.00,613.41 145.71,615.27 211.43,613.93 277.14,614.40 342.86,614.59 408.57,614.82 474.29,614.68 540.00,614.33" stroke="#00746a" stroke-width="2.5" fill="none"/>
+<circle cx="80.00" cy="613.41" r="3.5" fill="#00746a"/>
+<circle cx="145.71" cy="615.27" r="3.5" fill="#00746a"/>
+<circle cx="211.43" cy="613.93" r="3.5" fill="#00746a"/>
+<circle cx="277.14" cy="614.40" r="3.5" fill="#00746a"/>
+<circle cx="342.86" cy="614.59" r="3.5" fill="#00746a"/>
+<circle cx="408.57" cy="614.82" r="3.5" fill="#00746a"/>
+<circle cx="474.29" cy="614.68" r="3.5" fill="#00746a"/>
+<circle cx="540.00" cy="614.33" r="3.5" fill="#00746a"/>
+<text x="310" y="681" font-weight="500" font-size="15" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Four-address block in execution order</text>
+<text x="650" y="443" font-weight="700" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB</text>
+<text x="1110" y="443" font-weight="600" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">LSVD 2.28   ·   3a2eb62 22.95 ms</text>
+<path d="M650 627h460" stroke="#d6d9e3"/>
+<text x="637" y="632" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">0</text>
+<path d="M650 587h460" stroke="#d6d9e3"/>
+<text x="637" y="592" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">8</text>
+<path d="M650 547h460" stroke="#d6d9e3"/>
+<text x="637" y="552" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">16</text>
+<path d="M650 507h460" stroke="#d6d9e3"/>
+<text x="637" y="512" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">24</text>
+<path d="M650 467h460" stroke="#d6d9e3"/>
+<text x="637" y="472" font-weight="500" font-size="14" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">32</text>
+<text x="650" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">1</text>
+<text x="716" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">2</text>
+<text x="781" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">3</text>
+<text x="847" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">4</text>
+<text x="913" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">5</text>
+<text x="979" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">6</text>
+<text x="1044" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">7</text>
+<text x="1110" y="652" font-weight="500" font-size="14" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">8</text>
+<polyline points="650.00,508.14 715.71,507.78 781.43,502.86 847.14,499.40 912.86,503.38 978.57,507.03 1044.29,505.58 1110.00,507.51" stroke="#bd601a" stroke-width="2.5" fill="none"/>
+<circle cx="650.00" cy="508.14" r="3.5" fill="#bd601a"/>
+<circle cx="715.71" cy="507.78" r="3.5" fill="#bd601a"/>
+<circle cx="781.43" cy="502.86" r="3.5" fill="#bd601a"/>
+<circle cx="847.14" cy="499.40" r="3.5" fill="#bd601a"/>
+<circle cx="912.86" cy="503.38" r="3.5" fill="#bd601a"/>
+<circle cx="978.57" cy="507.03" r="3.5" fill="#bd601a"/>
+<circle cx="1044.29" cy="505.58" r="3.5" fill="#bd601a"/>
+<circle cx="1110.00" cy="507.51" r="3.5" fill="#bd601a"/>
+<polyline points="650.00,510.79 715.71,514.57 781.43,502.03 847.14,512.37 912.86,518.62 978.57,511.09 1044.29,511.47 1110.00,512.81" stroke="#536882" stroke-width="2.5" fill="none"/>
+<circle cx="650.00" cy="510.79" r="3.5" fill="#536882"/>
+<circle cx="715.71" cy="514.57" r="3.5" fill="#536882"/>
+<circle cx="781.43" cy="502.03" r="3.5" fill="#536882"/>
+<circle cx="847.14" cy="512.37" r="3.5" fill="#536882"/>
+<circle cx="912.86" cy="518.62" r="3.5" fill="#536882"/>
+<circle cx="978.57" cy="511.09" r="3.5" fill="#536882"/>
+<circle cx="1044.29" cy="511.47" r="3.5" fill="#536882"/>
+<circle cx="1110.00" cy="512.81" r="3.5" fill="#536882"/>
+<polyline points="650.00,511.23 715.71,511.55 781.43,510.19 847.14,509.29 912.86,521.89 978.57,512.40 1044.29,519.80 1110.00,506.27" stroke="#5833bd" stroke-width="2.5" fill="none"/>
+<circle cx="650.00" cy="511.23" r="3.5" fill="#5833bd"/>
+<circle cx="715.71" cy="511.55" r="3.5" fill="#5833bd"/>
+<circle cx="781.43" cy="510.19" r="3.5" fill="#5833bd"/>
+<circle cx="847.14" cy="509.29" r="3.5" fill="#5833bd"/>
+<circle cx="912.86" cy="521.89" r="3.5" fill="#5833bd"/>
+<circle cx="978.57" cy="512.40" r="3.5" fill="#5833bd"/>
+<circle cx="1044.29" cy="519.80" r="3.5" fill="#5833bd"/>
+<circle cx="1110.00" cy="506.27" r="3.5" fill="#5833bd"/>
+<polyline points="650.00,615.56 715.71,614.38 781.43,616.31 847.14,616.27 912.86,617.12 978.57,616.70 1044.29,615.61 1110.00,615.52" stroke="#00746a" stroke-width="2.5" fill="none"/>
+<circle cx="650.00" cy="615.56" r="3.5" fill="#00746a"/>
+<circle cx="715.71" cy="614.38" r="3.5" fill="#00746a"/>
+<circle cx="781.43" cy="616.31" r="3.5" fill="#00746a"/>
+<circle cx="847.14" cy="616.27" r="3.5" fill="#00746a"/>
+<circle cx="912.86" cy="617.12" r="3.5" fill="#00746a"/>
+<circle cx="978.57" cy="616.70" r="3.5" fill="#00746a"/>
+<circle cx="1044.29" cy="615.61" r="3.5" fill="#00746a"/>
+<circle cx="1110.00" cy="615.52" r="3.5" fill="#00746a"/>
+<text x="880" y="681" font-weight="500" font-size="15" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Four-address block in execution order</text>
+<path d="M36 703H1116" stroke="#d6d9e3"/>
+<text x="36" y="733" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">From and To are medians in milliseconds. Paired Δ is the median difference at the same address. Each size has 32 pairs.</text>
+<text x="36" y="759" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Exploratory intervals resample eight balanced blocks 20,000 times. An interval that spans zero leaves the direction uncertain.</text>
+<text x="36" y="785" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">All four 64 MiB images passed a fresh read using only stored objects. The lower headings give full-trace medians by edit size.</text>
+</g></svg>

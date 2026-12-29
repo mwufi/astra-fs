@@ -1,0 +1,100 @@
+{
+  "first_4096": {
+    "exclusive_ns": {
+      "other": 6490240,
+      "client_http": 111916538
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_4096": {
+    "exclusive_ns": {
+      "other": 397384
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "first_16384": {
+    "exclusive_ns": {
+      "other": 10068764,
+      "client_http": 111452648
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_16384": {
+    "exclusive_ns": {
+      "other": 354834
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096": {
+    "exclusive_ns": {
+      "other": 472776
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096_flush": {
+    "exclusive_ns": {
+      "other": 8621695,
+      "transaction_exit": 5912632,
+      "publisher_http": 39317560
+    },
+    "calls": {
+      "other": 1,
+      "transaction_exit": 4,
+      "publisher_http": 2
+    }
+  },
+  "spread_16384": {
+    "exclusive_ns": {
+      "other": 1522396,
+      "transaction_exit": 4142834
+    },
+    "calls": {
+      "other": 1,
+      "transaction_exit": 1
+    }
+  },
+  "spread_16384_flush": {
+    "exclusive_ns": {
+      "other": 22689602,
+      "transaction_exit": 6283307,
+      "publisher_http": 64989438
+    },
+    "calls": {
+      "other": 1,
+      "transaction_exit": 4,
+      "publisher_http": 2
+    }
+  },
+  "hot_4096": {
+    "exclusive_ns": {
+      "other": 640657
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "hot_4096_flush": {
+    "exclusive_ns": {
+      "other": 1479477,
+      "transaction_exit": 2485146,
+      "publisher_http": 14763338
+    },
+    "calls": {
+      "other": 1,
+      "transaction_exit": 4,
+      "publisher_http": 2
+    }
+  }
+}

@@ -67,7 +67,7 @@ class Disk:
             "st_ino": 1 if directory else 2, "st_nlink": 2 if directory else 1,
             "st_mode": stat.S_IFDIR | 0o700 if directory else stat.S_IFREG | 0o600,
             "st_size": 0 if directory else SIZE, "st_uid": os.getuid(), "st_gid": os.getgid(),
-            "st_blksize": PAGE,
+            "st_blksize": PAGE, "st_blocks": 0 if directory else SIZE // 512, "st_mtime": 0,
         }
 
     def open(self, path, flags):

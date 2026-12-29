@@ -1,0 +1,5172 @@
+{
+  "started_utc": "2026-12-29T04:13:47.689086+00:00",
+  "system": {
+    "kernel": "7.0.0-44-generic",
+    "cpu": "AMD EPYC",
+    "vcpus": 4,
+    "python": "3.12.3",
+    "fuse": "fusermount3 version: 3.14.0",
+    "filesystem": "ext4"
+  },
+  "count": 32,
+  "engines": {
+    "lsvd": {
+      "sha256": "f9eed54f5182d29efd8469dcc98d606e8d96da1570fcdeeb3036ccb334a87112",
+      "writes": [
+        {
+          "workload": "spread_4096",
+          "offset": 36327424,
+          "bytes": 4096,
+          "ack_ns": 413550,
+          "flush_ns": 499020,
+          "syncfs_ns": 1860231,
+          "total_ns": 2772801,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 37535744,
+          "bytes": 4096,
+          "ack_ns": 147190,
+          "flush_ns": 441601,
+          "syncfs_ns": 4268551,
+          "total_ns": 4857342,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38920192,
+          "bytes": 4096,
+          "ack_ns": 143820,
+          "flush_ns": 293640,
+          "syncfs_ns": 3366741,
+          "total_ns": 3804201,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47144960,
+          "bytes": 4096,
+          "ack_ns": 146620,
+          "flush_ns": 267270,
+          "syncfs_ns": 2684451,
+          "total_ns": 3098341,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44212224,
+          "bytes": 4096,
+          "ack_ns": 136190,
+          "flush_ns": 252770,
+          "syncfs_ns": 1982661,
+          "total_ns": 2371621,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 49971200,
+          "bytes": 4096,
+          "ack_ns": 715111,
+          "flush_ns": 389800,
+          "syncfs_ns": 4315001,
+          "total_ns": 5419912,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44716032,
+          "bytes": 4096,
+          "ack_ns": 922910,
+          "flush_ns": 3027681,
+          "syncfs_ns": 3193251,
+          "total_ns": 7143842,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 46174208,
+          "bytes": 4096,
+          "ack_ns": 493180,
+          "flush_ns": 2483931,
+          "syncfs_ns": 4012661,
+          "total_ns": 6989772,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 36917248,
+          "bytes": 4096,
+          "ack_ns": 181751,
+          "flush_ns": 722490,
+          "syncfs_ns": 6032242,
+          "total_ns": 6936483,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45838336,
+          "bytes": 4096,
+          "ack_ns": 198740,
+          "flush_ns": 685641,
+          "syncfs_ns": 7941823,
+          "total_ns": 8826204,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 42024960,
+          "bytes": 4096,
+          "ack_ns": 177680,
+          "flush_ns": 709480,
+          "syncfs_ns": 5465192,
+          "total_ns": 6352352,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38039552,
+          "bytes": 4096,
+          "ack_ns": 417890,
+          "flush_ns": 1582811,
+          "syncfs_ns": 3725381,
+          "total_ns": 5726082,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 39792640,
+          "bytes": 4096,
+          "ack_ns": 765690,
+          "flush_ns": 1915721,
+          "syncfs_ns": 5093491,
+          "total_ns": 7774902,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38723584,
+          "bytes": 4096,
+          "ack_ns": 213980,
+          "flush_ns": 935621,
+          "syncfs_ns": 2442621,
+          "total_ns": 3592222,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 33726464,
+          "bytes": 4096,
+          "ack_ns": 977950,
+          "flush_ns": 346520,
+          "syncfs_ns": 9471344,
+          "total_ns": 10795814,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 34721792,
+          "bytes": 4096,
+          "ack_ns": 521110,
+          "flush_ns": 530171,
+          "syncfs_ns": 3049490,
+          "total_ns": 4100771,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 49381376,
+          "bytes": 4096,
+          "ack_ns": 177030,
+          "flush_ns": 205010,
+          "syncfs_ns": 3359271,
+          "total_ns": 3741311,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43171840,
+          "bytes": 4096,
+          "ack_ns": 2285030,
+          "flush_ns": 822551,
+          "syncfs_ns": 4162851,
+          "total_ns": 7270432,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43552768,
+          "bytes": 4096,
+          "ack_ns": 849640,
+          "flush_ns": 1187411,
+          "syncfs_ns": 10077503,
+          "total_ns": 12114554,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 42659840,
+          "bytes": 4096,
+          "ack_ns": 1254430,
+          "flush_ns": 583891,
+          "syncfs_ns": 2879700,
+          "total_ns": 4718021,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45355008,
+          "bytes": 4096,
+          "ack_ns": 387780,
+          "flush_ns": 424390,
+          "syncfs_ns": 5378672,
+          "total_ns": 6190842,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 40046592,
+          "bytes": 4096,
+          "ack_ns": 629560,
+          "flush_ns": 2356401,
+          "syncfs_ns": 7352742,
+          "total_ns": 10338703,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44986368,
+          "bytes": 4096,
+          "ack_ns": 1084480,
+          "flush_ns": 538860,
+          "syncfs_ns": 3598462,
+          "total_ns": 5221802,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44597248,
+          "bytes": 4096,
+          "ack_ns": 1085631,
+          "flush_ns": 776700,
+          "syncfs_ns": 7160513,
+          "total_ns": 9022844,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43999232,
+          "bytes": 4096,
+          "ack_ns": 192430,
+          "flush_ns": 571700,
+          "syncfs_ns": 4468512,
+          "total_ns": 5232642,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47837184,
+          "bytes": 4096,
+          "ack_ns": 695860,
+          "flush_ns": 948961,
+          "syncfs_ns": 4096031,
+          "total_ns": 5740852,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45895680,
+          "bytes": 4096,
+          "ack_ns": 239470,
+          "flush_ns": 479520,
+          "syncfs_ns": 3375801,
+          "total_ns": 4094791,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47964160,
+          "bytes": 4096,
+          "ack_ns": 375250,
+          "flush_ns": 292620,
+          "syncfs_ns": 2509751,
+          "total_ns": 3177621,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 39096320,
+          "bytes": 4096,
+          "ack_ns": 206700,
+          "flush_ns": 309761,
+          "syncfs_ns": 2178820,
+          "total_ns": 2695281,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47534080,
+          "bytes": 4096,
+          "ack_ns": 165210,
+          "flush_ns": 285630,
+          "syncfs_ns": 4485162,
+          "total_ns": 4936002,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45113344,
+          "bytes": 4096,
+          "ack_ns": 96690,
+          "flush_ns": 460150,
+          "syncfs_ns": 3380981,
+          "total_ns": 3937821,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 41922560,
+          "bytes": 4096,
+          "ack_ns": 172621,
+          "flush_ns": 302200,
+          "syncfs_ns": 2327751,
+          "total_ns": 2802572,
+          "store_growth_bytes": 8192
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 66682880,
+          "bytes": 16384,
+          "ack_ns": 215340,
+          "flush_ns": 272840,
+          "syncfs_ns": 3230471,
+          "total_ns": 3718651,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53739520,
+          "bytes": 16384,
+          "ack_ns": 129150,
+          "flush_ns": 306130,
+          "syncfs_ns": 2969721,
+          "total_ns": 3405001,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 60522496,
+          "bytes": 16384,
+          "ack_ns": 214230,
+          "flush_ns": 285870,
+          "syncfs_ns": 2832222,
+          "total_ns": 3332322,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 56934400,
+          "bytes": 16384,
+          "ack_ns": 169290,
+          "flush_ns": 293150,
+          "syncfs_ns": 2731641,
+          "total_ns": 3194081,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 52281344,
+          "bytes": 16384,
+          "ack_ns": 279060,
+          "flush_ns": 314551,
+          "syncfs_ns": 2395741,
+          "total_ns": 2989352,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 51871744,
+          "bytes": 16384,
+          "ack_ns": 235070,
+          "flush_ns": 1013690,
+          "syncfs_ns": 4015152,
+          "total_ns": 5263912,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 52723712,
+          "bytes": 16384,
+          "ack_ns": 124370,
+          "flush_ns": 250590,
+          "syncfs_ns": 1433411,
+          "total_ns": 1808371,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62144512,
+          "bytes": 16384,
+          "ack_ns": 141700,
+          "flush_ns": 325480,
+          "syncfs_ns": 2237241,
+          "total_ns": 2704421,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62701568,
+          "bytes": 16384,
+          "ack_ns": 127560,
+          "flush_ns": 283160,
+          "syncfs_ns": 1778750,
+          "total_ns": 2189470,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 59490304,
+          "bytes": 16384,
+          "ack_ns": 192230,
+          "flush_ns": 264440,
+          "syncfs_ns": 1980551,
+          "total_ns": 2437221,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 61882368,
+          "bytes": 16384,
+          "ack_ns": 112210,
+          "flush_ns": 219150,
+          "syncfs_ns": 1873461,
+          "total_ns": 2204821,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55083008,
+          "bytes": 16384,
+          "ack_ns": 153970,
+          "flush_ns": 164490,
+          "syncfs_ns": 1847021,
+          "total_ns": 2165481,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53280768,
+          "bytes": 16384,
+          "ack_ns": 131610,
+          "flush_ns": 272470,
+          "syncfs_ns": 1800400,
+          "total_ns": 2204480,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 61210624,
+          "bytes": 16384,
+          "ack_ns": 94530,
+          "flush_ns": 236830,
+          "syncfs_ns": 2696641,
+          "total_ns": 3028001,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58572800,
+          "bytes": 16384,
+          "ack_ns": 108280,
+          "flush_ns": 219140,
+          "syncfs_ns": 2186131,
+          "total_ns": 2513551,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 63586304,
+          "bytes": 16384,
+          "ack_ns": 93640,
+          "flush_ns": 210500,
+          "syncfs_ns": 3285291,
+          "total_ns": 3589431,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62799872,
+          "bytes": 16384,
+          "ack_ns": 184650,
+          "flush_ns": 325651,
+          "syncfs_ns": 1862800,
+          "total_ns": 2373101,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 51986432,
+          "bytes": 16384,
+          "ack_ns": 136630,
+          "flush_ns": 226280,
+          "syncfs_ns": 2768851,
+          "total_ns": 3131761,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 65912832,
+          "bytes": 16384,
+          "ack_ns": 113420,
+          "flush_ns": 356921,
+          "syncfs_ns": 2833420,
+          "total_ns": 3303761,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 66256896,
+          "bytes": 16384,
+          "ack_ns": 126560,
+          "flush_ns": 184750,
+          "syncfs_ns": 3150331,
+          "total_ns": 3461641,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55427072,
+          "bytes": 16384,
+          "ack_ns": 93280,
+          "flush_ns": 210370,
+          "syncfs_ns": 1739640,
+          "total_ns": 2043290,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 57786368,
+          "bytes": 16384,
+          "ack_ns": 246200,
+          "flush_ns": 397791,
+          "syncfs_ns": 2037980,
+          "total_ns": 2681971,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53952512,
+          "bytes": 16384,
+          "ack_ns": 156610,
+          "flush_ns": 227100,
+          "syncfs_ns": 2286501,
+          "total_ns": 2670211,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58376192,
+          "bytes": 16384,
+          "ack_ns": 120290,
+          "flush_ns": 311740,
+          "syncfs_ns": 2666821,
+          "total_ns": 3098851,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 64094208,
+          "bytes": 16384,
+          "ack_ns": 178090,
+          "flush_ns": 227800,
+          "syncfs_ns": 1699391,
+          "total_ns": 2105281,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 56868864,
+          "bytes": 16384,
+          "ack_ns": 180680,
+          "flush_ns": 217490,
+          "syncfs_ns": 1600161,
+          "total_ns": 1998331,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 57622528,
+          "bytes": 16384,
+          "ack_ns": 138950,
+          "flush_ns": 200140,
+          "syncfs_ns": 2198421,
+          "total_ns": 2537511,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62291968,
+          "bytes": 16384,
+          "ack_ns": 203320,
+          "flush_ns": 274890,
+          "syncfs_ns": 1487410,
+          "total_ns": 1965620,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 64913408,
+          "bytes": 16384,
+          "ack_ns": 126290,
+          "flush_ns": 200120,
+          "syncfs_ns": 2719921,
+          "total_ns": 3046331,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 65437696,
+          "bytes": 16384,
+          "ack_ns": 116510,
+          "flush_ns": 261600,
+          "syncfs_ns": 2724691,
+          "total_ns": 3102801,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55754752,
+          "bytes": 16384,
+          "ack_ns": 113150,
+          "flush_ns": 284510,
+          "syncfs_ns": 2095910,
+          "total_ns": 2493570,
+          "store_growth_bytes": 20480
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58802176,
+          "bytes": 16384,
+          "ack_ns": 384590,
+          "flush_ns": 417271,
+          "syncfs_ns": 3323041,
+          "total_ns": 4124902,
+          "store_growth_bytes": 20480
+        }
+      ]
+    },
+    "baseline": {
+      "sha256": "f9eed54f5182d29efd8469dcc98d606e8d96da1570fcdeeb3036ccb334a87112",
+      "writes": [
+        {
+          "workload": "spread_4096",
+          "offset": 36327424,
+          "bytes": 4096,
+          "ack_ns": 433570,
+          "flush_ns": 33204134,
+          "syncfs_ns": 1116471,
+          "total_ns": 34754175,
+          "store_growth_bytes": 25200,
+          "local_fsync_ns": 2976934,
+          "publisher_ns": 30094829,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 37535744,
+          "bytes": 4096,
+          "ack_ns": 195411,
+          "flush_ns": 26933535,
+          "syncfs_ns": 2413763,
+          "total_ns": 29542709,
+          "store_growth_bytes": 25389,
+          "local_fsync_ns": 3283914,
+          "publisher_ns": 23186240,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38920192,
+          "bytes": 4096,
+          "ack_ns": 260311,
+          "flush_ns": 52806839,
+          "syncfs_ns": 1589352,
+          "total_ns": 54656502,
+          "store_growth_bytes": 25466,
+          "local_fsync_ns": 3319394,
+          "publisher_ns": 49304834,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47144960,
+          "bytes": 4096,
+          "ack_ns": 158190,
+          "flush_ns": 26959025,
+          "syncfs_ns": 930401,
+          "total_ns": 28047616,
+          "store_growth_bytes": 25575,
+          "local_fsync_ns": 2377613,
+          "publisher_ns": 24461442,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44212224,
+          "bytes": 4096,
+          "ack_ns": 124050,
+          "flush_ns": 25274903,
+          "syncfs_ns": 3580605,
+          "total_ns": 28979558,
+          "store_growth_bytes": 25770,
+          "local_fsync_ns": 1786913,
+          "publisher_ns": 23342830,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 49971200,
+          "bytes": 4096,
+          "ack_ns": 143700,
+          "flush_ns": 24830122,
+          "syncfs_ns": 1282172,
+          "total_ns": 26255994,
+          "store_growth_bytes": 26063,
+          "local_fsync_ns": 2091563,
+          "publisher_ns": 22593349,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44716032,
+          "bytes": 4096,
+          "ack_ns": 161790,
+          "flush_ns": 40613323,
+          "syncfs_ns": 2491524,
+          "total_ns": 43266637,
+          "store_growth_bytes": 26222,
+          "local_fsync_ns": 4128126,
+          "publisher_ns": 36290587,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 46174208,
+          "bytes": 4096,
+          "ack_ns": 225281,
+          "flush_ns": 28033367,
+          "syncfs_ns": 1981352,
+          "total_ns": 30240000,
+          "store_growth_bytes": 89713,
+          "local_fsync_ns": 2385163,
+          "publisher_ns": 25525773,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 36917248,
+          "bytes": 4096,
+          "ack_ns": 189311,
+          "flush_ns": 27810246,
+          "syncfs_ns": 4813696,
+          "total_ns": 32813253,
+          "store_growth_bytes": 26239,
+          "local_fsync_ns": 1639732,
+          "publisher_ns": 25943534,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45838336,
+          "bytes": 4096,
+          "ack_ns": 193091,
+          "flush_ns": 30650910,
+          "syncfs_ns": 1952522,
+          "total_ns": 32796523,
+          "store_growth_bytes": 26337,
+          "local_fsync_ns": 2263523,
+          "publisher_ns": 28252427,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 42024960,
+          "bytes": 4096,
+          "ack_ns": 175330,
+          "flush_ns": 26295675,
+          "syncfs_ns": 1580002,
+          "total_ns": 28051007,
+          "store_growth_bytes": 26614,
+          "local_fsync_ns": 1760723,
+          "publisher_ns": 24394452,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38039552,
+          "bytes": 4096,
+          "ack_ns": 158820,
+          "flush_ns": 30094940,
+          "syncfs_ns": 2650793,
+          "total_ns": 32904553,
+          "store_growth_bytes": 26686,
+          "local_fsync_ns": 1750983,
+          "publisher_ns": 28185226,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 39792640,
+          "bytes": 4096,
+          "ack_ns": 187390,
+          "flush_ns": 26552805,
+          "syncfs_ns": 1131562,
+          "total_ns": 27871757,
+          "store_growth_bytes": 26911,
+          "local_fsync_ns": 2632954,
+          "publisher_ns": 23759241,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38723584,
+          "bytes": 4096,
+          "ack_ns": 180090,
+          "flush_ns": 35688867,
+          "syncfs_ns": 2237473,
+          "total_ns": 38106430,
+          "store_growth_bytes": 26994,
+          "local_fsync_ns": 2238612,
+          "publisher_ns": 33251334,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 33726464,
+          "bytes": 4096,
+          "ack_ns": 217111,
+          "flush_ns": 32356062,
+          "syncfs_ns": 1031261,
+          "total_ns": 33604434,
+          "store_growth_bytes": 27187,
+          "local_fsync_ns": 2930153,
+          "publisher_ns": 29307079,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 34721792,
+          "bytes": 4096,
+          "ack_ns": 245300,
+          "flush_ns": 30759410,
+          "syncfs_ns": 2243703,
+          "total_ns": 33248413,
+          "store_growth_bytes": 27310,
+          "local_fsync_ns": 2020213,
+          "publisher_ns": 28579607,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 49381376,
+          "bytes": 4096,
+          "ack_ns": 156820,
+          "flush_ns": 27726177,
+          "syncfs_ns": 887821,
+          "total_ns": 28770818,
+          "store_growth_bytes": 27389,
+          "local_fsync_ns": 3805635,
+          "publisher_ns": 23667021,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43171840,
+          "bytes": 4096,
+          "ack_ns": 159811,
+          "flush_ns": 41901068,
+          "syncfs_ns": 1327861,
+          "total_ns": 43388740,
+          "store_growth_bytes": 27504,
+          "local_fsync_ns": 2315494,
+          "publisher_ns": 39469084,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43552768,
+          "bytes": 4096,
+          "ack_ns": 189071,
+          "flush_ns": 34307779,
+          "syncfs_ns": 4734856,
+          "total_ns": 39231706,
+          "store_growth_bytes": 27579,
+          "local_fsync_ns": 1896542,
+          "publisher_ns": 32229727,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 42659840,
+          "bytes": 4096,
+          "ack_ns": 179730,
+          "flush_ns": 37868104,
+          "syncfs_ns": 1126892,
+          "total_ns": 39174726,
+          "store_growth_bytes": 27668,
+          "local_fsync_ns": 5350358,
+          "publisher_ns": 32356366,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45355008,
+          "bytes": 4096,
+          "ack_ns": 259470,
+          "flush_ns": 26835939,
+          "syncfs_ns": 2199123,
+          "total_ns": 29294532,
+          "store_growth_bytes": 27747,
+          "local_fsync_ns": 2730734,
+          "publisher_ns": 23977054,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 40046592,
+          "bytes": 4096,
+          "ack_ns": 194741,
+          "flush_ns": 23313113,
+          "syncfs_ns": 2258123,
+          "total_ns": 25765977,
+          "store_growth_bytes": 27835,
+          "local_fsync_ns": 1765372,
+          "publisher_ns": 21402321,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44986368,
+          "bytes": 4096,
+          "ack_ns": 198541,
+          "flush_ns": 32380396,
+          "syncfs_ns": 1337192,
+          "total_ns": 33916129,
+          "store_growth_bytes": 27978,
+          "local_fsync_ns": 3128064,
+          "publisher_ns": 29100582,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44597248,
+          "bytes": 4096,
+          "ack_ns": 182850,
+          "flush_ns": 26372838,
+          "syncfs_ns": 1327892,
+          "total_ns": 27883580,
+          "store_growth_bytes": 150179,
+          "local_fsync_ns": 1672583,
+          "publisher_ns": 24515415,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43999232,
+          "bytes": 4096,
+          "ack_ns": 186531,
+          "flush_ns": 26113817,
+          "syncfs_ns": 869051,
+          "total_ns": 27169399,
+          "store_growth_bytes": 28023,
+          "local_fsync_ns": 3983036,
+          "publisher_ns": 21976831,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47837184,
+          "bytes": 4096,
+          "ack_ns": 117040,
+          "flush_ns": 24063464,
+          "syncfs_ns": 897391,
+          "total_ns": 25077895,
+          "store_growth_bytes": 28133,
+          "local_fsync_ns": 1501792,
+          "publisher_ns": 22467952,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45895680,
+          "bytes": 4096,
+          "ack_ns": 159780,
+          "flush_ns": 35453611,
+          "syncfs_ns": 2891364,
+          "total_ns": 38504755,
+          "store_growth_bytes": 82070,
+          "local_fsync_ns": 2260813,
+          "publisher_ns": 33000237,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47964160,
+          "bytes": 4096,
+          "ack_ns": 189930,
+          "flush_ns": 26390988,
+          "syncfs_ns": 877281,
+          "total_ns": 27458199,
+          "store_growth_bytes": 28213,
+          "local_fsync_ns": 4027476,
+          "publisher_ns": 22268282,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 39096320,
+          "bytes": 4096,
+          "ack_ns": 129541,
+          "flush_ns": 20364879,
+          "syncfs_ns": 897641,
+          "total_ns": 21392061,
+          "store_growth_bytes": 28315,
+          "local_fsync_ns": 1279251,
+          "publisher_ns": 18963507,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47534080,
+          "bytes": 4096,
+          "ack_ns": 129310,
+          "flush_ns": 23173833,
+          "syncfs_ns": 1254112,
+          "total_ns": 24557255,
+          "store_growth_bytes": 28418,
+          "local_fsync_ns": 1647422,
+          "publisher_ns": 21346871,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45113344,
+          "bytes": 4096,
+          "ack_ns": 188390,
+          "flush_ns": 24427914,
+          "syncfs_ns": 1169942,
+          "total_ns": 25786246,
+          "store_growth_bytes": 151341,
+          "local_fsync_ns": 1869642,
+          "publisher_ns": 22454232,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 41922560,
+          "bytes": 4096,
+          "ack_ns": 127070,
+          "flush_ns": 18313446,
+          "syncfs_ns": 891681,
+          "total_ns": 19332197,
+          "store_growth_bytes": 28608,
+          "local_fsync_ns": 1510372,
+          "publisher_ns": 16716004,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 66682880,
+          "bytes": 16384,
+          "ack_ns": 199020,
+          "flush_ns": 28932011,
+          "syncfs_ns": 1874513,
+          "total_ns": 31005544,
+          "store_growth_bytes": 41076,
+          "local_fsync_ns": 2976334,
+          "publisher_ns": 25755807,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53739520,
+          "bytes": 16384,
+          "ack_ns": 185440,
+          "flush_ns": 34919190,
+          "syncfs_ns": 3005074,
+          "total_ns": 38109704,
+          "store_growth_bytes": 41156,
+          "local_fsync_ns": 2056763,
+          "publisher_ns": 32731317,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 60522496,
+          "bytes": 16384,
+          "ack_ns": 194230,
+          "flush_ns": 22697023,
+          "syncfs_ns": 1208621,
+          "total_ns": 24099874,
+          "store_growth_bytes": 41785,
+          "local_fsync_ns": 2601824,
+          "publisher_ns": 19941398,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 56934400,
+          "bytes": 16384,
+          "ack_ns": 610101,
+          "flush_ns": 36501472,
+          "syncfs_ns": 1863823,
+          "total_ns": 38975396,
+          "store_growth_bytes": 41974,
+          "local_fsync_ns": 3367645,
+          "publisher_ns": 32698897,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 52281344,
+          "bytes": 16384,
+          "ack_ns": 604041,
+          "flush_ns": 31219945,
+          "syncfs_ns": 1216531,
+          "total_ns": 33040517,
+          "store_growth_bytes": 42159,
+          "local_fsync_ns": 2892754,
+          "publisher_ns": 28081670,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 51871744,
+          "bytes": 16384,
+          "ack_ns": 239450,
+          "flush_ns": 31332055,
+          "syncfs_ns": 2089743,
+          "total_ns": 33661248,
+          "store_growth_bytes": 42253,
+          "local_fsync_ns": 2094272,
+          "publisher_ns": 29064022,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 52723712,
+          "bytes": 16384,
+          "ack_ns": 243660,
+          "flush_ns": 39889288,
+          "syncfs_ns": 4054955,
+          "total_ns": 44187903,
+          "store_growth_bytes": 42335,
+          "local_fsync_ns": 3375755,
+          "publisher_ns": 36259731,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62144512,
+          "bytes": 16384,
+          "ack_ns": 230071,
+          "flush_ns": 31874565,
+          "syncfs_ns": 1373222,
+          "total_ns": 33477858,
+          "store_growth_bytes": 42583,
+          "local_fsync_ns": 2530493,
+          "publisher_ns": 29188672,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62701568,
+          "bytes": 16384,
+          "ack_ns": 198410,
+          "flush_ns": 32209807,
+          "syncfs_ns": 2366573,
+          "total_ns": 34774790,
+          "store_growth_bytes": 42680,
+          "local_fsync_ns": 4011885,
+          "publisher_ns": 28088571,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 59490304,
+          "bytes": 16384,
+          "ack_ns": 252460,
+          "flush_ns": 34681822,
+          "syncfs_ns": 1823432,
+          "total_ns": 36757714,
+          "store_growth_bytes": 42815,
+          "local_fsync_ns": 2892314,
+          "publisher_ns": 31647318,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 61882368,
+          "bytes": 16384,
+          "ack_ns": 211190,
+          "flush_ns": 36629676,
+          "syncfs_ns": 888072,
+          "total_ns": 37728938,
+          "store_growth_bytes": 42935,
+          "local_fsync_ns": 2608454,
+          "publisher_ns": 33899062,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55083008,
+          "bytes": 16384,
+          "ack_ns": 151060,
+          "flush_ns": 26093071,
+          "syncfs_ns": 2222313,
+          "total_ns": 28466444,
+          "store_growth_bytes": 43027,
+          "local_fsync_ns": 1849412,
+          "publisher_ns": 24116868,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53280768,
+          "bytes": 16384,
+          "ack_ns": 198470,
+          "flush_ns": 28046324,
+          "syncfs_ns": 1877592,
+          "total_ns": 30122386,
+          "store_growth_bytes": 43121,
+          "local_fsync_ns": 3930186,
+          "publisher_ns": 23934767,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 61210624,
+          "bytes": 16384,
+          "ack_ns": 247500,
+          "flush_ns": 27125732,
+          "syncfs_ns": 2021883,
+          "total_ns": 29395115,
+          "store_growth_bytes": 43217,
+          "local_fsync_ns": 3919576,
+          "publisher_ns": 23060906,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58572800,
+          "bytes": 16384,
+          "ack_ns": 201100,
+          "flush_ns": 29227665,
+          "syncfs_ns": 1111542,
+          "total_ns": 30540307,
+          "store_growth_bytes": 43332,
+          "local_fsync_ns": 2801344,
+          "publisher_ns": 26282711,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 63586304,
+          "bytes": 16384,
+          "ack_ns": 158560,
+          "flush_ns": 30161877,
+          "syncfs_ns": 957691,
+          "total_ns": 31278128,
+          "store_growth_bytes": 43478,
+          "local_fsync_ns": 3177224,
+          "publisher_ns": 26888152,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62799872,
+          "bytes": 16384,
+          "ack_ns": 439810,
+          "flush_ns": 29243845,
+          "syncfs_ns": 1162822,
+          "total_ns": 30846477,
+          "store_growth_bytes": 125478,
+          "local_fsync_ns": 3545406,
+          "publisher_ns": 25542699,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 51986432,
+          "bytes": 16384,
+          "ack_ns": 165890,
+          "flush_ns": 26173711,
+          "syncfs_ns": 950271,
+          "total_ns": 27289872,
+          "store_growth_bytes": 43652,
+          "local_fsync_ns": 5665729,
+          "publisher_ns": 20392991,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 65912832,
+          "bytes": 16384,
+          "ack_ns": 153931,
+          "flush_ns": 32001749,
+          "syncfs_ns": 2515144,
+          "total_ns": 34670824,
+          "store_growth_bytes": 43750,
+          "local_fsync_ns": 2338103,
+          "publisher_ns": 29508066,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 66256896,
+          "bytes": 16384,
+          "ack_ns": 211370,
+          "flush_ns": 33889532,
+          "syncfs_ns": 1958503,
+          "total_ns": 36059405,
+          "store_growth_bytes": 43882,
+          "local_fsync_ns": 2275843,
+          "publisher_ns": 31473029,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55427072,
+          "bytes": 16384,
+          "ack_ns": 198940,
+          "flush_ns": 22317025,
+          "syncfs_ns": 1590392,
+          "total_ns": 24106357,
+          "store_growth_bytes": 43999,
+          "local_fsync_ns": 1774642,
+          "publisher_ns": 20408582,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 57786368,
+          "bytes": 16384,
+          "ack_ns": 175000,
+          "flush_ns": 28177853,
+          "syncfs_ns": 1068512,
+          "total_ns": 29421365,
+          "store_growth_bytes": 44092,
+          "local_fsync_ns": 2086263,
+          "publisher_ns": 25983090,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53952512,
+          "bytes": 16384,
+          "ack_ns": 173480,
+          "flush_ns": 24545998,
+          "syncfs_ns": 1487753,
+          "total_ns": 26207231,
+          "store_growth_bytes": 44161,
+          "local_fsync_ns": 1753243,
+          "publisher_ns": 22688955,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58376192,
+          "bytes": 16384,
+          "ack_ns": 235951,
+          "flush_ns": 33097111,
+          "syncfs_ns": 3534215,
+          "total_ns": 36867277,
+          "store_growth_bytes": 44276,
+          "local_fsync_ns": 2624284,
+          "publisher_ns": 30155897,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 64094208,
+          "bytes": 16384,
+          "ack_ns": 489611,
+          "flush_ns": 42436795,
+          "syncfs_ns": 1214553,
+          "total_ns": 44140959,
+          "store_growth_bytes": 44375,
+          "local_fsync_ns": 3762476,
+          "publisher_ns": 38197848,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 56868864,
+          "bytes": 16384,
+          "ack_ns": 238731,
+          "flush_ns": 25692820,
+          "syncfs_ns": 1147721,
+          "total_ns": 27079272,
+          "store_growth_bytes": 93603,
+          "local_fsync_ns": 2208653,
+          "publisher_ns": 23347196,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 57622528,
+          "bytes": 16384,
+          "ack_ns": 192131,
+          "flush_ns": 25343759,
+          "syncfs_ns": 1654842,
+          "total_ns": 27190732,
+          "store_growth_bytes": 44553,
+          "local_fsync_ns": 1955303,
+          "publisher_ns": 23217665,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62291968,
+          "bytes": 16384,
+          "ack_ns": 206161,
+          "flush_ns": 35434934,
+          "syncfs_ns": 1607443,
+          "total_ns": 37248538,
+          "store_growth_bytes": 44646,
+          "local_fsync_ns": 2064523,
+          "publisher_ns": 33252211,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 64913408,
+          "bytes": 16384,
+          "ack_ns": 239151,
+          "flush_ns": 29823146,
+          "syncfs_ns": 2661733,
+          "total_ns": 32724030,
+          "store_growth_bytes": 44741,
+          "local_fsync_ns": 2290003,
+          "publisher_ns": 27383052,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 65437696,
+          "bytes": 16384,
+          "ack_ns": 363821,
+          "flush_ns": 40816883,
+          "syncfs_ns": 2964644,
+          "total_ns": 44145348,
+          "store_growth_bytes": 44826,
+          "local_fsync_ns": 3906466,
+          "publisher_ns": 36538256,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55754752,
+          "bytes": 16384,
+          "ack_ns": 669491,
+          "flush_ns": 45683970,
+          "syncfs_ns": 2153204,
+          "total_ns": 48506665,
+          "store_growth_bytes": 44872,
+          "local_fsync_ns": 5418979,
+          "publisher_ns": 39957661,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58802176,
+          "bytes": 16384,
+          "ack_ns": 322270,
+          "flush_ns": 55124151,
+          "syncfs_ns": 4268907,
+          "total_ns": 59715328,
+          "store_growth_bytes": 45002,
+          "local_fsync_ns": 4468288,
+          "publisher_ns": 50484193,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        }
+      ]
+    },
+    "candidate": {
+      "sha256": "f9eed54f5182d29efd8469dcc98d606e8d96da1570fcdeeb3036ccb334a87112",
+      "writes": [
+        {
+          "workload": "spread_4096",
+          "offset": 36327424,
+          "bytes": 4096,
+          "ack_ns": 1548093,
+          "flush_ns": 76196460,
+          "syncfs_ns": 4294339,
+          "total_ns": 82038892,
+          "store_growth_bytes": 25200,
+          "local_fsync_ns": 5696902,
+          "publisher_ns": 70126697,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 37535744,
+          "bytes": 4096,
+          "ack_ns": 3353727,
+          "flush_ns": 65243847,
+          "syncfs_ns": 2231944,
+          "total_ns": 70829518,
+          "store_growth_bytes": 25389,
+          "local_fsync_ns": 5208831,
+          "publisher_ns": 57108139,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38920192,
+          "bytes": 4096,
+          "ack_ns": 598821,
+          "flush_ns": 53163632,
+          "syncfs_ns": 7636996,
+          "total_ns": 61399449,
+          "store_growth_bytes": 25466,
+          "local_fsync_ns": 5385662,
+          "publisher_ns": 47357369,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47144960,
+          "bytes": 4096,
+          "ack_ns": 719762,
+          "flush_ns": 62106160,
+          "syncfs_ns": 3185657,
+          "total_ns": 66011579,
+          "store_growth_bytes": 25575,
+          "local_fsync_ns": 7871316,
+          "publisher_ns": 53773033,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44212224,
+          "bytes": 4096,
+          "ack_ns": 2431795,
+          "flush_ns": 67963843,
+          "syncfs_ns": 8759388,
+          "total_ns": 79155026,
+          "store_growth_bytes": 25770,
+          "local_fsync_ns": 5710332,
+          "publisher_ns": 61895630,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 49971200,
+          "bytes": 4096,
+          "ack_ns": 244251,
+          "flush_ns": 55239916,
+          "syncfs_ns": 3382087,
+          "total_ns": 58866254,
+          "store_growth_bytes": 26063,
+          "local_fsync_ns": 4263779,
+          "publisher_ns": 50801676,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44716032,
+          "bytes": 4096,
+          "ack_ns": 361481,
+          "flush_ns": 58782583,
+          "syncfs_ns": 6935665,
+          "total_ns": 66079729,
+          "store_growth_bytes": 26222,
+          "local_fsync_ns": 4990581,
+          "publisher_ns": 53438692,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 46174208,
+          "bytes": 4096,
+          "ack_ns": 378290,
+          "flush_ns": 48090431,
+          "syncfs_ns": 3078857,
+          "total_ns": 51547578,
+          "store_growth_bytes": 89713,
+          "local_fsync_ns": 3906788,
+          "publisher_ns": 43938672,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 36917248,
+          "bytes": 4096,
+          "ack_ns": 283591,
+          "flush_ns": 39414404,
+          "syncfs_ns": 2807876,
+          "total_ns": 42505871,
+          "store_growth_bytes": 26239,
+          "local_fsync_ns": 4564750,
+          "publisher_ns": 34526734,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45838336,
+          "bytes": 4096,
+          "ack_ns": 361490,
+          "flush_ns": 45052360,
+          "syncfs_ns": 7903128,
+          "total_ns": 53316978,
+          "store_growth_bytes": 26337,
+          "local_fsync_ns": 4000479,
+          "publisher_ns": 40698780,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 42024960,
+          "bytes": 4096,
+          "ack_ns": 709982,
+          "flush_ns": 64684262,
+          "syncfs_ns": 4201220,
+          "total_ns": 69595464,
+          "store_growth_bytes": 26614,
+          "local_fsync_ns": 4667680,
+          "publisher_ns": 59760842,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38039552,
+          "bytes": 4096,
+          "ack_ns": 3812189,
+          "flush_ns": 63431600,
+          "syncfs_ns": 14708342,
+          "total_ns": 81952131,
+          "store_growth_bytes": 26686,
+          "local_fsync_ns": 2663046,
+          "publisher_ns": 59562821,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 39792640,
+          "bytes": 4096,
+          "ack_ns": 485261,
+          "flush_ns": 60620054,
+          "syncfs_ns": 5768573,
+          "total_ns": 66873888,
+          "store_growth_bytes": 26911,
+          "local_fsync_ns": 6512135,
+          "publisher_ns": 53835009,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 38723584,
+          "bytes": 4096,
+          "ack_ns": 260940,
+          "flush_ns": 74088044,
+          "syncfs_ns": 5283222,
+          "total_ns": 79632206,
+          "store_growth_bytes": 26994,
+          "local_fsync_ns": 20566045,
+          "publisher_ns": 51300654,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 33726464,
+          "bytes": 4096,
+          "ack_ns": 538521,
+          "flush_ns": 69627714,
+          "syncfs_ns": 6265404,
+          "total_ns": 76431639,
+          "store_growth_bytes": 27187,
+          "local_fsync_ns": 9877392,
+          "publisher_ns": 59341451,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 34721792,
+          "bytes": 4096,
+          "ack_ns": 878512,
+          "flush_ns": 55059562,
+          "syncfs_ns": 4413590,
+          "total_ns": 60351664,
+          "store_growth_bytes": 27310,
+          "local_fsync_ns": 5355602,
+          "publisher_ns": 49380869,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 49381376,
+          "bytes": 4096,
+          "ack_ns": 455491,
+          "flush_ns": 58119348,
+          "syncfs_ns": 2454056,
+          "total_ns": 61028895,
+          "store_growth_bytes": 27389,
+          "local_fsync_ns": 5498352,
+          "publisher_ns": 52191885,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43171840,
+          "bytes": 4096,
+          "ack_ns": 529511,
+          "flush_ns": 39508928,
+          "syncfs_ns": 2440425,
+          "total_ns": 42478864,
+          "store_growth_bytes": 27504,
+          "local_fsync_ns": 3672838,
+          "publisher_ns": 34637366,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43552768,
+          "bytes": 4096,
+          "ack_ns": 217841,
+          "flush_ns": 31063199,
+          "syncfs_ns": 3091897,
+          "total_ns": 34372937,
+          "store_growth_bytes": 27579,
+          "local_fsync_ns": 2613836,
+          "publisher_ns": 28180212,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 42659840,
+          "bytes": 4096,
+          "ack_ns": 486181,
+          "flush_ns": 37862494,
+          "syncfs_ns": 2932386,
+          "total_ns": 41281061,
+          "store_growth_bytes": 27668,
+          "local_fsync_ns": 3491868,
+          "publisher_ns": 34023705,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45355008,
+          "bytes": 4096,
+          "ack_ns": 207681,
+          "flush_ns": 40645839,
+          "syncfs_ns": 2987127,
+          "total_ns": 43840647,
+          "store_growth_bytes": 27747,
+          "local_fsync_ns": 3257707,
+          "publisher_ns": 37210902,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 40046592,
+          "bytes": 4096,
+          "ack_ns": 421921,
+          "flush_ns": 43188925,
+          "syncfs_ns": 2703686,
+          "total_ns": 46314532,
+          "store_growth_bytes": 27835,
+          "local_fsync_ns": 3453468,
+          "publisher_ns": 39427617,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44986368,
+          "bytes": 4096,
+          "ack_ns": 278461,
+          "flush_ns": 54574350,
+          "syncfs_ns": 3938249,
+          "total_ns": 58791060,
+          "store_growth_bytes": 27978,
+          "local_fsync_ns": 3547157,
+          "publisher_ns": 50693382,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 44597248,
+          "bytes": 4096,
+          "ack_ns": 502191,
+          "flush_ns": 57281343,
+          "syncfs_ns": 5155632,
+          "total_ns": 62939166,
+          "store_growth_bytes": 150179,
+          "local_fsync_ns": 8844281,
+          "publisher_ns": 48122251,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 43999232,
+          "bytes": 4096,
+          "ack_ns": 407671,
+          "flush_ns": 54552457,
+          "syncfs_ns": 6262794,
+          "total_ns": 61222922,
+          "store_growth_bytes": 28023,
+          "local_fsync_ns": 8470580,
+          "publisher_ns": 45795886,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47837184,
+          "bytes": 4096,
+          "ack_ns": 183300,
+          "flush_ns": 74081312,
+          "syncfs_ns": 2876937,
+          "total_ns": 77141549,
+          "store_growth_bytes": 28133,
+          "local_fsync_ns": 4915291,
+          "publisher_ns": 68783380,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45895680,
+          "bytes": 4096,
+          "ack_ns": 209251,
+          "flush_ns": 59628908,
+          "syncfs_ns": 1851174,
+          "total_ns": 61689333,
+          "store_growth_bytes": 82070,
+          "local_fsync_ns": 4366900,
+          "publisher_ns": 55142158,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47964160,
+          "bytes": 4096,
+          "ack_ns": 398261,
+          "flush_ns": 74997953,
+          "syncfs_ns": 9475002,
+          "total_ns": 84871216,
+          "store_growth_bytes": 28213,
+          "local_fsync_ns": 7269457,
+          "publisher_ns": 67400726,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 39096320,
+          "bytes": 4096,
+          "ack_ns": 12002397,
+          "flush_ns": 58296476,
+          "syncfs_ns": 2548086,
+          "total_ns": 72846959,
+          "store_growth_bytes": 28315,
+          "local_fsync_ns": 3640399,
+          "publisher_ns": 52502601,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 47534080,
+          "bytes": 4096,
+          "ack_ns": 881433,
+          "flush_ns": 74078552,
+          "syncfs_ns": 7299736,
+          "total_ns": 82259721,
+          "store_growth_bytes": 28418,
+          "local_fsync_ns": 7909098,
+          "publisher_ns": 65258422,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 45113344,
+          "bytes": 4096,
+          "ack_ns": 383821,
+          "flush_ns": 91706772,
+          "syncfs_ns": 1917525,
+          "total_ns": 94008118,
+          "store_growth_bytes": 151341,
+          "local_fsync_ns": 13347841,
+          "publisher_ns": 78120321,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_4096",
+          "offset": 41922560,
+          "bytes": 4096,
+          "ack_ns": 516771,
+          "flush_ns": 60596341,
+          "syncfs_ns": 13270401,
+          "total_ns": 74383513,
+          "store_growth_bytes": 28608,
+          "local_fsync_ns": 3630548,
+          "publisher_ns": 56545311,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 66682880,
+          "bytes": 16384,
+          "ack_ns": 623371,
+          "flush_ns": 58785927,
+          "syncfs_ns": 6284755,
+          "total_ns": 65694053,
+          "store_growth_bytes": 41076,
+          "local_fsync_ns": 5218452,
+          "publisher_ns": 53299194,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53739520,
+          "bytes": 16384,
+          "ack_ns": 228261,
+          "flush_ns": 69543121,
+          "syncfs_ns": 5147522,
+          "total_ns": 74918904,
+          "store_growth_bytes": 41156,
+          "local_fsync_ns": 9994113,
+          "publisher_ns": 58645536,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 60522496,
+          "bytes": 16384,
+          "ack_ns": 539861,
+          "flush_ns": 66047561,
+          "syncfs_ns": 3405848,
+          "total_ns": 69993270,
+          "store_growth_bytes": 41784,
+          "local_fsync_ns": 8362170,
+          "publisher_ns": 57269549,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 56934400,
+          "bytes": 16384,
+          "ack_ns": 581442,
+          "flush_ns": 77329487,
+          "syncfs_ns": 12888652,
+          "total_ns": 90799581,
+          "store_growth_bytes": 41974,
+          "local_fsync_ns": 2647677,
+          "publisher_ns": 74317310,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 52281344,
+          "bytes": 16384,
+          "ack_ns": 966402,
+          "flush_ns": 47107044,
+          "syncfs_ns": 4002600,
+          "total_ns": 52076046,
+          "store_growth_bytes": 42159,
+          "local_fsync_ns": 3774839,
+          "publisher_ns": 42790074,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 51871744,
+          "bytes": 16384,
+          "ack_ns": 571291,
+          "flush_ns": 49172570,
+          "syncfs_ns": 4717871,
+          "total_ns": 54461732,
+          "store_growth_bytes": 42253,
+          "local_fsync_ns": 4795662,
+          "publisher_ns": 44131747,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 52723712,
+          "bytes": 16384,
+          "ack_ns": 566291,
+          "flush_ns": 73415518,
+          "syncfs_ns": 1968885,
+          "total_ns": 75950694,
+          "store_growth_bytes": 42335,
+          "local_fsync_ns": 10947307,
+          "publisher_ns": 62214731,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62144512,
+          "bytes": 16384,
+          "ack_ns": 323681,
+          "flush_ns": 69200018,
+          "syncfs_ns": 11692097,
+          "total_ns": 81215796,
+          "store_growth_bytes": 42583,
+          "local_fsync_ns": 8363981,
+          "publisher_ns": 59125193,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62701568,
+          "bytes": 16384,
+          "ack_ns": 1997075,
+          "flush_ns": 101032245,
+          "syncfs_ns": 4103190,
+          "total_ns": 107132510,
+          "store_growth_bytes": 42679,
+          "local_fsync_ns": 19309767,
+          "publisher_ns": 80599625,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 59490304,
+          "bytes": 16384,
+          "ack_ns": 569912,
+          "flush_ns": 58992493,
+          "syncfs_ns": 3560028,
+          "total_ns": 63122433,
+          "store_growth_bytes": 42815,
+          "local_fsync_ns": 4780652,
+          "publisher_ns": 53949270,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 61882368,
+          "bytes": 16384,
+          "ack_ns": 387921,
+          "flush_ns": 53883041,
+          "syncfs_ns": 6556635,
+          "total_ns": 60827597,
+          "store_growth_bytes": 42935,
+          "local_fsync_ns": 4242320,
+          "publisher_ns": 49443910,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55083008,
+          "bytes": 16384,
+          "ack_ns": 623171,
+          "flush_ns": 60088936,
+          "syncfs_ns": 2813487,
+          "total_ns": 63525594,
+          "store_growth_bytes": 43027,
+          "local_fsync_ns": 5896065,
+          "publisher_ns": 53788590,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53280768,
+          "bytes": 16384,
+          "ack_ns": 473242,
+          "flush_ns": 55953405,
+          "syncfs_ns": 2781377,
+          "total_ns": 59208024,
+          "store_growth_bytes": 43121,
+          "local_fsync_ns": 3543848,
+          "publisher_ns": 52133997,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 61210624,
+          "bytes": 16384,
+          "ack_ns": 521721,
+          "flush_ns": 57575726,
+          "syncfs_ns": 6137976,
+          "total_ns": 64235423,
+          "store_growth_bytes": 43217,
+          "local_fsync_ns": 3537889,
+          "publisher_ns": 53591416,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58572800,
+          "bytes": 16384,
+          "ack_ns": 422661,
+          "flush_ns": 55928822,
+          "syncfs_ns": 5044283,
+          "total_ns": 61395766,
+          "store_growth_bytes": 43332,
+          "local_fsync_ns": 9768725,
+          "publisher_ns": 45761836,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 63586304,
+          "bytes": 16384,
+          "ack_ns": 517922,
+          "flush_ns": 56122702,
+          "syncfs_ns": 2172845,
+          "total_ns": 58813469,
+          "store_growth_bytes": 43478,
+          "local_fsync_ns": 5690465,
+          "publisher_ns": 49990227,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62799872,
+          "bytes": 16384,
+          "ack_ns": 387441,
+          "flush_ns": 49132944,
+          "syncfs_ns": 1784775,
+          "total_ns": 51305160,
+          "store_growth_bytes": 125478,
+          "local_fsync_ns": 4537032,
+          "publisher_ns": 44256802,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 51986432,
+          "bytes": 16384,
+          "ack_ns": 209401,
+          "flush_ns": 40265742,
+          "syncfs_ns": 1751034,
+          "total_ns": 42226177,
+          "store_growth_bytes": 43652,
+          "local_fsync_ns": 2620196,
+          "publisher_ns": 37487375,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 65912832,
+          "bytes": 16384,
+          "ack_ns": 452642,
+          "flush_ns": 51856191,
+          "syncfs_ns": 2937767,
+          "total_ns": 55246600,
+          "store_growth_bytes": 43750,
+          "local_fsync_ns": 7017427,
+          "publisher_ns": 44645984,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 66256896,
+          "bytes": 16384,
+          "ack_ns": 480741,
+          "flush_ns": 64642824,
+          "syncfs_ns": 4625941,
+          "total_ns": 69749506,
+          "store_growth_bytes": 43882,
+          "local_fsync_ns": 3994481,
+          "publisher_ns": 60148792,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55427072,
+          "bytes": 16384,
+          "ack_ns": 453631,
+          "flush_ns": 58358538,
+          "syncfs_ns": 4037850,
+          "total_ns": 62850019,
+          "store_growth_bytes": 43999,
+          "local_fsync_ns": 3701029,
+          "publisher_ns": 53026025,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 57786368,
+          "bytes": 16384,
+          "ack_ns": 441621,
+          "flush_ns": 56231853,
+          "syncfs_ns": 3302298,
+          "total_ns": 59975772,
+          "store_growth_bytes": 44093,
+          "local_fsync_ns": 6113066,
+          "publisher_ns": 49835646,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 53952512,
+          "bytes": 16384,
+          "ack_ns": 166401,
+          "flush_ns": 56057472,
+          "syncfs_ns": 2126015,
+          "total_ns": 58349888,
+          "store_growth_bytes": 44162,
+          "local_fsync_ns": 7769260,
+          "publisher_ns": 48158771,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58376192,
+          "bytes": 16384,
+          "ack_ns": 271690,
+          "flush_ns": 46873329,
+          "syncfs_ns": 4501531,
+          "total_ns": 51646550,
+          "store_growth_bytes": 44276,
+          "local_fsync_ns": 5385924,
+          "publisher_ns": 41318285,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 64094208,
+          "bytes": 16384,
+          "ack_ns": 566811,
+          "flush_ns": 43359710,
+          "syncfs_ns": 5130883,
+          "total_ns": 49057404,
+          "store_growth_bytes": 44375,
+          "local_fsync_ns": 3144318,
+          "publisher_ns": 40075592,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 56868864,
+          "bytes": 16384,
+          "ack_ns": 1758595,
+          "flush_ns": 53041854,
+          "syncfs_ns": 4688552,
+          "total_ns": 59489001,
+          "store_growth_bytes": 93603,
+          "local_fsync_ns": 4533091,
+          "publisher_ns": 48267113,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 57622528,
+          "bytes": 16384,
+          "ack_ns": 528882,
+          "flush_ns": 63351046,
+          "syncfs_ns": 4657583,
+          "total_ns": 68537511,
+          "store_growth_bytes": 44552,
+          "local_fsync_ns": 5078023,
+          "publisher_ns": 57790953,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 62291968,
+          "bytes": 16384,
+          "ack_ns": 579592,
+          "flush_ns": 57804532,
+          "syncfs_ns": 5053474,
+          "total_ns": 63437598,
+          "store_growth_bytes": 44646,
+          "local_fsync_ns": 8223092,
+          "publisher_ns": 49201310,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 64913408,
+          "bytes": 16384,
+          "ack_ns": 937202,
+          "flush_ns": 54520684,
+          "syncfs_ns": 2153086,
+          "total_ns": 57610972,
+          "store_growth_bytes": 44741,
+          "local_fsync_ns": 5514505,
+          "publisher_ns": 48855549,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 65437696,
+          "bytes": 16384,
+          "ack_ns": 601241,
+          "flush_ns": 47067834,
+          "syncfs_ns": 2967958,
+          "total_ns": 50637033,
+          "store_growth_bytes": 44825,
+          "local_fsync_ns": 7300099,
+          "publisher_ns": 39344184,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 55754752,
+          "bytes": 16384,
+          "ack_ns": 1034523,
+          "flush_ns": 56070328,
+          "syncfs_ns": 3086688,
+          "total_ns": 60191539,
+          "store_growth_bytes": 44872,
+          "local_fsync_ns": 5758106,
+          "publisher_ns": 49855451,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        },
+        {
+          "workload": "spread_16384",
+          "offset": 58802176,
+          "bytes": 16384,
+          "ack_ns": 399781,
+          "flush_ns": 42198782,
+          "syncfs_ns": 7361979,
+          "total_ns": 49960542,
+          "store_growth_bytes": 45002,
+          "local_fsync_ns": 3902240,
+          "publisher_ns": 35781934,
+          "write_received_bytes": 0,
+          "drain_received_bytes": 0,
+          "publish_received_bytes": 0
+        }
+      ]
+    }
+  },
+  "diagnostics": {
+    "baseline": [
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5160586,
+        "publisher_ns": 40176963,
+        "inclusive_ns": {
+          "http_head": 3133360,
+          "record": 2583288,
+          "native_patch": 22341648,
+          "gateway_patch": 23069430,
+          "http_patch": 24285084,
+          "http_tree": 6893981,
+          "acknowledge": 2360568
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5369756,
+        "publisher_ns": 58038757,
+        "inclusive_ns": {
+          "http_head": 4207373,
+          "record": 4924495,
+          "native_patch": 23110141,
+          "gateway_patch": 24883416,
+          "http_patch": 29315159,
+          "http_tree": 9054038,
+          "acknowledge": 9473609
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 6736751,
+        "publisher_ns": 62828672,
+        "inclusive_ns": {
+          "http_head": 3849991,
+          "record": 4466044,
+          "native_patch": 31039115,
+          "gateway_patch": 32888061,
+          "http_patch": 34636596,
+          "http_tree": 11421165,
+          "acknowledge": 6294189
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 8202545,
+        "publisher_ns": 108474362,
+        "inclusive_ns": {
+          "http_head": 2734398,
+          "record": 7547453,
+          "native_patch": 73920096,
+          "gateway_patch": 74846788,
+          "http_patch": 83389165,
+          "http_tree": 6409709,
+          "acknowledge": 7425442
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 24576017,
+        "publisher_ns": 63823502,
+        "inclusive_ns": {
+          "http_head": 1701696,
+          "record": 5092416,
+          "native_patch": 38109320,
+          "gateway_patch": 38812532,
+          "http_patch": 45891955,
+          "http_tree": 6640101,
+          "acknowledge": 3509511
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 7822445,
+        "publisher_ns": 108564183,
+        "inclusive_ns": {
+          "http_head": 6436570,
+          "record": 20258925,
+          "native_patch": 49142515,
+          "gateway_patch": 50555130,
+          "http_patch": 53103808,
+          "http_tree": 24610877,
+          "acknowledge": 3051740
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3329590,
+        "publisher_ns": 40932329,
+        "inclusive_ns": {
+          "http_head": 1847695,
+          "record": 8835649,
+          "native_patch": 13403212,
+          "gateway_patch": 13997874,
+          "http_patch": 16775623,
+          "http_tree": 8448587,
+          "acknowledge": 3819302
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3082550,
+        "publisher_ns": 50401319,
+        "inclusive_ns": {
+          "http_head": 2573088,
+          "record": 4312073,
+          "native_patch": 25392111,
+          "gateway_patch": 25926392,
+          "http_patch": 27230696,
+          "http_tree": 8543258,
+          "acknowledge": 6902392
+        },
+        "storage": {
+          "patch_read_bytes": 67586,
+          "patch_write_bytes": 67586,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4800595,
+        "publisher_ns": 44429660,
+        "inclusive_ns": {
+          "http_head": 2290617,
+          "record": 3857083,
+          "native_patch": 23282823,
+          "gateway_patch": 23740275,
+          "http_patch": 25658901,
+          "http_tree": 5464217,
+          "acknowledge": 5009105
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3448461,
+        "publisher_ns": 44814811,
+        "inclusive_ns": {
+          "http_head": 5076096,
+          "record": 5832519,
+          "native_patch": 23947826,
+          "gateway_patch": 24494998,
+          "http_patch": 25755412,
+          "http_tree": 5586707,
+          "acknowledge": 1624985
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 1551535,
+        "publisher_ns": 26855365,
+        "inclusive_ns": {
+          "http_head": 971913,
+          "record": 1675826,
+          "native_patch": 13338852,
+          "gateway_patch": 13852344,
+          "http_patch": 14951917,
+          "http_tree": 6053769,
+          "acknowledge": 2194127
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3738182,
+        "publisher_ns": 45761654,
+        "inclusive_ns": {
+          "http_head": 1639385,
+          "record": 3917713,
+          "native_patch": 18300298,
+          "gateway_patch": 18915560,
+          "http_patch": 21000686,
+          "http_tree": 6651641,
+          "acknowledge": 11480496
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 6467490,
+        "publisher_ns": 45265463,
+        "inclusive_ns": {
+          "http_head": 2457207,
+          "record": 4196873,
+          "native_patch": 24730188,
+          "gateway_patch": 25268060,
+          "http_patch": 27137476,
+          "http_tree": 7892476,
+          "acknowledge": 2631118
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5575137,
+        "publisher_ns": 55061394,
+        "inclusive_ns": {
+          "http_head": 3774792,
+          "record": 2767029,
+          "native_patch": 26544344,
+          "gateway_patch": 27556257,
+          "http_patch": 32199631,
+          "http_tree": 9958482,
+          "acknowledge": 5272867
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 6576051,
+        "publisher_ns": 56055007,
+        "inclusive_ns": {
+          "http_head": 5064776,
+          "record": 7760535,
+          "native_patch": 29769745,
+          "gateway_patch": 30274616,
+          "http_patch": 32411642,
+          "http_tree": 6126039,
+          "acknowledge": 3635541
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 7722685,
+        "publisher_ns": 59706138,
+        "inclusive_ns": {
+          "http_head": 1403784,
+          "record": 8349306,
+          "native_patch": 24895969,
+          "gateway_patch": 25963722,
+          "http_patch": 29593343,
+          "http_tree": 14823527,
+          "acknowledge": 4221033
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 6296939,
+        "publisher_ns": 107857171,
+        "inclusive_ns": {
+          "http_head": 4964767,
+          "record": 11825216,
+          "native_patch": 71593726,
+          "gateway_patch": 72184488,
+          "http_patch": 74418655,
+          "http_tree": 7402483,
+          "acknowledge": 8249617
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 10245762,
+        "publisher_ns": 80243434,
+        "inclusive_ns": {
+          "http_head": 2585849,
+          "record": 8885259,
+          "native_patch": 38191631,
+          "gateway_patch": 39155823,
+          "http_patch": 42397574,
+          "http_tree": 18687769,
+          "acknowledge": 6690671
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 7789184,
+        "publisher_ns": 48209842,
+        "inclusive_ns": {
+          "http_head": 2574388,
+          "record": 4284604,
+          "native_patch": 23195003,
+          "gateway_patch": 23845045,
+          "http_patch": 27063525,
+          "http_tree": 7860555,
+          "acknowledge": 5611607
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 13957274,
+        "publisher_ns": 86219971,
+        "inclusive_ns": {
+          "http_head": 5305938,
+          "record": 3301581,
+          "native_patch": 46256101,
+          "gateway_patch": 47036443,
+          "http_patch": 54350177,
+          "http_tree": 13552984,
+          "acknowledge": 8175917
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3984073,
+        "publisher_ns": 38973677,
+        "inclusive_ns": {
+          "http_head": 2248537,
+          "record": 3079000,
+          "native_patch": 17912729,
+          "gateway_patch": 18368770,
+          "http_patch": 21400490,
+          "http_tree": 7531435,
+          "acknowledge": 3906853
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 7408334,
+        "publisher_ns": 50861086,
+        "inclusive_ns": {
+          "http_head": 2875620,
+          "record": 6421481,
+          "native_patch": 23241336,
+          "gateway_patch": 23826108,
+          "http_patch": 30959051,
+          "http_tree": 6879553,
+          "acknowledge": 2790969
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4911286,
+        "publisher_ns": 58575320,
+        "inclusive_ns": {
+          "http_head": 4167693,
+          "record": 4050653,
+          "native_patch": 28038052,
+          "gateway_patch": 29037825,
+          "http_patch": 32345925,
+          "http_tree": 10669485,
+          "acknowledge": 3616972
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3731542,
+        "publisher_ns": 44423825,
+        "inclusive_ns": {
+          "http_head": 3614512,
+          "record": 2765999,
+          "native_patch": 24552290,
+          "gateway_patch": 24974332,
+          "http_patch": 26638457,
+          "http_tree": 8048696,
+          "acknowledge": 2163358
+        },
+        "storage": {
+          "patch_read_bytes": 126292,
+          "patch_write_bytes": 126292,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2211577,
+        "publisher_ns": 40758253,
+        "inclusive_ns": {
+          "http_head": 1497275,
+          "record": 2853619,
+          "native_patch": 17138156,
+          "gateway_patch": 17569587,
+          "http_patch": 18586530,
+          "http_tree": 12467221,
+          "acknowledge": 4631575
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5760749,
+        "publisher_ns": 38909057,
+        "inclusive_ns": {
+          "http_head": 1882816,
+          "record": 4263923,
+          "native_patch": 21061808,
+          "gateway_patch": 21605810,
+          "http_patch": 23904668,
+          "http_tree": 5519378,
+          "acknowledge": 2613149
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 7585814,
+        "publisher_ns": 40401572,
+        "inclusive_ns": {
+          "http_head": 1336054,
+          "record": 2013646,
+          "native_patch": 25224883,
+          "gateway_patch": 25746004,
+          "http_patch": 26880337,
+          "http_tree": 5098097,
+          "acknowledge": 4215514
+        },
+        "storage": {
+          "patch_read_bytes": 58028,
+          "patch_write_bytes": 58028,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4074574,
+        "publisher_ns": 56154163,
+        "inclusive_ns": {
+          "http_head": 1784046,
+          "record": 7022132,
+          "native_patch": 26806517,
+          "gateway_patch": 27524819,
+          "http_patch": 29778037,
+          "http_tree": 12570031,
+          "acknowledge": 3963992
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5531628,
+        "publisher_ns": 55357510,
+        "inclusive_ns": {
+          "http_head": 10129474,
+          "record": 5874908,
+          "native_patch": 25759434,
+          "gateway_patch": 26321426,
+          "http_patch": 28542632,
+          "http_tree": 6495801,
+          "acknowledge": 3323611
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5534188,
+        "publisher_ns": 50107123,
+        "inclusive_ns": {
+          "http_head": 2736889,
+          "record": 2917260,
+          "native_patch": 26856358,
+          "gateway_patch": 27790561,
+          "http_patch": 31543603,
+          "http_tree": 8865679,
+          "acknowledge": 2952259
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5047617,
+        "publisher_ns": 57528737,
+        "inclusive_ns": {
+          "http_head": 2522548,
+          "record": 5222707,
+          "native_patch": 27243519,
+          "gateway_patch": 27922940,
+          "http_patch": 30531219,
+          "http_tree": 7466774,
+          "acknowledge": 10837055
+        },
+        "storage": {
+          "patch_read_bytes": 254636,
+          "patch_write_bytes": 126976,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2777709,
+        "publisher_ns": 60309496,
+        "inclusive_ns": {
+          "http_head": 2043316,
+          "record": 5262267,
+          "native_patch": 32405436,
+          "gateway_patch": 32914537,
+          "http_patch": 34095251,
+          "http_tree": 13141222,
+          "acknowledge": 5008076
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2994280,
+        "publisher_ns": 57893009,
+        "inclusive_ns": {
+          "http_head": 2368137,
+          "record": 4046444,
+          "native_patch": 25371643,
+          "gateway_patch": 25902694,
+          "http_patch": 28158932,
+          "http_tree": 16315444,
+          "acknowledge": 5151766
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4270404,
+        "publisher_ns": 56798395,
+        "inclusive_ns": {
+          "http_head": 1144134,
+          "record": 7422675,
+          "native_patch": 24589920,
+          "gateway_patch": 25314742,
+          "http_patch": 29717377,
+          "http_tree": 11976869,
+          "acknowledge": 5611228
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4234084,
+        "publisher_ns": 48116606,
+        "inclusive_ns": {
+          "http_head": 2192557,
+          "record": 6979853,
+          "native_patch": 22035911,
+          "gateway_patch": 22644254,
+          "http_patch": 24779161,
+          "http_tree": 9323421,
+          "acknowledge": 3741262
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3101480,
+        "publisher_ns": 50339854,
+        "inclusive_ns": {
+          "http_head": 4725656,
+          "record": 3288790,
+          "native_patch": 16023462,
+          "gateway_patch": 16579494,
+          "http_patch": 18086869,
+          "http_tree": 15754081,
+          "acknowledge": 7417774
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 9489691,
+        "publisher_ns": 83234628,
+        "inclusive_ns": {
+          "http_head": 2935480,
+          "record": 3579332,
+          "native_patch": 44509239,
+          "gateway_patch": 45824634,
+          "http_patch": 51166231,
+          "http_tree": 15263122,
+          "acknowledge": 9225401
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 8152697,
+        "publisher_ns": 54591923,
+        "inclusive_ns": {
+          "http_head": 2493088,
+          "record": 7757576,
+          "native_patch": 25715576,
+          "gateway_patch": 27131582,
+          "http_patch": 31046095,
+          "http_tree": 6043970,
+          "acknowledge": 3069211
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1873657,
+        "publisher_ns": 43425146,
+        "inclusive_ns": {
+          "http_head": 1068963,
+          "record": 4260375,
+          "native_patch": 15373531,
+          "gateway_patch": 15920043,
+          "http_patch": 17302608,
+          "http_tree": 16201515,
+          "acknowledge": 3639993
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4741366,
+        "publisher_ns": 81282363,
+        "inclusive_ns": {
+          "http_head": 2784469,
+          "record": 10855996,
+          "native_patch": 41244768,
+          "gateway_patch": 41878651,
+          "http_patch": 44636990,
+          "http_tree": 12289181,
+          "acknowledge": 9520812
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 6703423,
+        "publisher_ns": 92796012,
+        "inclusive_ns": {
+          "http_head": 3313681,
+          "record": 5474508,
+          "native_patch": 52725026,
+          "gateway_patch": 53282938,
+          "http_patch": 55406306,
+          "http_tree": 14166658,
+          "acknowledge": 7156104
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4828586,
+        "publisher_ns": 59709741,
+        "inclusive_ns": {
+          "http_head": 4402695,
+          "record": 4329435,
+          "native_patch": 32499569,
+          "gateway_patch": 33076761,
+          "http_patch": 35539370,
+          "http_tree": 7840017,
+          "acknowledge": 6349522
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3608282,
+        "publisher_ns": 57305633,
+        "inclusive_ns": {
+          "http_head": 3437412,
+          "record": 7379215,
+          "native_patch": 28054094,
+          "gateway_patch": 29048478,
+          "http_patch": 33454222,
+          "http_tree": 8712070,
+          "acknowledge": 3148161
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4503605,
+        "publisher_ns": 41483010,
+        "inclusive_ns": {
+          "http_head": 2960310,
+          "record": 6475491,
+          "native_patch": 19244884,
+          "gateway_patch": 19904817,
+          "http_patch": 22082295,
+          "http_tree": 7106424,
+          "acknowledge": 1915326
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2937890,
+        "publisher_ns": 33726483,
+        "inclusive_ns": {
+          "http_head": 905343,
+          "record": 1933666,
+          "native_patch": 14971901,
+          "gateway_patch": 15447642,
+          "http_patch": 16919697,
+          "http_tree": 10617036,
+          "acknowledge": 2402288
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2963530,
+        "publisher_ns": 58510466,
+        "inclusive_ns": {
+          "http_head": 1541605,
+          "record": 3264781,
+          "native_patch": 35139618,
+          "gateway_patch": 35706960,
+          "http_patch": 39943865,
+          "http_tree": 9510102,
+          "acknowledge": 3172820
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3250371,
+        "publisher_ns": 49020444,
+        "inclusive_ns": {
+          "http_head": 1480345,
+          "record": 4543475,
+          "native_patch": 24044011,
+          "gateway_patch": 24593763,
+          "http_patch": 28140795,
+          "http_tree": 10004414,
+          "acknowledge": 3851943
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 5739789,
+        "publisher_ns": 52942028,
+        "inclusive_ns": {
+          "http_head": 2809810,
+          "record": 3814562,
+          "native_patch": 24962703,
+          "gateway_patch": 25532855,
+          "http_patch": 29241298,
+          "http_tree": 12002310,
+          "acknowledge": 4012014
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3803143,
+        "publisher_ns": 47090728,
+        "inclusive_ns": {
+          "http_head": 2464368,
+          "record": 4896326,
+          "native_patch": 19578026,
+          "gateway_patch": 20106067,
+          "http_patch": 21551402,
+          "http_tree": 10453446,
+          "acknowledge": 6436752
+        },
+        "storage": {
+          "patch_read_bytes": 227090,
+          "patch_write_bytes": 98304,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2226378,
+        "publisher_ns": 44586089,
+        "inclusive_ns": {
+          "http_head": 3288391,
+          "record": 2074397,
+          "native_patch": 21359082,
+          "gateway_patch": 21903414,
+          "http_patch": 24145161,
+          "http_tree": 8009017,
+          "acknowledge": 2955529
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3236041,
+        "publisher_ns": 47193088,
+        "inclusive_ns": {
+          "http_head": 2501928,
+          "record": 3008451,
+          "native_patch": 24712023,
+          "gateway_patch": 25255934,
+          "http_patch": 27561122,
+          "http_tree": 10209485,
+          "acknowledge": 2913260
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1820637,
+        "publisher_ns": 40255285,
+        "inclusive_ns": {
+          "http_head": 2060387,
+          "record": 6236272,
+          "native_patch": 15978184,
+          "gateway_patch": 16531176,
+          "http_patch": 18959693,
+          "http_tree": 7239624,
+          "acknowledge": 4536165
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3948814,
+        "publisher_ns": 37371555,
+        "inclusive_ns": {
+          "http_head": 1547055,
+          "record": 2643688,
+          "native_patch": 16351215,
+          "gateway_patch": 17373598,
+          "http_patch": 20559099,
+          "http_tree": 6825513,
+          "acknowledge": 4649795
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 6162510,
+        "publisher_ns": 42116294,
+        "inclusive_ns": {
+          "http_head": 1615326,
+          "record": 5732079,
+          "native_patch": 12607973,
+          "gateway_patch": 13081364,
+          "http_patch": 14854520,
+          "http_tree": 10046235,
+          "acknowledge": 8820861
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 5003997,
+        "publisher_ns": 41677994,
+        "inclusive_ns": {
+          "http_head": 1182184,
+          "record": 3047980,
+          "native_patch": 22179407,
+          "gateway_patch": 22826978,
+          "http_patch": 24900746,
+          "http_tree": 9840164,
+          "acknowledge": 1871667
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4327155,
+        "publisher_ns": 39931178,
+        "inclusive_ns": {
+          "http_head": 2517689,
+          "record": 3740333,
+          "native_patch": 20587591,
+          "gateway_patch": 21201744,
+          "http_patch": 25316797,
+          "http_tree": 5387479,
+          "acknowledge": 1997727
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 6459722,
+        "publisher_ns": 38927314,
+        "inclusive_ns": {
+          "http_head": 1495625,
+          "record": 3803913,
+          "native_patch": 14442130,
+          "gateway_patch": 15004943,
+          "http_patch": 16612798,
+          "http_tree": 10438056,
+          "acknowledge": 5445019
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4286704,
+        "publisher_ns": 64556004,
+        "inclusive_ns": {
+          "http_head": 1330264,
+          "record": 20291091,
+          "native_patch": 25605048,
+          "gateway_patch": 26303770,
+          "http_patch": 28030026,
+          "http_tree": 9774044,
+          "acknowledge": 4206274
+        },
+        "storage": {
+          "patch_read_bytes": 192326,
+          "patch_write_bytes": 65536,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3520512,
+        "publisher_ns": 36525787,
+        "inclusive_ns": {
+          "http_head": 2600048,
+          "record": 2889000,
+          "native_patch": 17524081,
+          "gateway_patch": 18030363,
+          "http_patch": 19616787,
+          "http_tree": 8211098,
+          "acknowledge": 2050227
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1633076,
+        "publisher_ns": 37883591,
+        "inclusive_ns": {
+          "http_head": 1072653,
+          "record": 2859529,
+          "native_patch": 17281509,
+          "gateway_patch": 17771101,
+          "http_patch": 18818205,
+          "http_tree": 9517993,
+          "acknowledge": 4786996
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4859907,
+        "publisher_ns": 45406227,
+        "inclusive_ns": {
+          "http_head": 1317134,
+          "record": 2890191,
+          "native_patch": 26435271,
+          "gateway_patch": 27046713,
+          "http_patch": 28380818,
+          "http_tree": 8224448,
+          "acknowledge": 3500492
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4802817,
+        "publisher_ns": 39827287,
+        "inclusive_ns": {
+          "http_head": 1733346,
+          "record": 2349479,
+          "native_patch": 22155896,
+          "gateway_patch": 23067289,
+          "http_patch": 24919806,
+          "http_tree": 7157435,
+          "acknowledge": 2782580
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 5068477,
+        "publisher_ns": 44337614,
+        "inclusive_ns": {
+          "http_head": 1366935,
+          "record": 5220438,
+          "native_patch": 20243550,
+          "gateway_patch": 20769802,
+          "http_patch": 23278511,
+          "http_tree": 9302232,
+          "acknowledge": 4210085
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 6236292,
+        "publisher_ns": 60575909,
+        "inclusive_ns": {
+          "http_head": 2942870,
+          "record": 14734701,
+          "native_patch": 20823402,
+          "gateway_patch": 21373034,
+          "http_patch": 23020370,
+          "http_tree": 12292043,
+          "acknowledge": 6516113
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      }
+    ],
+    "candidate": [
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5401210,
+        "publisher_ns": 36378436,
+        "inclusive_ns": {
+          "http_head": 2275399,
+          "record": 4812778,
+          "native_patch": 15092907,
+          "gateway_patch": 15863799,
+          "http_patch": 17335275,
+          "http_tree": 4954049,
+          "acknowledge": 5820962
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4226867,
+        "publisher_ns": 68846348,
+        "inclusive_ns": {
+          "http_head": 1331495,
+          "record": 2548350,
+          "native_patch": 26885180,
+          "gateway_patch": 27550913,
+          "http_patch": 29678601,
+          "http_tree": 17258644,
+          "acknowledge": 17110595
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3415533,
+        "publisher_ns": 44642158,
+        "inclusive_ns": {
+          "http_head": 2313549,
+          "record": 6342013,
+          "native_patch": 23133597,
+          "gateway_patch": 23669879,
+          "http_patch": 25738507,
+          "http_tree": 5937493,
+          "acknowledge": 3207912
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3568043,
+        "publisher_ns": 39962590,
+        "inclusive_ns": {
+          "http_head": 1428216,
+          "record": 2411058,
+          "native_patch": 24524832,
+          "gateway_patch": 25079964,
+          "http_patch": 26648229,
+          "http_tree": 6507625,
+          "acknowledge": 1943928
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2920930,
+        "publisher_ns": 62634745,
+        "inclusive_ns": {
+          "http_head": 1458825,
+          "record": 5428580,
+          "native_patch": 27785464,
+          "gateway_patch": 28340187,
+          "http_patch": 32557513,
+          "http_tree": 15533828,
+          "acknowledge": 6374294
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5157559,
+        "publisher_ns": 63109880,
+        "inclusive_ns": {
+          "http_head": 4194286,
+          "record": 3874605,
+          "native_patch": 35571395,
+          "gateway_patch": 36126517,
+          "http_patch": 37601403,
+          "http_tree": 10399880,
+          "acknowledge": 6007733
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4643517,
+        "publisher_ns": 64481259,
+        "inclusive_ns": {
+          "http_head": 1413005,
+          "record": 2324318,
+          "native_patch": 37701966,
+          "gateway_patch": 38244798,
+          "http_patch": 40572896,
+          "http_tree": 12886490,
+          "acknowledge": 6331105
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3710024,
+        "publisher_ns": 43326367,
+        "inclusive_ns": {
+          "http_head": 2021398,
+          "record": 3179233,
+          "native_patch": 24368524,
+          "gateway_patch": 25046196,
+          "http_patch": 28621230,
+          "http_tree": 6454975,
+          "acknowledge": 2303459
+        },
+        "storage": {
+          "patch_read_bytes": 67586,
+          "patch_write_bytes": 67586,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3107252,
+        "publisher_ns": 44310471,
+        "inclusive_ns": {
+          "http_head": 2701981,
+          "record": 4748368,
+          "native_patch": 16236273,
+          "gateway_patch": 16640944,
+          "http_patch": 19247014,
+          "http_tree": 10182559,
+          "acknowledge": 6703576
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5024079,
+        "publisher_ns": 44563772,
+        "inclusive_ns": {
+          "http_head": 2744330,
+          "record": 5682232,
+          "native_patch": 22275836,
+          "gateway_patch": 22979599,
+          "http_patch": 24585055,
+          "http_tree": 7925201,
+          "acknowledge": 2555430
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4289137,
+        "publisher_ns": 50347974,
+        "inclusive_ns": {
+          "http_head": 2371419,
+          "record": 4082825,
+          "native_patch": 23906861,
+          "gateway_patch": 24759606,
+          "http_patch": 27343595,
+          "http_tree": 9532607,
+          "acknowledge": 5979464
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 8016141,
+        "publisher_ns": 36936822,
+        "inclusive_ns": {
+          "http_head": 2940851,
+          "record": 4794249,
+          "native_patch": 13262521,
+          "gateway_patch": 13857823,
+          "http_patch": 17434137,
+          "http_tree": 7369968,
+          "acknowledge": 3380903
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2385490,
+        "publisher_ns": 44280580,
+        "inclusive_ns": {
+          "http_head": 1273304,
+          "record": 3919814,
+          "native_patch": 23064228,
+          "gateway_patch": 23685100,
+          "http_patch": 28138578,
+          "http_tree": 5899053,
+          "acknowledge": 4209406
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3931835,
+        "publisher_ns": 52140031,
+        "inclusive_ns": {
+          "http_head": 3057172,
+          "record": 7955691,
+          "native_patch": 21018651,
+          "gateway_patch": 21509822,
+          "http_patch": 23933221,
+          "http_tree": 7996311,
+          "acknowledge": 2294269
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3516064,
+        "publisher_ns": 36436830,
+        "inclusive_ns": {
+          "http_head": 2204508,
+          "record": 4898370,
+          "native_patch": 14635876,
+          "gateway_patch": 15083438,
+          "http_patch": 17013985,
+          "http_tree": 7318138,
+          "acknowledge": 4240447
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5332491,
+        "publisher_ns": 41732080,
+        "inclusive_ns": {
+          "http_head": 2147248,
+          "record": 2625721,
+          "native_patch": 25716789,
+          "gateway_patch": 26386231,
+          "http_patch": 27493486,
+          "http_tree": 5811572,
+          "acknowledge": 2754860
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 1862297,
+        "publisher_ns": 33380588,
+        "inclusive_ns": {
+          "http_head": 3748825,
+          "record": 5216710,
+          "native_patch": 12695609,
+          "gateway_patch": 13109221,
+          "http_patch": 15275229,
+          "http_tree": 6208824,
+          "acknowledge": 2049018
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3054721,
+        "publisher_ns": 28647901,
+        "inclusive_ns": {
+          "http_head": 1556716,
+          "record": 5462332,
+          "native_patch": 11128923,
+          "gateway_patch": 11526465,
+          "http_patch": 12647199,
+          "http_tree": 5664812,
+          "acknowledge": 2386139
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2188888,
+        "publisher_ns": 31681332,
+        "inclusive_ns": {
+          "http_head": 986034,
+          "record": 1806986,
+          "native_patch": 12061457,
+          "gateway_patch": 12450478,
+          "http_patch": 13368521,
+          "http_tree": 4984710,
+          "acknowledge": 9811768
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2934622,
+        "publisher_ns": 57986173,
+        "inclusive_ns": {
+          "http_head": 2866281,
+          "record": 5566061,
+          "native_patch": 32007023,
+          "gateway_patch": 32659026,
+          "http_patch": 35395576,
+          "http_tree": 7677079,
+          "acknowledge": 5517781
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 12387488,
+        "publisher_ns": 46537609,
+        "inclusive_ns": {
+          "http_head": 2918991,
+          "record": 3115543,
+          "native_patch": 22199056,
+          "gateway_patch": 22838528,
+          "http_patch": 24627545,
+          "http_tree": 8607693,
+          "acknowledge": 6121843
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2673421,
+        "publisher_ns": 30692798,
+        "inclusive_ns": {
+          "http_head": 1369405,
+          "record": 3960286,
+          "native_patch": 11641795,
+          "gateway_patch": 12261907,
+          "http_patch": 13381051,
+          "http_tree": 6649986,
+          "acknowledge": 4491177
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2355619,
+        "publisher_ns": 47825444,
+        "inclusive_ns": {
+          "http_head": 2168968,
+          "record": 3047411,
+          "native_patch": 29035121,
+          "gateway_patch": 29530923,
+          "http_patch": 30799459,
+          "http_tree": 6731826,
+          "acknowledge": 4070216
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4097986,
+        "publisher_ns": 48067094,
+        "inclusive_ns": {
+          "http_head": 1519616,
+          "record": 7357408,
+          "native_patch": 20925791,
+          "gateway_patch": 21457983,
+          "http_patch": 24684084,
+          "http_tree": 9689408,
+          "acknowledge": 3745945
+        },
+        "storage": {
+          "patch_read_bytes": 126292,
+          "patch_write_bytes": 126292,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 4059475,
+        "publisher_ns": 45889767,
+        "inclusive_ns": {
+          "http_head": 3131262,
+          "record": 4782269,
+          "native_patch": 17348187,
+          "gateway_patch": 18078330,
+          "http_patch": 21348542,
+          "http_tree": 11503184,
+          "acknowledge": 3187702
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 1959328,
+        "publisher_ns": 57024500,
+        "inclusive_ns": {
+          "http_head": 2874501,
+          "record": 4773929,
+          "native_patch": 25850329,
+          "gateway_patch": 26543202,
+          "http_patch": 28243769,
+          "http_tree": 9861978,
+          "acknowledge": 10182710
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 5144600,
+        "publisher_ns": 44056754,
+        "inclusive_ns": {
+          "http_head": 3117893,
+          "record": 3145992,
+          "native_patch": 20039640,
+          "gateway_patch": 20630452,
+          "http_patch": 22142578,
+          "http_tree": 12063907,
+          "acknowledge": 2559960
+        },
+        "storage": {
+          "patch_read_bytes": 58028,
+          "patch_write_bytes": 58028,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2424959,
+        "publisher_ns": 40971162,
+        "inclusive_ns": {
+          "http_head": 2219788,
+          "record": 8307242,
+          "native_patch": 19267066,
+          "gateway_patch": 19788168,
+          "http_patch": 21528335,
+          "http_tree": 6701577,
+          "acknowledge": 1383576
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 3951856,
+        "publisher_ns": 35824541,
+        "inclusive_ns": {
+          "http_head": 2479760,
+          "record": 3138433,
+          "native_patch": 16558955,
+          "gateway_patch": 17338228,
+          "http_patch": 18637784,
+          "http_tree": 7812961,
+          "acknowledge": 2624680
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2704921,
+        "publisher_ns": 29640537,
+        "inclusive_ns": {
+          "http_head": 2556730,
+          "record": 1570196,
+          "native_patch": 13424113,
+          "gateway_patch": 13906155,
+          "http_patch": 14782478,
+          "http_tree": 8030772,
+          "acknowledge": 1894788
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 1603117,
+        "publisher_ns": 26856545,
+        "inclusive_ns": {
+          "http_head": 1066054,
+          "record": 3531124,
+          "native_patch": 12701980,
+          "gateway_patch": 13141412,
+          "http_patch": 15522221,
+          "http_tree": 4319767,
+          "acknowledge": 1736996
+        },
+        "storage": {
+          "patch_read_bytes": 254636,
+          "patch_write_bytes": 126976,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_4096",
+        "local_fsync_ns": 2371089,
+        "publisher_ns": 46702554,
+        "inclusive_ns": {
+          "http_head": 1546086,
+          "record": 5289131,
+          "native_patch": 14924989,
+          "gateway_patch": 15416541,
+          "http_patch": 16399275,
+          "http_tree": 10653512,
+          "acknowledge": 11898497
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 4096,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 12758421,
+        "publisher_ns": 84647004,
+        "inclusive_ns": {
+          "http_head": 10578222,
+          "record": 11419246,
+          "native_patch": 35806621,
+          "gateway_patch": 36447593,
+          "http_patch": 41817594,
+          "http_tree": 17621949,
+          "acknowledge": 1952628
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3689945,
+        "publisher_ns": 35731921,
+        "inclusive_ns": {
+          "http_head": 1411945,
+          "record": 2757932,
+          "native_patch": 18955845,
+          "gateway_patch": 19389136,
+          "http_patch": 22000147,
+          "http_tree": 6640117,
+          "acknowledge": 2009287
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1855097,
+        "publisher_ns": 40758551,
+        "inclusive_ns": {
+          "http_head": 1717326,
+          "record": 7131229,
+          "native_patch": 14001405,
+          "gateway_patch": 14479608,
+          "http_patch": 17382489,
+          "http_tree": 7196729,
+          "acknowledge": 6162324
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 7399370,
+        "publisher_ns": 43000549,
+        "inclusive_ns": {
+          "http_head": 5178160,
+          "record": 6352554,
+          "native_patch": 14477897,
+          "gateway_patch": 15426931,
+          "http_patch": 18201351,
+          "http_tree": 9028796,
+          "acknowledge": 1676396
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2884951,
+        "publisher_ns": 26539335,
+        "inclusive_ns": {
+          "http_head": 1285015,
+          "record": 1968408,
+          "native_patch": 12785740,
+          "gateway_patch": 13348223,
+          "http_patch": 14561798,
+          "http_tree": 6381625,
+          "acknowledge": 1552356
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 5772973,
+        "publisher_ns": 27248557,
+        "inclusive_ns": {
+          "http_head": 2485490,
+          "record": 2188848,
+          "native_patch": 11195014,
+          "gateway_patch": 11758656,
+          "http_patch": 13154482,
+          "http_tree": 6012534,
+          "acknowledge": 2397579
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2481660,
+        "publisher_ns": 30991843,
+        "inclusive_ns": {
+          "http_head": 1144884,
+          "record": 2035908,
+          "native_patch": 13804794,
+          "gateway_patch": 14382156,
+          "http_patch": 15792982,
+          "http_tree": 8456013,
+          "acknowledge": 2459419
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2154329,
+        "publisher_ns": 41694754,
+        "inclusive_ns": {
+          "http_head": 1675836,
+          "record": 3846995,
+          "native_patch": 17788420,
+          "gateway_patch": 18388183,
+          "http_patch": 20602952,
+          "http_tree": 7976042,
+          "acknowledge": 6459286
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3206913,
+        "publisher_ns": 42690879,
+        "inclusive_ns": {
+          "http_head": 4492538,
+          "record": 4094866,
+          "native_patch": 16253614,
+          "gateway_patch": 16799766,
+          "http_patch": 20463701,
+          "http_tree": 9433118,
+          "acknowledge": 3057572
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3334493,
+        "publisher_ns": 40056728,
+        "inclusive_ns": {
+          "http_head": 2181529,
+          "record": 2219419,
+          "native_patch": 18804044,
+          "gateway_patch": 19298896,
+          "http_patch": 21465195,
+          "http_tree": 10995303,
+          "acknowledge": 2176259
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4086266,
+        "publisher_ns": 41223343,
+        "inclusive_ns": {
+          "http_head": 3796885,
+          "record": 2850331,
+          "native_patch": 16589065,
+          "gateway_patch": 17132808,
+          "http_patch": 19183606,
+          "http_tree": 8452353,
+          "acknowledge": 2810681
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3998776,
+        "publisher_ns": 42573838,
+        "inclusive_ns": {
+          "http_head": 1385595,
+          "record": 4328488,
+          "native_patch": 21629685,
+          "gateway_patch": 22373218,
+          "http_patch": 25498930,
+          "http_tree": 8393103,
+          "acknowledge": 1910687
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3366923,
+        "publisher_ns": 37225227,
+        "inclusive_ns": {
+          "http_head": 2051198,
+          "record": 3831144,
+          "native_patch": 19566287,
+          "gateway_patch": 20381820,
+          "http_patch": 21769125,
+          "http_tree": 6901248,
+          "acknowledge": 1750997
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3679934,
+        "publisher_ns": 34728107,
+        "inclusive_ns": {
+          "http_head": 2062778,
+          "record": 3315003,
+          "native_patch": 13962765,
+          "gateway_patch": 14623187,
+          "http_patch": 16816446,
+          "http_tree": 8968145,
+          "acknowledge": 2561960
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2421660,
+        "publisher_ns": 26465144,
+        "inclusive_ns": {
+          "http_head": 960854,
+          "record": 1921469,
+          "native_patch": 10278170,
+          "gateway_patch": 10642162,
+          "http_patch": 11461915,
+          "http_tree": 9204856,
+          "acknowledge": 2187638
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2006477,
+        "publisher_ns": 43608392,
+        "inclusive_ns": {
+          "http_head": 1693826,
+          "record": 3047062,
+          "native_patch": 18325342,
+          "gateway_patch": 18813384,
+          "http_patch": 20076529,
+          "http_tree": 13103251,
+          "acknowledge": 4903030
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 7996191,
+        "publisher_ns": 49480718,
+        "inclusive_ns": {
+          "http_head": 2078299,
+          "record": 2637061,
+          "native_patch": 28342203,
+          "gateway_patch": 28842424,
+          "http_patch": 30997823,
+          "http_tree": 8341134,
+          "acknowledge": 4420378
+        },
+        "storage": {
+          "patch_read_bytes": 227090,
+          "patch_write_bytes": 98304,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4418388,
+        "publisher_ns": 41860789,
+        "inclusive_ns": {
+          "http_head": 1733407,
+          "record": 2863792,
+          "native_patch": 22076219,
+          "gateway_patch": 22607861,
+          "http_patch": 24187898,
+          "http_tree": 8755875,
+          "acknowledge": 3262023
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 6961448,
+        "publisher_ns": 62308741,
+        "inclusive_ns": {
+          "http_head": 4464398,
+          "record": 8015933,
+          "native_patch": 31754218,
+          "gateway_patch": 32521341,
+          "http_patch": 35293212,
+          "http_tree": 10128881,
+          "acknowledge": 3321553
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 10330382,
+        "publisher_ns": 63201886,
+        "inclusive_ns": {
+          "http_head": 3453034,
+          "record": 7798612,
+          "native_patch": 30278273,
+          "gateway_patch": 31080586,
+          "http_patch": 34816710,
+          "http_tree": 12219339,
+          "acknowledge": 1975278
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1720087,
+        "publisher_ns": 43036954,
+        "inclusive_ns": {
+          "http_head": 1578016,
+          "record": 4569618,
+          "native_patch": 22403030,
+          "gateway_patch": 22900252,
+          "http_patch": 26111705,
+          "http_tree": 7812392,
+          "acknowledge": 2057568
+        },
+        "storage": {
+          "patch_read_bytes": 262144,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3645705,
+        "publisher_ns": 43985488,
+        "inclusive_ns": {
+          "http_head": 2042488,
+          "record": 3348874,
+          "native_patch": 20255462,
+          "gateway_patch": 20977055,
+          "http_patch": 22281770,
+          "http_tree": 8705615,
+          "acknowledge": 6581466
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2873071,
+        "publisher_ns": 39698621,
+        "inclusive_ns": {
+          "http_head": 1789207,
+          "record": 3512735,
+          "native_patch": 18686715,
+          "gateway_patch": 19228817,
+          "http_patch": 20703194,
+          "http_tree": 8762695,
+          "acknowledge": 3125663
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3171853,
+        "publisher_ns": 40262132,
+        "inclusive_ns": {
+          "http_head": 2195889,
+          "record": 3567974,
+          "native_patch": 20825374,
+          "gateway_patch": 21814718,
+          "http_patch": 23751516,
+          "http_tree": 7309530,
+          "acknowledge": 2290559
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1848827,
+        "publisher_ns": 43747767,
+        "inclusive_ns": {
+          "http_head": 1333226,
+          "record": 3458334,
+          "native_patch": 24628339,
+          "gateway_patch": 25162362,
+          "http_patch": 28001762,
+          "http_tree": 8888736,
+          "acknowledge": 1187295
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 1177425,
+        "publisher_ns": 34909281,
+        "inclusive_ns": {
+          "http_head": 727693,
+          "record": 2189848,
+          "native_patch": 15932604,
+          "gateway_patch": 16322096,
+          "http_patch": 17317380,
+          "http_tree": 9122597,
+          "acknowledge": 4804739
+        },
+        "storage": {
+          "patch_read_bytes": 192326,
+          "patch_write_bytes": 65536,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 7927892,
+        "publisher_ns": 52941134,
+        "inclusive_ns": {
+          "http_head": 6202995,
+          "record": 1960388,
+          "native_patch": 20723284,
+          "gateway_patch": 21328637,
+          "http_patch": 23374194,
+          "http_tree": 17113219,
+          "acknowledge": 3155163
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 5802983,
+        "publisher_ns": 44821991,
+        "inclusive_ns": {
+          "http_head": 1680437,
+          "record": 5541963,
+          "native_patch": 20513462,
+          "gateway_patch": 21182995,
+          "http_patch": 23437045,
+          "http_tree": 9846570,
+          "acknowledge": 2935192
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 2148308,
+        "publisher_ns": 74023639,
+        "inclusive_ns": {
+          "http_head": 3680114,
+          "record": 10397901,
+          "native_patch": 38027684,
+          "gateway_patch": 38791337,
+          "http_patch": 43109544,
+          "http_tree": 12952232,
+          "acknowledge": 2278219
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3556224,
+        "publisher_ns": 52223991,
+        "inclusive_ns": {
+          "http_head": 2522420,
+          "record": 6602807,
+          "native_patch": 28990317,
+          "gateway_patch": 29785811,
+          "http_patch": 31679918,
+          "http_tree": 8600435,
+          "acknowledge": 1596586
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 3521344,
+        "publisher_ns": 24320018,
+        "inclusive_ns": {
+          "http_head": 920143,
+          "record": 1696167,
+          "native_patch": 10345272,
+          "gateway_patch": 10777564,
+          "http_patch": 11801508,
+          "http_tree": 6240475,
+          "acknowledge": 2799671
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      },
+      {
+        "workload": "spread_16384",
+        "local_fsync_ns": 4011246,
+        "publisher_ns": 46647179,
+        "inclusive_ns": {
+          "http_head": 1294845,
+          "record": 3846425,
+          "native_patch": 24118768,
+          "gateway_patch": 24809100,
+          "http_patch": 31392367,
+          "http_tree": 6479206,
+          "acknowledge": 2723481
+        },
+        "storage": {
+          "patch_read_bytes": 131072,
+          "patch_write_bytes": 16384,
+          "patch_pack_gets": 1,
+          "patch_pack_puts": 1
+        }
+      }
+    ]
+  },
+  "binary_sha256": {
+    "lsvd": "26ab585147c11629ce71624fcbe658c6a3e3e42550e1b9c71b3c3a263b8bcaac",
+    "baseline": "b5384e70e3dfca1f3a1865f8fb6b1286091ad5808077b997d8e552bce12c6cc5",
+    "candidate": "dd7620c46409d769764c6b2d2f657a7168f718d7e48b255b144e85e140ef23c0"
+  },
+  "revisions": {
+    "lsvd": "a73bbe5d52f3375104fb2363775f1a81323e7852",
+    "baseline": "54f042ef5eb6801ecbac3496c78c7435c5478ce5",
+    "candidate": "3a2eb62c6e6ad36e3346409dcfccffd1f6f0bec7"
+  },
+  "archive_sha256": {
+    "lsvd": "64318ac1126da353ed7d6595b42dc7e07904d6ba5f2d44f337ec5d62b086d5ad",
+    "baseline": "31efc7ff5501a79f5073fdc76df0a5584c2c30e9a68eca700bf25bed5515fa64",
+    "candidate": "5d5bdf69255bbaa33019f01cb08d4864fa25fe8b715aa25b8742951785b6c6ea",
+    "harness": "84f42763e6cdef110cb0c4ee26e7fd76da0036ecee6f5eb4533eb3314a2ff1e9"
+  },
+  "probe_sha256": "1e08ea3b8599325f7d39a849b93e74d986bd9a866efdbc97f5248a78d3706215"
+}
