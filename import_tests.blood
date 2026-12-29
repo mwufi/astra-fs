@@ -1,0 +1,172 @@
+namespace drift
+
+test "import retains old rows, creates missing parents and carries raw package metadata" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let base_dir = tmp.join("base")?
+        let source = tmp.join("package")?
+        let out = tmp.join("result")?
+        std.sys.Fs.create_dir_mode(base_dir,448)?
+        std.sys.Fs.write_atomic(at_path(base_dir,"old"),"command")?
+        std.sys.Fs.create_dir_mode(source,448)?
+        for name in [".bin","foo","empty"] {
+            std.sys.Fs.create_dir_mode(at_path(source,name),448)?
+        }
+        let exe = at_path(source,"foo/bin.js")
+        std.sys.Fs.write_atomic(exe,"command")?
+        permissions(exe,489)?
+        std.sys.Fs.symlink("../foo/bin.js",at_path(source,".bin/foo"))?
+
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let base = s.push_tree("main","",base_dir,"initial")?
+        let before = s.read_tree(base)?
+        let tip = s.import_folder("main",base,source,"apps/web/modules","add modules")?
+        assert s.head("main")? == tip
+        let c = s.commit(tip)?
+        assert c.parents == [base.clone()]
+        assert c.message == "add modules"
+        let rows = s.tree(c)?
+        let untouched = [rows[0].clone(), rows[file_index(rows,"old")?].clone()]
+        assert format.encode_index(untouched)? == format.encode_index(before.rows)?
+        assert rows[file_index(rows,"apps/web")?].mode == 493
+        assert rows[file_index(rows,"apps/web/modules")?].mode == 448
+        let file = rows[file_index(rows,"apps/web/modules/foo/bin.js")?]
+        assert file.mode == 489
+        assert file.mtime == std.sys.Fs.lstat(exe)?.modified.ns
+        assert file.chunks[0].pack == before.rows[1].chunks[0].pack
+        assert file.chunks[0].offset == before.rows[1].chunks[0].offset
+        s.checkout(rows,out,[])?
+        assert std.sys.Fs.read_text(at_path(out,"apps/web/modules/.bin/foo"))? == "command"
+        assert std.sys.Fs.read_link(at_path(out,"apps/web/modules/.bin/foo"))? == "../foo/bin.js"
+        assert std.sys.Fs.lstat(at_path(out,"apps/web/modules/empty"))?.kind is .Dir
+        assert s.transfer(rows,"",[])? == 7
+    }
+}
+
+test "import refuses a clobber, non-directory parent, stale base or escaping source link" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-reject")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let original = tmp.join("original")?
+        let source = tmp.join("source")?
+        std.sys.Fs.create_dir_mode(original,448)?
+        std.sys.Fs.create_dir_mode(at_path(original,"dir"),448)?
+        std.sys.Fs.write_atomic(at_path(original,"file"),"untouched")?
+        std.sys.Fs.symlink("dir",at_path(original,"link"))?
+        std.sys.Fs.create_dir_mode(source,448)?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let base = s.push_tree("main","",original,"base")?
+        let puts = s.puts
+        for path in ["","/dir","dir/.","dir//a","dir/../a","a\0b","file","dir","link","file/a","link/a"] {
+            let rejected = false
+            try {
+                let _ = s.import_folder("main",base,source,path,"unsafe")?
+            } catch {
+                format.Invalid { .. } => { rejected = true },
+                _ => ?
+            }
+            assert rejected
+        }
+        std.sys.Fs.symlink("../file",at_path(source,"bad"))?
+        let blocked = false
+        try {
+            let _ = s.import_folder("main",base,source,"dir/nested/package","escape")?
+        } catch {
+            format.Invalid { .. } => { blocked = true },
+            _ => ?
+        }
+        assert blocked
+        assert s.puts == puts
+        assert s.head("main")? == base
+        let next = s.import_folder("main",base,original,"copy","safe links")?
+        let stale = false
+        try {
+            let _ = s.import_folder("main",base,original,"other","stale")?
+        } catch {
+            store.Problem { reason:"conflict" } => { stale = true },
+            _ => ?
+        }
+        assert stale
+        assert s.head("main")? == next
+    }
+}
+
+test "import edits only the pages spanning the first missing name and its descendants" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-pages")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let source = tmp.join("empty")?
+        std.sys.Fs.create_dir_mode(source,448)?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let known: Set<str> = Set.new()
+        let pages: Vec<format.Page> = []
+        for path in ["","area","area/pkg-old","area/pkg.note","z"] {
+            let e = format.Entry {path:path.clone(),kind:"dir",mode:448,mtime:1}
+            s.write_block([move e],known,mut pages)?
+        }
+        let base = s.publish("main","","","layout",pages.clone())?
+        let gets = s.gets
+        let tip = s.import_folder("main",base,source,"area/pkg/lib","add lib")?
+        // Head, commit, root and the two boundary pages only.
+        assert s.gets == gets + 5
+        let c = s.commit(tip)?
+        for i in [0u64,2,4] {
+            assert c.pages[page_for(c,pages[i].first)?].id == pages[i].id
+        }
+        let rows = s.tree(c)?
+        assert rows.len() == 7
+        assert rows[file_index(rows,"area/pkg")?].mode == 493
+        assert rows[file_index(rows,"area/pkg/lib")?].mode == 448
+
+        s.advance("empty","",base)?
+        let empty = s.import_folder("empty",base,source,"area/pkg","empty directory")?
+        let second = s.commit(empty)?
+        assert second.pages[page_for(second,pages[3].first)?].id == pages[3].id
+        assert s.tree(second)?.len() == 6
+    }
+}
+
+test "import never adopts an orphan from a corrupt page or the next page" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-orphan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let source = tmp.join("empty")?
+        std.sys.Fs.create_dir_mode(source,448)?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let known: Set<str> = Set.new()
+        for branch in ["same","next"] {
+            let pages: Vec<format.Page> = []
+            let dir = format.Entry {path:"",kind:"dir",mode:448,mtime:1}
+            let orphan = format.Entry {path:"pkg/hidden",kind:"file",mode:384,mtime:1}
+            if branch == "same" {
+                s.write_block([dir,orphan],known,mut pages)?
+            } else {
+                s.write_block([dir],known,mut pages)?
+                s.write_block([orphan],known,mut pages)?
+            }
+            let base = s.publish(branch,"","","orphan",move pages)?
+            let blocked = false
+            try {
+                let _ = s.import_folder(branch,base,source,"pkg/lib","must fail")?
+            } catch {
+                format.Invalid { .. } => { blocked = true },
+                _ => ?
+            }
+            assert blocked
+            assert s.head(branch)? == base
+        }
+    }
+}
