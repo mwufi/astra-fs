@@ -83,14 +83,17 @@ class _Server(socketserver.ThreadingUnixStreamServer):
 
 
 @contextlib.contextmanager
-def transport(store):
+def transport(store, *, pack_puts=1):
     """Expose one native socket after SDK setup in the single-workspace helper.
 
     The context owns the process environment until the gateway stops. Its SDK
-    clients are already configured. The engine inherits only local relay paths.
+    clients are already configured. Only an explicit pack_puts argument
+    enables overlapping immutable uploads, bounded per native process.
     """
     if not isinstance(store, S3Store) or not store.prefix:
         raise ValueError("expected a configured S3 workspace with a private prefix")
+    if type(pack_puts) is not int or not 1 <= pack_puts <= 4:
+        raise ValueError("expected 1 to 4 concurrent R2 pack PUTs")
     if not _ACTIVE.acquire(blocking=False):
         raise RuntimeError("a native R2 workspace is already active")
     try:
@@ -110,6 +113,8 @@ def transport(store):
                     # Native commands use absolute executable paths. Keep
                     # PATH empty of programs and pass no SDK or worker config.
                     os.environ.update(PATH=directory, ASTRA_R2_SOCKET=path)
+                    if pack_puts > 1:
+                        os.environ["ASTRA_R2_PACK_PUTS"] = str(pack_puts)
                     yield path
                 finally:
                     os.environ.clear()

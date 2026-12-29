@@ -1,0 +1,45 @@
+namespace drift.store
+
+// The caller owns the bytes only until send_socket returns. Each socket has
+// at most one outstanding request. No Blood threads or queued pack copies.
+priv struct Uploads {
+    first: u64 = 0
+    pending: u64 = 0
+    failed: bool = false
+}
+
+priv fn acknowledge(mut q: Uploads, sockets: [std.os.Fd])
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let header = receive_exact(sockets[q.first], 5)?
+    check_reply("put", "", "", header.byte(0), std.bytes.load_u32_le(header.view_of(), 1).to_u64())?
+    q.first = (q.first + 1) % sockets.len()
+    q.pending -= 1
+}
+
+priv fn direct_exchange(mut q: Uploads, sockets: [std.os.Fd], key: str, op: str,
+                        a: str, b: str, data: [u8]) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    if q.failed { fail Problem { reason: "previous R2 pack upload failed" } }
+    if sockets.len() > 1 && op == "put" && key.starts_with("packs/") {
+        // Keep failures sticky, even if a caller catches an upload error.
+        q.failed = true
+        if data.is_empty() || data.len() > 16_777_216 {
+            fail Problem { reason: "invalid R2 pack length" }
+        }
+        let id = std.enc.hex_32(std.crypto.sha256(data))
+        if key != "packs/${id[0..2]}/$id" { fail Problem { reason: "invalid R2 pack digest" } }
+        if q.pending == sockets.len() { acknowledge(mut q, sockets)? }
+        let slot = (q.first + q.pending) % sockets.len()
+        send_socket(sockets[slot], "put\t$key\t\t\t${data.len()}\n", data)?
+        q.pending += 1
+        q.failed = false
+        return []
+    }
+    // Reads, pages, commits and CAS all wait for every earlier pack reply.
+    if q.pending > 0 {
+        q.failed = true
+        while q.pending > 0 { acknowledge(mut q, sockets)? }
+        q.failed = false
+    }
+    socket_exchange(sockets[0], key, op, a, b, data)?
+}

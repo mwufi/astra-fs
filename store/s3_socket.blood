@@ -25,13 +25,31 @@ priv fn send_socket(fd: std.os.Fd, header: str, data: [u8])
     if !data.is_empty() { std.sys.Fs.write_all(fd, data)? }
 }
 
-priv fn connect_socket(root: str, path: str) -> Client
+priv fn open_socket(root: str, path: str) -> std.os.Fd
     needs { std.sys.Unix, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let fd = std.sys.Unix.connect(path)?
     errdefer std.sys.Fs.close_quiet(move fd)
     send_socket(fd, "$root\n", [])?
     if receive_exact(fd, 1)?.byte(0) != '+' { fail Problem { reason: "S3 workspace rejected" } }
-    Client { root: root.clone(), worker: .None, direct: .Some(move fd) }
+    move fd
+}
+
+priv fn close_sockets(move sockets: Vec<std.os.Fd>) needs { std.sys.Fs } {
+    sockets.drain_with(std.sys.Fs.close_quiet)
+}
+
+priv fn connect_socket(root: str, path: str) -> Client
+    needs { std.sys.Unix, std.sys.Fs, std.sys.Process, std.sys.Env } fails { Problem, std.sys.IoError } {
+    let limit = match std.sys.Env.var("ASTRA_R2_PACK_PUTS") ?? "1" {
+        "1" => 1u64, "2" => 2, "3" => 3, "4" => 4,
+        _ => fail Problem { reason: "expected 1 to 4 concurrent R2 pack PUTs" }
+    }
+    let sockets = Vec.new_linear<std.os.Fd>()
+    errdefer close_sockets(move sockets)
+    for _ in 0..limit {
+        sockets.push_linear(open_socket(root, path)?)
+    }
+    Client { root: root.clone(), worker: .None, direct: move sockets }
 }
 
 priv fn socket_exchange(fd: std.os.Fd, key: str, op: str, a: str, b: str, data: [u8]) -> Vec<u8>

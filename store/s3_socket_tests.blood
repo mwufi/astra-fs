@@ -21,7 +21,8 @@ test "socket replies preserve binary boundaries across reads and writes" {
 test "socket rejects an oversized header before reading the body" {
     provide { std.sys.Host } {
         let (reader, peer) = std.sys.Unix.pair()?
-        let c = Client { root: "s3://bucket/prefix", worker: .None, direct: .Some(move reader) }
+        let c = Client { root: "s3://bucket/prefix", worker: .None }
+        c.direct.push_linear(move reader)
         defer close(move c)
         defer std.sys.Fs.close_quiet(move peer)
         std.sys.Fs.write_all(peer, [0u8,1,0,0,8])?
@@ -34,7 +35,8 @@ test "socket rejects an oversized header before reading the body" {
 test "socket never exposes a partial response body" {
     provide { std.sys.Host } {
         let (reader, peer) = std.sys.Unix.pair()?
-        let c = Client { root: "s3://bucket/prefix", worker: .None, direct: .Some(move reader) }
+        let c = Client { root: "s3://bucket/prefix", worker: .None }
+        c.direct.push_linear(move reader)
         defer close(move c)
         defer std.sys.Fs.close_quiet(move peer)
         std.sys.Fs.write_all(peer, [0u8,3,0,0,0,42,42])?
@@ -47,7 +49,8 @@ test "socket never exposes a partial response body" {
 test "a disconnected socket reports a CAS transport failure without a signal" {
     provide { std.sys.Host } {
         let (reader, peer) = std.sys.Unix.pair()?
-        let c = Client { root: "s3://bucket/prefix", worker: .None, direct: .Some(move reader) }
+        let c = Client { root: "s3://bucket/prefix", worker: .None }
+        c.direct.push_linear(move reader)
         defer close(move c)
         std.sys.Fs.close_quiet(move peer)
         let next = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

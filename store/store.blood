@@ -228,13 +228,14 @@ priv fn local_cas(root: str, key: str, expected: str, next: str)
     std.sys.AtomicFile.commit_durable(move staged, .Stable)?
 }
 
-// An S3 client owns either a Python worker or the helper's private socket.
+// An S3 client owns either a Python worker or private helper sockets.
 // A local client may retain the exact names from its last branch listing.
 pub struct Client {
     priv root: str
     priv worker: Option<std.sys.IoChild>
     priv local_refs: Option<RefNames> = .None
-    priv direct: Option<std.os.Fd> = .None
+    priv direct: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
+    priv uploads: Uploads = Uploads {}
 }
 
 // Only send a bucket and optional prefix to the selected transport. Reject
@@ -282,10 +283,8 @@ pub fn connect(root: str) -> Client
 
 pub fn close(move client: Client) needs { std.sys.Process, std.sys.Fs } {
     let Client { worker, direct, .. } = move client
-    match move direct {
-        .Some(fd) => std.sys.Fs.close_quiet(move fd),
-        .None => ()
-    }
+    // Teardown also runs after cancellation. It never publishes or retries.
+    close_sockets(move direct)
     match move worker {
         .Some(child) => { let _ = try std.sys.IoChild.close_exit(move child) },
         .None => ()
@@ -339,8 +338,8 @@ priv fn exchange(mut child: std.sys.IoChild, key: str, op: str, a: str, b: str, 
 
 priv fn remote(mut c: Client, key: str, op: str, a: str, b: str, data: [u8]) -> Vec<u8>
     needs { std.sys.Process, std.sys.Fs } fails { Problem } {
-    if c.direct is .Some(fd) {
-        return socket_exchange(fd, key, op, a, b, data) catch {
+    if !c.direct.is_empty_linear() {
+        return direct_exchange(mut c.uploads, c.direct.view_linear(), key, op, a, b, data) catch {
             std.sys.IoError { .. } => fail Problem { reason: "S3 transport error" },
             _ => ?
         }
@@ -386,7 +385,8 @@ pub fn range(mut c: Client, key: str, offset: u64, length: u64) -> Vec<u8>
     read_checked(c.root, key, offset, .Some(length), MAX_OBJECT_BYTES, c.local_refs)?
 }
 
-/// Atomically publish an immutable object under its content-derived name.
+/// Stage an immutable object under its content-derived name. Opted-in direct
+/// pack PUTs can still be pending until the next non-pack operation.
 pub fn put(mut c: Client, key: str, data: [u8])
     needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     validate(c.root, key)?

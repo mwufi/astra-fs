@@ -169,6 +169,8 @@ def serve_existing(store, reader, writer, *, uri=None, allowed=None):
             status, reply = 4, b""
         except Exception as exc:  # noqa: BLE001
             status, reply = failure_status(exc), b""
+        # Release a completed upload before blocking for the next frame.
+        del data
         writer.write(struct.pack("<BI", status, len(reply)))
         writer.write(reply)
         writer.flush()

@@ -1,0 +1,45 @@
+namespace drift.store
+
+test "only verified canonical packs enter the upload window" {
+    provide { std.sys.Host } {
+        let (one, first) = std.sys.Unix.pair()?
+        defer std.sys.Fs.close_quiet(move first)
+        let c = Client { root:"s3://bucket/prefix", worker:.None }
+        c.direct.push_linear(move one)
+        defer close(move c)
+        let (two, second) = std.sys.Unix.pair()?
+        defer std.sys.Fs.close_quiet(move second)
+        c.direct.push_linear(move two)
+        let digest = std.enc.hex_32(std.crypto.sha256("valid"))
+        let rejected = try put(mut c, "packs/${digest[0..2]}/$digest", "other")
+        assert rejected is .Err(Problem { reason: "invalid R2 pack digest" })
+        assert c.uploads.pending == 0
+        assert (try put(mut c, "pages/blocked", "metadata")).is_err()
+    }
+}
+
+test "a failed pack acknowledgment blocks metadata and poisons later CAS" {
+    provide { std.sys.Host } {
+        let (one, first) = std.sys.Unix.pair()?
+        defer std.sys.Fs.close_quiet(move first)
+        let c = Client { root:"s3://bucket/prefix", worker:.None }
+        c.direct.push_linear(move one)
+        defer close(move c)
+        let (two, second) = std.sys.Unix.pair()?
+        defer std.sys.Fs.close_quiet(move second)
+        c.direct.push_linear(move two)
+        for body in ["first","second"] {
+            let id = std.enc.hex_32(std.crypto.sha256(body))
+            put(mut c, "packs/${id[0..2]}/$id", body)?
+        }
+        assert c.uploads.pending == 2
+        // The second socket completes first with a malformed nonempty PUT reply.
+        std.sys.Fs.write_all(second, [0u8,1,0,0,0,42])?
+        std.sys.Fs.write_all(first, [0u8,0,0,0,0])?
+        let page = try put(mut c, "pages/blocked", "metadata")
+        assert page is .Err(Problem { reason: "invalid S3 response length" })
+        let id = std.enc.hex_32(std.crypto.sha256("commit"))
+        let update = try cas(mut c, "main", "", id)
+        assert update is .Err(Problem { reason: "previous R2 pack upload failed. Check branch main before retrying" })
+    }
+}
