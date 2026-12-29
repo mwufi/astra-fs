@@ -62,7 +62,7 @@ The [self-host exercise](../scripts/boat-selfhost.sh) uses its own prefix on the
 
 ### Three live mounts
 
-On a Mac controller, add `--live-mounts` to the two-guest command. To replay the [0.7.2 run](benchmarks/boat-three-3c91fcc.json), use a checkout at `3c91fccc4de5ca954febebf3d761caf1af77cb7f`.
+On a Mac controller, add `--live-mounts` to the two-guest command. To replay the [0.7.3 run](benchmarks/boat-three-073.json), use the public tree-equivalent commit `9552b3b97343a14e116919c1630d120e9d27faf1` with `--extended --live-mounts`. The recorded run used a private pre-publication commit with the same Git tree. To replay the [0.7.2 run](benchmarks/boat-three-3c91fcc.json), use `3c91fccc4de5ca954febebf3d761caf1af77cb7f`.
 
 The controller uses an isolated native volume and gives each of the two Linux FUSE clients a separate short-lived token scoped to `Shared`. The first agent writes a request, the second edits the tail of a 16 MiB asset and the Mac responds via a temporary file and rename. The agents then rename the original request and remove the response. The lab requires convergence, a verified final history, constrained range traffic and a sparse patch. The mount uses its own private temporary directory. It leaves the desktop workspace and Finder Favorite alone.
 

@@ -167,5 +167,6 @@
   "source_tree_sha1": "e628ebb9575331be16ccbcf4c43dbcac0b1fa673",
   "configuration": "Two disposable Linux Boat guests, one Mac loopback NFS mount, FUSE 3 and private tunnel to synthetic S3-compatible storage. Extended and live-mount checks enabled.",
   "cli": "python3 -IB scripts/boat-lab.py --new 2 --extended --live-mounts --revision b4013ba3243f9dc384cc42fc41ae9e6a3efd2865",
-  "published_equivalent_revision": "9552b3b97343a14e116919c1630d120e9d27faf1"
+  "published_equivalent_revision": "9552b3b97343a14e116919c1630d120e9d27faf1",
+  "replay_cli": "python3 -IB scripts/boat-lab.py --new 2 --extended --live-mounts --revision 9552b3b97343a14e116919c1630d120e9d27faf1"
 }
