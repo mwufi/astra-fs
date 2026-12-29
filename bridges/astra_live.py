@@ -4,49 +4,66 @@ from __future__ import annotations
 
 import errno
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import wraps
 
 from filesystem import FileSystem as Drive, fail, operation
-from journal import MAX_RANGES, PAGE, Edit
+from journal import MAX_RANGES, Edit
 
 MAX_IO = 1 << 20
 
 
-def merged(spans):
-    """Union half-open intervals after applying the writes in request order."""
-    intervals = iter(sorted(spans))
-    first, end = next(intervals)
-    for a, b in intervals:
-        if a > end:
-            yield first, end
-            first, end = a, b
-        else:
-            end = max(end, b)
-    yield first, end
-
-
-@dataclass(frozen=True)
+@dataclass
 class Batch:
+    """Ordered dirty bytes for one inode. Gaps refer to the journal or its pin."""
+
     ino: int
     base: Edit
     size: int
     mtime: int
-    pages: dict[int, bytes]
-    spans: tuple[tuple[int, int], ...]
+    log: list[tuple[int, bytes]] = field(default_factory=list)
+    buffered: int = 0
 
-    def runs(self):
-        for first, end in merged((p, p + PAGE) for p in self.pages):
-            yield first, min(end, self.size)
+    def append(self, offset, data):
+        # Allocate before exposing the record. Keep only immutable caller bytes.
+        size = max(self.size, offset + len(data))
+        buffered = self.buffered + len(data)
+        mtime = time.time_ns()
+        self.log.append((offset, bytes(data)))
+        self.size, self.buffered, self.mtime = size, buffered, mtime
 
-    def part(self, start, end):
-        out = bytearray(end - start)
-        for pos in range(start - start % PAGE, end, PAGE):
-            page = self.pages[pos]
-            a, b = max(start, pos), min(end, pos + len(page))
-            if a < b:
-                out[a - start:b - start] = page[a - pos:b - pos]
-        return bytes(out)
+    def _part(self, first, end, records):
+        # A later full replacement (including repeated hot writes) supersedes
+        # every older record in this interval.
+        pos, data = self.log[max(records)]
+        if pos <= first and pos + len(data) >= end:
+            return data[first - pos:end - pos]
+        result = bytearray(end - first)
+        for index in sorted(records):
+            pos, data = self.log[index]
+            a, b = max(pos, first), min(pos + len(data), end)
+            result[a - first:b - first] = data[a - pos:b - pos]
+        return bytes(result)
+
+    def runs(self, start, stop):
+        """Group connected intervals by offset, replay each in write order."""
+        spans = sorted(
+            (max(start, pos), min(stop, pos + len(data)), i)
+            for i, (pos, data) in enumerate(self.log)
+            if pos < stop and pos + len(data) > start
+        )
+        records = []
+        first = end = 0
+        for a, b, i in spans:
+            if records and a > end:
+                yield first, self._part(first, end, records)
+                records.clear()
+            if not records:
+                first = a
+            end = max(end, b)
+            records.append(i)
+        if records:
+            yield first, self._part(first, end, records)
 
 
 def after_writes(method):
@@ -80,31 +97,18 @@ class FileSystem(Drive):
         if end > self.limit:
             fail(errno.EFBIG)
 
-        positions = range(offset - offset % PAGE, end, PAGE)
         batch = self._batch
-        if sync or len(positions) * PAGE > MAX_IO or node.path in self.system:
+        if sync or node.path in self.system:
             self.drain()
             return super().write(ino, offset, data)
-        if batch and (batch.ino != ino or len(batch.spans) >= MAX_RANGES
-                      or len(batch.pages.keys() | set(positions)) * PAGE > MAX_IO):
+        if batch and (batch.ino != ino or len(batch.log) >= MAX_RANGES
+                      or batch.buffered + len(data) > MAX_IO):
             self.drain()
             batch = None
         if batch is None:
-            batch = Batch(ino, self._edit(node), node.size, node.mtime, {}, ())
-
-        # Stage the complete replacement before exposing any part of a request.
-        # Partial pages need their pinned bytes now, never at an offline fsync.
-        pages = batch.pages.copy()
-        for pos in positions:
-            a, b = max(offset, pos), min(end, pos + PAGE)
-            page = pages.get(pos)
-            if page is None:
-                partial = a != pos or b < min(node.size, pos + PAGE)
-                page = super().read(ino, pos, PAGE) if partial and pos < node.size else b""
-            pages[pos] = (page[:a - pos].ljust(a - pos, b"\0")
-                          + data[a - offset:b - offset] + page[b - pos:])
-        self._batch = Batch(ino, batch.base, max(batch.size, end), time.time_ns(),
-                            pages, batch.spans + ((offset, end),))
+            batch = Batch(ino, self._edit(node), node.size, node.mtime)
+        batch.append(offset, data)
+        self._batch = batch
         self.changed.set()
         return len(data)
 
@@ -127,14 +131,11 @@ class FileSystem(Drive):
             return b""
         out = bytearray()
         cursor = offset
-        for first, stop in batch.runs():
-            a, b = max(first, offset), min(stop, end)
-            if a >= b:
-                continue
-            if cursor < a:
-                out += super().read(ino, cursor, a - cursor).ljust(a - cursor, b"\0")
-            out += batch.part(a, b)
-            cursor = b
+        for first, body in batch.runs(offset, end):
+            if cursor < first:
+                out += super().read(ino, cursor, first - cursor).ljust(first - cursor, b"\0")
+            out += body
+            cursor = first + len(body)
         if cursor < end:
             out += super().read(ino, cursor, end - cursor).ljust(end - cursor, b"\0")
         return bytes(out)
@@ -145,19 +146,12 @@ class FileSystem(Drive):
         if not batch or ino is not None and batch.ino != ino:
             return
         node = self._node(batch.ino)
-        old = edit = batch.base
-        # All pages and their exact patch hints commit together. On failure the
-        # old journal and the entire in-memory batch remain available for retry.
+        # The sparse journal records only changed bytes and never needs the
+        # gateway at a local barrier. Rollback leaves the complete log intact.
+        edit = replace(batch.base, mtime=batch.mtime)
         with self.journal.db:
-            for start, end in batch.runs():
-                edit = self.journal.write(self.pages, edit, start, batch.part(start, end))
-            spans = merged(batch.spans) if edit.size == edit.keep == edit.original else (None,)
-            first_write = node.edit is None
-            for span in spans:
-                edit = replace(edit, version=edit.version + 1, mtime=batch.mtime)
-                self.journal.advance(old, edit, written=span, first_write=first_write)
-                first_write = False
-                old = edit
+            for offset, data in batch.runs(0, batch.size):
+                edit = self.journal.write(edit, offset, data, uploading=self.writing == edit.key)
         self._mark(node, edit)
         self._batch = None
 

@@ -3,6 +3,8 @@
 import base64
 import contextlib
 import errno
+import hashlib
+import json
 import os
 import random
 import sys
@@ -21,7 +23,7 @@ from journal import PAGE
 from test_workspace_api import gateway
 
 
-class Drive(unittest.TestCase):
+class DriveCase(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
@@ -47,6 +49,8 @@ class Drive(unittest.TestCase):
             self.assertTrue(fs.synchronize(force=True))
         return ino
 
+
+class Drive(DriveCase):
     def test_cross_machine_and_stale_writer(self):
         a, b = self.left, self.right
         # Independent clients with the same original version and different edits.
@@ -539,7 +543,7 @@ class Drive(unittest.TestCase):
 
     def test_optional_range_hints_never_replace_the_journal(self):
         a = self.left
-        for case in ("legacy", "missing", "corrupt", "stale", "overflow"):
+        for case in ("legacy", "missing", "corrupt", "stale", "valid", "overflow"):
             with self.subTest(case=case):
                 original = bytearray(b"x" * (2 * PAGE + 8))
                 ino = self.create(a, case, original)
@@ -547,6 +551,21 @@ class Drive(unittest.TestCase):
                 original[101] = ord("a")
                 db = a.journal.db
                 with db:
+                    if case != "overflow":
+                        # Reconstruct the pre-extent format, including its optional
+                        # hint. A sparse writer no longer populates these tables.
+                        edit = a.nodes[ino].edit
+                        fields = vars(edit).copy()
+                        del fields["sparse"], fields["truncate_version"]
+                        db.execute("UPDATE edits SET metadata=? WHERE file=?",
+                                   (json.dumps(fields), edit.key))
+                        db.execute("DELETE FROM extents WHERE file=?", (edit.key,))
+                        db.execute("INSERT INTO pieces VALUES (?,?,?)", (edit.key, 0, original[:PAGE]))
+                        spans = [[1, 101, 102]]
+                        identity = [edit.key, edit.source_content, edit.original, edit.version, spans]
+                        digest = hashlib.sha256(astra.encode(identity)).digest()
+                        db.execute("INSERT INTO write_ranges VALUES (?,?,?)",
+                                   (edit.key, astra.encode(spans), digest))
                     if case == "legacy":
                         db.execute("DROP TABLE write_ranges")
                     elif case == "missing":
@@ -556,13 +575,18 @@ class Drive(unittest.TestCase):
                     elif case == "stale":
                         db.execute("UPDATE write_ranges SET spans=?", (b"[[1,200,201]]",))
                 if case == "overflow":
-                    for n in range(256):
+                    for n in reversed(range(256)):
                         a.write(ino, 200 + n, b"b")
                         original[200 + n] = ord("b")
                     self.assertFalse(db.execute("SELECT 1 FROM write_ranges").fetchall())
+                    self.assertEqual(db.execute("SELECT count(*) FROM extents").fetchone(), (2,))
                 a.close()
                 a = self.connect("left")
                 ino = a.lookup(1, case)
+                if case != "overflow":
+                    with a.journal.freeze(a.upload_pages, a.nodes[ino].edit) as snapshot:
+                        expected = [(101, b"a")] if case == "valid" else [(0, original[:PAGE])]
+                        self.assertEqual(list(snapshot.patch_parts()), expected)
                 a.write(ino, PAGE + 3, b"z")
                 original[PAGE + 3] = ord("z")
                 self.assertTrue(a.synchronize(force=True))
@@ -575,7 +599,7 @@ class Drive(unittest.TestCase):
         ino = self.create(a, "asset", b"abcdef")
         a.write(ino, 2, b"X")
         a.journal.db.execute("""
-            CREATE TEMP TRIGGER reject_span BEFORE INSERT ON write_ranges
+            CREATE TEMP TRIGGER reject_span BEFORE INSERT ON extents
             BEGIN SELECT RAISE(ABORT, 'write fault'); END
         """)
         with self.assertRaises(OSError):

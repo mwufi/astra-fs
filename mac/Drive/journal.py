@@ -1,4 +1,4 @@
-"""Durable private copy-on-write pages for a mounted workspace."""
+"""Durable private copy-on-write extents for a mounted workspace."""
 
 from __future__ import annotations
 
@@ -19,7 +19,10 @@ from pathlib import Path
 import astra
 
 PAGE = 128 << 10
-ZERO = bytes(PAGE)
+# Bound the cost of splitting a previously written extent. Each extent lies
+# within one aligned block, so an indexed lookup never needs a full file scan.
+EXTENT = 16 << 10
+MERGE_LIMIT = 4 << 10
 MAX_RANGES = 256
 
 
@@ -55,6 +58,10 @@ class Edit:
     # The bytes behind pin/source can differ from a rename destination's
     # expected content. Old journals resolve this field from the pinned tree.
     source_content: str | None = None
+    # An old client must reject a sparse edit instead of ignoring its bytes.
+    # Missing fields identify legacy full pages, upgraded on first mutation.
+    sparse: bool = False
+    truncate_version: int = 0
 
 
 @dataclass(frozen=True)
@@ -168,15 +175,23 @@ class Pages:
         return bytes(result)
 
 
+def _pieces(db, edit, offset, end):
+    if not edit.sparse:
+        return db.execute(
+            "SELECT page * ?, body FROM pieces WHERE file=? AND page BETWEEN ? AND ? ORDER BY page",
+            (PAGE, edit.key, offset // PAGE, (end - 1) // PAGE),
+        )
+    return db.execute(
+        "SELECT start, body FROM extents WHERE file=? AND start>=? AND start<? ORDER BY start",
+        (edit.key, offset - offset % EXTENT, end),
+    )
+
+
 def read_edit(db, pages, edit, offset, length):
     end = min(edit.size, offset + length)
     if end <= offset:
         return b""
     result = bytearray(end - offset)
-    pieces = db.execute(
-        "SELECT page, body FROM pieces WHERE file = ? AND page BETWEEN ? AND ? ORDER BY page",
-        (edit.key, offset // PAGE, (end - 1) // PAGE),
-    )
 
     def original(first, last):
         last = min(last, edit.keep)
@@ -186,13 +201,12 @@ def read_edit(db, pages, edit, offset, length):
             )
 
     cursor = offset
-    for index, body in pieces:
-        start = index * PAGE
+    for start, body in _pieces(db, edit, offset, end):
         original(cursor, start)
         a, b = max(start, offset), min(end, start + len(body))
         if a < b:
             result[a - offset : b - offset] = body[a - start : b - start]
-        cursor = start + PAGE
+        cursor = max(cursor, start + len(body))
     original(cursor, end)
     return bytes(result)
 
@@ -219,9 +233,30 @@ class Frozen:
             digest.update(block)
         return digest.hexdigest()
 
+    def has_data(self):
+        table = "extents" if self.edit.sparse else "pieces"
+        return self.db.execute(f"SELECT 1 FROM {table} WHERE file=? LIMIT 1", (self.edit.key,)).fetchone()
+
     def patch_parts(self):
-        # Pages remain the full recovery source of truth. Fall back to them
-        # for old journals, size changes and highly fragmented edits.
+        if not self.edit.sparse:
+            yield from self._legacy_parts()
+            return
+        # Batch in offset order before applying the gateway's part limit.
+        # Edge trimming compares against one cached page at a time.
+        run = bytearray()
+        first = 0
+        for start, data in _pieces(self.db, self.edit, 0, self.edit.size):
+            if run and (start != first + len(run) or start % PAGE == 0):
+                yield first, bytes(run)
+                run.clear()
+            if not run:
+                first = start
+            run.extend(data)
+        if run:
+            yield first, bytes(run)
+
+    def _legacy_parts(self):
+        # Old range hints are optional. Their complete pages remain authoritative.
         windows = _page_ranges(self.db, self.edit)
         for index, data in self.db.execute(
             "SELECT page,body FROM pieces WHERE file=? ORDER BY page", (self.edit.key,)
@@ -241,6 +276,7 @@ class Journal:
     def __init__(self, folder):
         self.folder = private_folder(folder)
         self.fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+        self.db = None
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.path = self.folder / "writes.sqlite"
@@ -255,9 +291,14 @@ class Journal:
             dbfd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             os.close(dbfd)
             self.db = sqlite3.connect(self.path, check_same_thread=False)
-            # New queues return free pages to the OS as edits are acknowledged.
+            # Smaller SQLite pages limit WAL traffic for metadata and short
+            # updates. Existing WAL databases retain their original page size.
+            self.db.execute("PRAGMA page_size=1024")
             self.db.execute("PRAGMA auto_vacuum=FULL")
             self.db.execute("PRAGMA journal_mode=WAL")
+            # Keep the checkpoint interval near SQLite's usual 4 MiB.
+            page_size = self.db.execute("PRAGMA page_size").fetchone()[0]
+            self.db.execute(f"PRAGMA wal_autocheckpoint={(4 << 20) // page_size}")
             self.db.execute("PRAGMA journal_size_limit=1048576")
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA fullfsync=ON")
@@ -270,6 +311,11 @@ class Journal:
                     file TEXT REFERENCES edits(file) ON DELETE CASCADE,
                     page INTEGER, body BLOB NOT NULL, PRIMARY KEY(file,page)
                 ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS extents (
+                    file TEXT NOT NULL REFERENCES edits(file) ON DELETE CASCADE,
+                    start INTEGER NOT NULL, version INTEGER NOT NULL, body BLOB NOT NULL,
+                    PRIMARY KEY(file,start)
+                );
                 CREATE TABLE IF NOT EXISTS attempts (
                     file TEXT PRIMARY KEY REFERENCES edits(file) ON DELETE CASCADE,
                     evidence TEXT NOT NULL
@@ -284,7 +330,11 @@ class Journal:
                 );
             """)
         except BaseException:
-            os.close(self.fd)
+            try:
+                if self.db is not None:
+                    self.db.close()
+            finally:
+                os.close(self.fd)
             raise
 
     def reclaim(self):
@@ -299,47 +349,43 @@ class Journal:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
 
     def close(self):
-        self.reclaim()
-        self.db.close()
-        os.close(self.fd)
+        with contextlib.ExitStack() as cleanup:
+            cleanup.callback(os.close, self.fd)
+            cleanup.callback(self.db.close)
+            self.reclaim()
 
     def edits(self):
         return [Edit(**json.loads(row[0])) for row in self.db.execute("SELECT metadata FROM edits")]
 
     def save(self, edit):
+        metadata = json.dumps(vars(edit), separators=(",", ":"))
+        # Avoid rewriting the unique path index for every data write.
+        if self.db.execute("UPDATE edits SET metadata=? WHERE file=? AND path=?",
+                           (metadata, edit.key, edit.path)).rowcount:
+            return
         self.db.execute(
             "INSERT INTO edits VALUES (?,?,?) ON CONFLICT(file) DO UPDATE SET "
-            "path=excluded.path, metadata=excluded.metadata",
-            (edit.key, edit.path, json.dumps(asdict(edit), separators=(",", ":"))),
+            "path=excluded.path, metadata=excluded.metadata", (edit.key, edit.path, metadata),
         )
 
     def forget(self, edit):
         self.db.execute("DELETE FROM edits WHERE file=?", (edit.key,))
 
-    def advance(self, old, new, *, written=None, first_write=False, accepted=None):
-        """Update optional write ranges in the same transaction as their pages."""
-        self.save(new)
-        if (not new.source_content or new.size != new.keep or new.keep != new.original
-                or new.original != old.original):
-            return
-        # A pre-existing edit without a usable log may already have dirty bytes
-        # anywhere in its pages. Only start a log from a clean remote inode.
-        spans = [] if first_write else _ranges(self.db, old)
-        if spans is None:
-            return
-        if accepted is not None:
-            spans = [row for row in spans if row[0] > accepted]
-            if not spans:
-                # The acknowledged snapshot now contains every dirty byte.
-                # A later chmod or mtime update can publish metadata alone.
-                self.db.execute("DELETE FROM pieces WHERE file=?", (old.key,))
-        if written is not None:
-            spans.append([new.version, *written])
-        if not spans or len(spans) > MAX_RANGES:
-            self.db.execute("DELETE FROM write_ranges WHERE file=?", (old.key,))
-            return
-        self.db.execute("INSERT OR REPLACE INTO write_ranges VALUES (?,?,?)",
-                        (new.key, astra.encode(spans), _range_key(new, spans)))
+    def rebase(self, current, accepted, updated):
+        """Only retire bytes now supplied by the acknowledged immutable pin."""
+        if current.sparse:
+            # A truncate followed by a regrow may have punched a hole in the
+            # published bytes. Never import the old suffix into that hole.
+            if current.truncate_version <= accepted.version:
+                updated = replace(updated, keep=accepted.size)
+            self.db.execute(
+                "DELETE FROM extents WHERE file=? AND version<=? AND start+length(body)<=?",
+                (current.key, accepted.version, updated.keep),
+            )
+        elif current.version == accepted.version:
+            self.db.execute("DELETE FROM pieces WHERE file=?", (current.key,))
+            updated = replace(updated, keep=accepted.size)
+        self.save(updated)
 
     def record(self, attempt):
         self.db.execute("INSERT OR REPLACE INTO attempts VALUES (?,?)",
@@ -389,33 +435,83 @@ class Journal:
                 raise OSError(errno.EAGAIN, "The local version changed")
             yield Frozen(db, pages, edit)
 
+    def _upgrade(self, edit, keep):
+        if edit.sparse:
+            return edit
+        # No migration on open. Preserve even the bytes outside a legacy hint.
+        # Stream one page at a time within the caller's FULL transaction.
+        for page, body in self.db.execute(
+            "SELECT page,body FROM pieces WHERE file=? AND page<?",
+            (edit.key, (keep + PAGE - 1) // PAGE),
+        ):
+            self._insert(edit, page * PAGE, body[:keep - page * PAGE])
+        self.db.execute("DELETE FROM pieces WHERE file=?", (edit.key,))
+        self.db.execute("DELETE FROM write_ranges WHERE file=?", (edit.key,))
+        return replace(edit, sparse=True, truncate_version=edit.version)
+
     def resize(self, edit, size):
         if size < edit.size:
-            first, tail = divmod(size, PAGE)
-            self.db.execute("DELETE FROM pieces WHERE file=? AND page>=?", (edit.key, first + bool(tail)))
-            if tail:
+            edit = self._upgrade(edit, size)
+            self.db.execute("DELETE FROM extents WHERE file=? AND start>=?", (edit.key, size))
+            if size % EXTENT:
                 self.db.execute(
-                    "UPDATE pieces SET body=substr(body,1,?) WHERE file=? AND page=?",
-                    (tail, edit.key, first),
+                    "UPDATE extents SET body=substr(body,1,?-start) "
+                    "WHERE file=? AND start>=? AND start+length(body)>?",
+                    (size, edit.key, size - size % EXTENT, size),
                 )
+            edit = replace(edit, truncate_version=edit.version + 1)
         return replace(edit, size=size, keep=min(edit.keep, size))
 
-    def write(self, pages, edit, offset, data):
-        self.save(edit)
+    def _insert(self, edit, offset, data):
         end = offset + len(data)
-        cursor = offset
-        while cursor < end:
-            index, within = divmod(cursor, PAGE)
-            first = index * PAGE
-            stop = min(end, first + PAGE)
-            n = stop - cursor
-            extent = min(PAGE, max(stop, edit.size) - first)
-            if within == 0 and n == extent:
-                body = data[cursor - offset : stop - offset]
-            else:
-                body = bytearray(self.read(pages, edit, first, extent))
-                body.extend(ZERO[:extent - len(body)])
-                body[within : within + n] = data[cursor - offset : stop - offset]
-            self.db.execute("INSERT OR REPLACE INTO pieces VALUES (?,?,?)", (edit.key, index, body))
-            cursor = stop
-        return replace(edit, size=max(edit.size, end))
+        start = offset
+        while start < end:
+            stop = min(end, start - start % EXTENT + EXTENT)
+            self.db.execute("INSERT INTO extents VALUES (?,?,?,?)",
+                            (edit.key, start, edit.version, data[start - offset:stop - offset]))
+            start = stop
+
+    def _neighbor(self, key, offset, *, adjacent=False):
+        if offset % EXTENT == 0:
+            return None
+        return self.db.execute(
+            "SELECT start,version,body FROM extents WHERE file=? AND start BETWEEN ? AND ? "
+            "ORDER BY start DESC LIMIT 1", (key, offset - offset % EXTENT, offset if adjacent else offset - 1),
+        ).fetchone()
+
+    def write(self, edit, offset, data, *, uploading):
+        """Replace exactly the dirty bytes. Never read the immutable file to write it."""
+        edit = self._upgrade(edit, edit.size)
+        end = offset + len(data)
+        edit = replace(edit, size=max(edit.size, end), version=edit.version + 1)
+        self.save(edit)
+        # Only the two edge rows may have surviving bytes. Pack small runs
+        # in either direction, keeping generations separate across a live
+        # snapshot or uncertain receipt so its ACK retires only its own bytes.
+        merge = (len(data) < MERGE_LIMIT and not uploading and
+                 not self.db.execute("SELECT 1 FROM attempts WHERE file=?", (edit.key,)).fetchone())
+        left = self._neighbor(edit.key, offset)
+        right = self._neighbor(edit.key, end, adjacent=merge)
+        self.db.execute("DELETE FROM extents WHERE file=? AND start>=? AND start<?",
+                        (edit.key, offset, end))
+        if left:
+            pos, _, body = left
+            prefix = body[:offset - pos]
+            if merge and pos + len(body) >= offset and end - pos <= MERGE_LIMIT:
+                self.db.execute("DELETE FROM extents WHERE file=? AND start=?", (edit.key, pos))
+                offset, data = pos, prefix + data
+            elif len(prefix) < len(body):
+                self.db.execute("UPDATE extents SET body=? WHERE file=? AND start=?",
+                                (prefix, edit.key, pos))
+        if right:
+            pos, version, body = right
+            suffix = body[end - pos:]
+            if suffix and merge and len(data) + len(suffix) <= MERGE_LIMIT:
+                if pos == end:
+                    self.db.execute("DELETE FROM extents WHERE file=? AND start=?", (edit.key, pos))
+                data = bytes(data) + suffix
+            elif suffix and pos < end:
+                self.db.execute("INSERT INTO extents VALUES (?,?,?,?)",
+                                (edit.key, end, version, suffix))
+        self._insert(edit, offset, data)
+        return edit

@@ -84,36 +84,92 @@ class Combining(unittest.TestCase):
         self.assertEqual(journal.edits()[0].size, MAX_RANGES)
         for p in range(1, 9):
             ops.write(None, b"z", p * PAGE, h)
-        self.assertEqual(journal.edits()[0].size, 7 * PAGE + 1)
+        # Nine one-byte records fit in memory even across nine pages.
+        self.assertEqual(journal.edits()[0].size, MAX_RANGES)
         for flag in (os.O_SYNC, os.O_DSYNC):
             sync = ops.open("/file", os.O_RDWR | flag | os.O_APPEND)
             ops.write(None, b"s", 0, sync)
             self.assertEqual(journal.edits()[0].size, ops.getattr(None, h)["st_size"])
         self.assertEqual(ops.read(None, 3, 8 * PAGE, h), b"zss")
 
-    def test_interrupted_multi_page_write_and_offline_sync(self):
+    def test_sparse_multi_page_write_and_offline_sync(self):
         original = b"x" * (4 * PAGE)
         ops = self.mount(original)
         h = ops.open("/file", os.O_RDWR)
-        ops.write(None, b"AB", PAGE - 2, h)
-        ops.write(None, b"d", 2 * PAGE + 6, h)
-        self.assertEqual(ops.fs.status()["pending"], 1)
-        ops.fs.pages.cache.clear()
-        with patch.object(ops.fs.api, "read", side_effect=live.astra.Interrupted("offline")):
+        with patch.object(ops.fs.api, "read", side_effect=live.astra.Interrupted("offline")) as read:
+            ops.write(None, b"AB", PAGE - 2, h)
+            ops.write(None, b"d", 2 * PAGE + 6, h)
+            ops.write(None, b"CDE", PAGE - 1, h)
+            self.assertEqual(ops.fs.status()["pending"], 1)
+            self.assertEqual(ops.read(None, 4, PAGE - 2, h), b"ACDE")
+            self.assertFalse(read.called)
             with self.assertRaises(OSError) as failure:
-                ops.write(None, b"BAD", PAGE - 1, h)
+                ops.read(None, 5, PAGE - 3, h)  # Includes one unknown byte.
             self.assertEqual(failure.exception.errno, errno.ENETDOWN)
-            self.assertEqual(ops.read(None, 3, PAGE - 3, h), b"xAB")
-            with self.assertRaises(OSError):
-                ops.read(None, 4, PAGE - 2, h)
             ops.fsync(None, 0, h)
+            self.assertEqual(ops.read(None, 4, PAGE - 2, h), b"ACDE")
+            self.assertEqual(read.call_count, 1)
         ops.fs.close()
         restarted = self.mount(original)
         journal = restarted.fs.journal
         with journal.freeze(restarted.fs.upload_pages, journal.edits()[0]) as snap:
-            self.assertEqual(list(snap.patch_parts()), [(PAGE - 2, b"AB"), (2 * PAGE + 6, b"d")])
+            self.assertEqual(list(snap.patch_parts()),
+                             [(PAGE - 2, b"AC"), (PAGE, b"DE"), (2 * PAGE + 6, b"d")])
         h = restarted.open("/file", os.O_RDONLY)
-        self.assertEqual(restarted.read(None, 5, PAGE - 2, h), b"ABxxx")
+        self.assertEqual(restarted.read(None, 6, PAGE - 3, h), b"xACDEx")
+
+    def test_spread_writes_are_sparse_before_and_after_the_barrier(self):
+        ops = self.mount(b"x" * (128 * PAGE))
+        h = ops.open("/file", os.O_RDWR)
+        journal = ops.fs.journal
+        ops.fs.api.read.side_effect = AssertionError("tried fetching old bytes")
+        positions = list(range(128))
+        random.Random(430).shuffle(positions)
+        with patch.object(journal, "write", wraps=journal.write) as write:
+            for index in positions:
+                ops.write(None, bytes([index]) * 4096, index * PAGE + 17, h)
+            self.assertFalse(write.called)
+            ops.fsync(None, 0, h)
+        with journal.freeze(ops.fs.upload_pages, journal.edits()[0]) as snap:
+            self.assertEqual(list(snap.patch_parts()), [
+                (i * PAGE + 17, bytes([i]) * 4096) for i in range(128)
+            ])
+        self.assertEqual(ops.fs.status()["received"], 0)
+        for flag in (os.O_SYNC, os.O_DSYNC):
+            writer = ops.open("/file", os.O_RDWR | flag)
+            self.assertEqual(ops.write(None, b"sync", flag % PAGE, writer), 4)
+            self.assertEqual(journal.read(ops.fs.pages, journal.edits()[0], flag % PAGE, 4), b"sync")
+
+    def test_payload_bound_rollback_and_caller_mutation(self):
+        ops = self.mount()
+        h = ops.create("/file", 0o600)
+        body = bytearray(b"A" * (1 << 20))
+        ops.write(None, body, PAGE - 3, h)
+        body[0] = ord("B")
+        with patch.object(ops.fs.journal, "write", side_effect=OSError(errno.ENOSPC, "full")):
+            with self.assertRaises(OSError) as failure:
+                ops.write(None, b"Z", PAGE - 2, h)
+            self.assertEqual(failure.exception.errno, errno.ENOSPC)
+            self.assertEqual(ops.read(None, 4, PAGE - 3, h), b"AAAA")
+        ops.write(None, b"Z", PAGE - 2, h)
+        self.assertEqual(ops.fs.journal.edits()[0].size, PAGE - 3 + len(body))
+        self.assertEqual(ops.read(None, 4, PAGE - 3, h), b"AZAA")
+
+    def test_dense_overlap_and_random_dirty_subranges(self):
+        rng = random.Random(43523)
+        original = rng.randbytes(PAGE)
+        model = bytearray(original)
+        ops = self.mount(original)
+        h = ops.open("/file", os.O_RDWR)
+        for _ in range(MAX_RANGES):
+            offset = rng.randrange(32 << 10)
+            data = rng.randbytes(rng.randrange(1, 4096))
+            model[offset:offset + len(data)] = data
+            ops.write(None, data, offset, h)
+            a, b = sorted(rng.sample(range(40 << 10), 2))
+            self.assertEqual(ops.read(None, b - a, a, h), model[a:b])
+        ops.fsync(None, 0, h)
+        self.assertEqual(ops.read(None, PAGE, 0, h), model)
 
     def test_failed_barriers_keep_all_runs_and_retry_exactly_once(self):
         ops = self.mount()
@@ -121,7 +177,14 @@ class Combining(unittest.TestCase):
         ops.write(None, b"first", 0, h)
         ops.write(None, b"last", 2 * PAGE, h, append=False)
         journal = ops.fs.journal
-        with patch.object(journal, "advance", side_effect=InterruptedError(errno.EINTR, "stop")):
+        original = journal.write
+
+        def interrupt(edit, offset, data, **kwargs):
+            if offset == 2 * PAGE:
+                raise InterruptedError(errno.EINTR, "stop")
+            return original(edit, offset, data, **kwargs)
+
+        with patch.object(journal, "write", side_effect=interrupt):
             with self.assertRaises(InterruptedError):
                 ops.fsync(None, 0, h)
             with self.assertRaises(InterruptedError):
@@ -129,7 +192,7 @@ class Combining(unittest.TestCase):
             with self.assertRaises(InterruptedError):
                 ops.truncate(None, 1, h)
             self.assertEqual(journal.edits()[0].size, 0)
-            self.assertIsNone(journal.db.execute("SELECT 1 FROM pieces").fetchone())
+            self.assertIsNone(journal.db.execute("SELECT 1 FROM extents").fetchone())
             self.assertEqual(ops.read(None, 8, 2 * PAGE, h), b"last")
         ops.write(None, b"!", 0, h)
         ops.flush(None, h)

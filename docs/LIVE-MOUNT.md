@@ -39,7 +39,8 @@ PY
 
 - The mount loads the branch metadata tree and checks for newer commits in the background. File bytes arrive in verified 128 KiB pages with adjacent misses combined up to 1 MiB. The shared engine budgets 32 MiB for read pages and 8 MiB for publication reads. Metadata, transient buffers and dirty pages use separate space. A repeated seek can hit memory. An application that scans an entire file can still download it all.
 - FUSE direct I/O avoids stale kernel file data. Applications that require shared memory mapping, execution from the volume, links or complete POSIX semantics should use ordinary local files. The mount hides stored symlinks and reserves Finder sidecar names. It supports regular files, directories, append, truncate, permission changes and rename including no-replace. Exchange rename is unsupported.
-- Writes become visible to other handles immediately. The Linux adapter combines up to 256 writes to eight 128 KiB pages of one file at a time. Overlapping bytes follow request order. A partial overwrite fetches any missing original bytes before returning. Switching files for a write, modifying metadata or the namespace, and background refresh can commit the batch early.
+- Writes become visible to other handles immediately. Linux buffers up to 256 writes or 1 MiB of payload for one file, whichever limit comes first. Overlapping writes count toward both limits. The latest write wins on each byte. Switching files for a write, changing metadata or names, and background refresh can commit a batch early.
+- A partial overwrite can complete offline. Reading just the overwritten bytes works without a gateway request. Reading across untouched gaps can require the original pinned bytes. A failed local barrier keeps the batch in memory for retry while the mount process is alive.
 - **Successful `fsync`, `fdatasync` and close flush the file to the private local SQLite journal.** Check for errors on both sync and close. Ordinary writes still in memory can be lost if the mount process crashes. Use `O_SYNC` or `O_DSYNC` for a local commit on every write.
 - Stable edits publish asynchronously, one file at a time. Directory operations and changes to clean metadata can require an immediate gateway request. Modified regions can use the gateway's bounded patch operation when available. Other saves may transfer the whole logical file.
 - A changed remote file with an outstanding local edit keeps its original name. The drive preserves the edit beside it with a conflict suffix when possible. Inspect both versions. If a clean open handle encounters a replacement or removal, an operation can return `ESTALE`. Reopen the path and compare versions before retrying a write. Use the [agent CLI](CLOUD-CLI.md) to check the remote head and published files before handing work to another machine.
@@ -62,9 +63,11 @@ After an interrupted session, preserve this directory. If a disconnected mount r
 
 ## Recovering small edits
 
-The Linux and Mac clients keep a complete copy of each dirty 128 KiB page. For overwrites that preserve file size, the journal also records up to 256 write ranges per file. A fresh client can publish those ranges without downloading the old pages a second time. The original read needed to populate a partial page still counts. A patch saves client bandwidth. Rebuilding an affected storage chunk at the gateway can cost far more.
+The shared drive journal stores changed byte ranges and the identity of the immutable file beneath them. A local sync writes those ranges and their metadata in one SQLite transaction. A crash before that transaction commits can lose buffered Linux writes. A failed write or local barrier must be retried before the process exits.
 
-Both records share one SQLite transaction. A generation number identifies which writes were in flight when a save began. If the gateway committed a save before the client exited, the client checks its receipt or patch evidence in branch history before retiring those ranges. Later writes stay pending. A missing, stale or invalid range record, a file resize, or an excessive number of writes sends the client back to the complete dirty pages. A full upload remains possible. Preserve the entire state directory across versions.
+During publication the gateway can reconstruct a changed chunk from a bounded patch. A fragmented edit, a different base, or an oversized patch can require a full upload. A successful local sync alone gives no assurance that another computer can see the edit. Confirm the published branch before moving work to another machine.
+
+A generation number distinguishes bytes being published from later writes. The client checks a receipt or verifies patch evidence before retiring an uncertain save. An older full-page journal upgrades on mutation. Keep a complete copy of its state directory before changing versions. Older clients cannot interpret pending sparse edits.
 
 Run `python3 -IB mac/Local/test_restart.py` to interrupt a packaged client and reopen it after a gateway restart. Run `python3 -IB mac/Drive/test_filesystem.py` for legacy journal handling, partial pages, an interrupted range update, conflicts and truncation.
 
@@ -88,9 +91,9 @@ python3 -IB tests/bench_astra_mount.py --mountpoint "${WRITABLE_DIR:?}" --writes
 
 Omit `--mountpoint` to time the Linux callbacks and SQLite alone. Each JSON line times 512 writes, a dirty read, the listed syncs and close. The benchmark also reopens and verifies all bytes outside the timer. Neither mode waits for remote publication.
 
-### Local adapter results
+### Earlier local adapter results
 
-These are medians of three trials per version on arm64 macOS 27.3.1, Python 3.12.8 and SQLite 3.45.3 with full synchronization. The same harness ran against the adapter at `52441c9` and the combined implementation, reversing their order in the second pair. Each trial used a fresh journal and 512 × 4 KiB writes. The overlap workload uses seeded random offsets in a 512 KiB window. All dirty reads and reopen checks passed. These timings exclude the Linux kernel, gateway and publisher.
+These are medians of three trials per version on arm64 macOS 27.3.1, Python 3.12.8 and SQLite 3.45.3 with full synchronization. The same harness ran against the adapter at `52441c9` and the page-based combiner at `e240517`, reversing their order in the second pair. Each trial used a fresh journal and 512 × 4 KiB writes. The overlap workload uses seeded random offsets in a 512 KiB window. All dirty reads and reopen checks passed. These timings exclude the Linux kernel, gateway and publisher.
 
 | Write pattern | Local barrier | Journal writes before → after | Before (ms) | After (ms) |
 | --- | --- | ---: | ---: | ---: |

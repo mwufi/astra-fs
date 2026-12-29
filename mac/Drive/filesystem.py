@@ -13,6 +13,7 @@ import time
 import unicodedata
 import uuid
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import wraps
 from pathlib import PurePosixPath
@@ -200,7 +201,7 @@ class FileSystem:
                 return replace(edit, path=path, expected=None)
         fail(errno.EEXIST)
 
-    def _load(self, tree, moved=None, *, accepted=(), retired=()):
+    def _load(self, tree, moved=None, *, retired=(), receipts=(), rejected=()):
         """Overlay unacknowledged edits, never overwrite a newer remote file."""
         entries = {}
         now = time.time_ns()
@@ -211,8 +212,6 @@ class FileSystem:
             if item["kind"] == "file":
                 astra.commit(item["content_id"])
             entries[path] = item
-        edits = self.journal.edits()
-        dirty = {e.key for e in edits}
         # The Mac kernel can leave an AppleDouble file behind when a different
         # machine removes its parent. Never let it block subsequent refreshes.
         for path in list(self.system):
@@ -222,9 +221,22 @@ class FileSystem:
             if orphan or parent and entries.get(parent, {}).get("kind") != "dir":
                 self.system.pop(path)
         pending = {}
-        used = {name_key(p) for p in entries} | {name_key(e.path) for e in edits}
+        conflicts = 0
+        accepted = set()
         with self.journal.db:
-            # The decision and any path changes must survive a crash together.
+            # A failed refresh must leave both the old pin and its dirty
+            # extents usable. Validate the new inode map before committing.
+            for key in rejected:
+                self.journal.clear_attempt(key)
+            for current, edit, pin, row in receipts:
+                active = entries.get(edit.path)
+                if active and active.get("content_id") == row["content_id"]:
+                    accepted.add(edit.key)
+                mode_pending = (edit.key in accepted and row["mode"] != edit.mode
+                                and active["mode"] == row["mode"])
+                self._settle(current, edit, pin, row, mode_pending)
+            edits = self.journal.edits()
+            used = {name_key(p) for p in entries} | {name_key(e.path) for e in edits}
             self.journal.clear_renames(tree["commit"])
             for edit in edits:
                 if moved and edit.path == moved[0]:
@@ -239,13 +251,29 @@ class FileSystem:
                     edit = self._conflict(edit, entries, used)
                     self.journal.save(edit)
                     used.add(name_key(edit.path))
-                    self.conflicts += 1
+                    conflicts += 1
                 elif target and not edit.mode_changed and edit.mode != target["mode"]:
                     # Content edits must not undo a collaborator's chmod.
                     edit = replace(edit, mode=target["mode"])
                     self.journal.save(edit)
                 pending[edit.path] = edit
+            view = self._index(entries, pending, moved, accepted, retired, now)
 
+        reclaim = not pending and (not self.nodes or any(n.edit for n in self.nodes.values()))
+        self.nodes, self.paths, self.children = view
+        self.pin, self.entries = tree["commit"], entries
+        self.conflicts += conflicts
+        self.publications += len(receipts)
+        if receipts:
+            dirty = {e.key for e in edits}
+            for current, *_ in receipts:
+                if current.key not in dirty:
+                    self.last_change.pop(current.key, None)
+        if reclaim:
+            self.journal.reclaim()
+
+    def _index(self, entries, pending, moved, accepted, retired, now):
+        dirty = {e.key for e in pending.values()}
         prior = {n.path: n for n in self.nodes.values() if n.path not in retired}
         by_edit = {n.edit.key: n for n in self.nodes.values() if n.edit is not None}
         if moved:
@@ -303,10 +331,7 @@ class FileSystem:
                     node.mtime = now
                 elif old:
                     node.mtime = max(old.mtime, node.mtime)
-        self.nodes, self.paths, self.children = nodes, paths, children
-        self.pin, self.entries = tree["commit"], entries
-        if not pending and (by_edit or not prior):
-            self.journal.reclaim()
+        return nodes, paths, children
 
     def _reload(self):
         self._load({"commit": self.pin, "entries": list(self.entries.values())})
@@ -356,7 +381,7 @@ class FileSystem:
             return node.edit
         content = self.entries[node.path]["content_id"]
         return Edit(uuid.uuid4().hex, node.path, node.size, node.mtime, node.mode,
-                    content, self.pin, node.path, node.size, node.size, source_content=content)
+                    content, self.pin, node.path, node.size, node.size, source_content=content, sparse=True)
 
     def _mark(self, node, edit):
         node.size, node.mtime, node.mode, node.edit = edit.size, edit.mtime, edit.mode, edit
@@ -395,15 +420,15 @@ class FileSystem:
         else:
             with self.journal.db:
                 old = self._edit(node)
-                edit = self.journal.write(self.pages, old, offset, data)
-                edit = replace(edit, mtime=time.time_ns(), version=edit.version + 1)
-                self.journal.advance(old, edit, written=(offset, end), first_write=node.edit is None)
+                edit = self.journal.write(replace(old, mtime=time.time_ns()), offset, data,
+                                          uploading=self.writing == old.key)
             self._mark(node, edit)
         return len(data)
 
     @operation
     def fsync(self, ino):
-        # Each accepted edit has already committed with SQLite synchronous=FULL.
+        # The inode lock orders this barrier after every preceding FULL commit.
+        # No checkpoint or remote acknowledgement is required for local fsync.
         self._node(ino)
         self.changed.set()
 
@@ -438,7 +463,8 @@ class FileSystem:
         elif directory:
             self._load(self._apply([{"op": "mkdir", "path": path, "mode": mode & 0o777}]))
         else:
-            edit = Edit(uuid.uuid4().hex, path, 0, time.time_ns(), mode & 0o777, None, None, None, 0, 0)
+            edit = Edit(uuid.uuid4().hex, path, 0, time.time_ns(), mode & 0o777,
+                        None, None, None, 0, 0, sparse=True)
             with self.journal.db:
                 self.journal.save(edit)
             self._reload()
@@ -467,13 +493,13 @@ class FileSystem:
             self.system[node.path] = stamp, data
             node.mode, node.size, node.mtime = mode, len(data), stamp
         elif node.edit or size is not None and size != node.size:
-            old = edit = self._edit(node)
+            edit = self._edit(node)
             with self.journal.db:
                 if size is not None:
                     edit = self.journal.resize(edit, size)
                 edit = replace(edit, mode=mode, mtime=stamp, version=edit.version + 1,
                                mode_changed=edit.mode_changed or mode != edit.mode)
-                self.journal.advance(old, edit)
+                self.journal.save(edit)
             self._mark(node, edit)
         elif mode != node.mode:
             self._load(self._apply([{"op": "chmod", "path": node.path, "mode": mode}]))
@@ -639,7 +665,7 @@ class FileSystem:
         message = f"Save from Astra Drive ({hashlib.sha256(identity).hexdigest()[:32]})"
         same_source = self._same_source(edit)
         if (same_source and edit.original == edit.keep == edit.size
-                and not frozen.db.execute("SELECT 1 FROM pieces WHERE file=?", (edit.key,)).fetchone()):
+                and not frozen.has_data()):
             # Recovery may leave just the requested permission change pending.
             result = base
         else:
@@ -730,7 +756,7 @@ class FileSystem:
 
     def _recover(self, tree):
         """Resolve uncertain saves before the normal conflict-copy decision."""
-        accepted = set()
+        receipts, rejected = [], []
         for attempt in self.journal.attempts():
             edit = attempt.edit
             if tree["commit"] == attempt.base or not self._allowed(edit.path):
@@ -738,24 +764,17 @@ class FileSystem:
             current = next(e for e in self.journal.edits() if e.key == edit.key)
             result = self._accepted(attempt, tree) if current.path == edit.path else None
             if result is None:
-                with self.journal.db:
-                    self.journal.clear_attempt(edit.key)
+                rejected.append(edit.key)
                 continue
             pin, row = result
-            active = next((r for r in tree["entries"] if r["path"] == edit.path), None)
-            mode_pending = (row["mode"] != edit.mode and active is not None
-                            and active.get("content_id") == row["content_id"]
-                            and active["mode"] == row["mode"])
-            self._settle(current, edit, pin, row, mode_pending)
-            if active is not None and active.get("content_id") == row["content_id"]:
-                accepted.add(edit.key)
-        return accepted
+            receipts.append((current, edit, pin, row))
+        return receipts, rejected
 
     def _restore(self, tree):
-        accepted = self._recover(tree)
+        receipts, rejected = self._recover(tree)
         attempts = self.journal.renames(tree["commit"])
         moved, retired = self._confirmed_rename(tree, attempts) if attempts else (None, ())
-        self._load(tree, moved, accepted=accepted, retired=retired)
+        self._load(tree, moved, retired=retired, receipts=receipts, rejected=rejected)
         if moved:
             self.publications += 1
 
@@ -828,42 +847,39 @@ class FileSystem:
 
     def _settle(self, current, edit, pin, row, mode_pending=False):
         content = astra.commit(row["content_id"])
-        with self.journal.db:
-            self.journal.clear_attempt(edit.key)
-            if current.version == edit.version and not mode_pending:
-                self.journal.forget(edit)
-                self.last_change.pop(edit.key, None)
-            else:
-                # A local writer changed the file during upload. All dirty
-                # pages are still private. Rebase the pending tail on our ACK.
-                keep = min(current.keep, edit.size)
-                if current.version == edit.version:
-                    self.journal.db.execute("DELETE FROM pieces WHERE file=?", (edit.key,))
-                    keep = edit.size
-                updated = replace(current, expected=content, original=edit.size,
-                                  mode_changed=current.mode_changed or mode_pending,
-                                  keep=keep, pin=pin, source=edit.path, source_content=content)
-                self.journal.advance(current, updated, accepted=edit.version)
-        self.publications += 1
+        self.journal.clear_attempt(edit.key)
+        if current.version == edit.version and not mode_pending:
+            self.journal.forget(edit)
+        else:
+            # A later write or a still-pending chmod survives this ACK.
+            updated = replace(current, expected=content, original=edit.size,
+                              mode_changed=current.mode_changed or mode_pending,
+                              keep=min(current.keep, edit.size),
+                              pin=pin, source=edit.path, source_content=content)
+            self.journal.rebase(current, edit, updated)
 
     def _acknowledge(self, tree, edit):
         row = next(row for row in tree["entries"] if row["path"] == edit.path)
         current = self._node(self.paths[edit.path]).edit
         if current is None or current.key != edit.key:
             fail(errno.ESTALE)
-        self._settle(current, edit, tree["commit"], row)
-        self._load(tree, accepted=(edit.key,))
+        receipt = (current, edit, tree["commit"], row)
+        self._load(tree, receipts=(receipt,))
 
     def refresh(self):
         if self.pinned:
             return
         with self.lock:
+            # Only the publisher may settle its live snapshot. A concurrent
+            # refresh could otherwise consume the same receipt twice.
+            if self.writing is not None:
+                return
             before = self.pin
         pin = self.remote.head(self.ref)
         if pin != before:
             tree = self.remote.tree(pin)
             with self.lock:
-                if self.pin == before:
+                if self.pin == before and self.writing is None:
                     self._restore(tree)
 
     def synchronize(self, *, force=False):
@@ -874,16 +890,18 @@ class FileSystem:
             self.refresh()
             if not self.writable:
                 return False
-            with self.lock:
-                now = time.monotonic()
-                edit = next((e for e in self.journal.edits()
-                             if force or now - self.last_change.get(e.key, 0) >= self.delay), None)
-                if not edit:
-                    return False
-                self.writing = edit.key
-                base = self.pin
             try:
-                with self.journal.freeze(self.upload_pages, edit) as frozen:
+                with ExitStack() as snapshot:
+                    with self.lock:
+                        now = time.monotonic()
+                        edit = next((e for e in self.journal.edits()
+                                     if force or now - self.last_change.get(e.key, 0) >= self.delay), None)
+                        if not edit:
+                            return False
+                        # Pin this generation before admitting another writer.
+                        frozen = snapshot.enter_context(self.journal.freeze(self.upload_pages, edit))
+                        self.writing = edit.key
+                        base = self.pin
                     tree = self._publish(frozen, base)
                 with self.lock:
                     self._acknowledge(tree, edit)
@@ -902,6 +920,7 @@ class FileSystem:
         with self.sync_lock, self.lock:
             if not self.closed:
                 self.closed = True
-                self.journal.close()
-                self.api.close()
-                self.remote.close()
+                with ExitStack() as cleanup:
+                    cleanup.callback(self.remote.close)
+                    cleanup.callback(self.api.close)
+                    self.journal.close()
