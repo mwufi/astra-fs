@@ -1,0 +1,122 @@
+{
+  "first_4096": {
+    "exclusive_ns": {
+      "other": 28851849,
+      "client_http": 241754802
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_4096": {
+    "exclusive_ns": {
+      "other": 593312
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "first_16384": {
+    "exclusive_ns": {
+      "other": 29960457,
+      "client_http": 218992208
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_16384": {
+    "exclusive_ns": {
+      "other": 701826
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096": {
+    "exclusive_ns": {
+      "other": 8958718,
+      "journal_write": 77168850,
+      "client_http": 260955527,
+      "journal_advance": 28530653,
+      "transaction_exit": 231755891
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 128,
+      "client_http": 128,
+      "journal_advance": 128,
+      "transaction_exit": 128
+    }
+  },
+  "spread_4096_flush": {
+    "exclusive_ns": {
+      "other": 49467361,
+      "publisher_http": 259241076,
+      "transaction_exit": 62341099
+    },
+    "calls": {
+      "other": 1,
+      "publisher_http": 3,
+      "transaction_exit": 4
+    }
+  },
+  "spread_16384": {
+    "exclusive_ns": {
+      "other": 11595533,
+      "journal_write": 85324155,
+      "client_http": 315101926,
+      "journal_advance": 30894069,
+      "transaction_exit": 468893063
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 128,
+      "client_http": 128,
+      "journal_advance": 128,
+      "transaction_exit": 128
+    }
+  },
+  "spread_16384_flush": {
+    "exclusive_ns": {
+      "other": 60701606,
+      "publisher_http": 285064543,
+      "transaction_exit": 28147896
+    },
+    "calls": {
+      "other": 1,
+      "publisher_http": 3,
+      "transaction_exit": 4
+    }
+  },
+  "hot_4096": {
+    "exclusive_ns": {
+      "other": 7999225,
+      "journal_write": 36075213,
+      "client_http": 2034726,
+      "journal_advance": 27260953,
+      "transaction_exit": 215514559
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 128,
+      "client_http": 1,
+      "journal_advance": 128,
+      "transaction_exit": 128
+    }
+  },
+  "hot_4096_flush": {
+    "exclusive_ns": {
+      "other": 9246297,
+      "publisher_http": 139022861,
+      "transaction_exit": 5496281
+    },
+    "calls": {
+      "other": 1,
+      "publisher_http": 3,
+      "transaction_exit": 4
+    }
+  }
+}

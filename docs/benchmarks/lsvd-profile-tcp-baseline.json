@@ -1,0 +1,108 @@
+{
+  "first_4096": {
+    "exclusive_ns": {
+      "other": 26917288,
+      "client_http": 248358864
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_4096": {
+    "exclusive_ns": {
+      "other": 666593
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "first_16384": {
+    "exclusive_ns": {
+      "other": 30424931,
+      "client_http": 235087768
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_16384": {
+    "exclusive_ns": {
+      "other": 796923
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096": {
+    "exclusive_ns": {
+      "other": 653303
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096_flush": {
+    "exclusive_ns": {
+      "other": 9797686,
+      "journal_write": 3969754,
+      "transaction_exit": 10811178,
+      "publisher_http": 187894318
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 128,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  },
+  "spread_16384": {
+    "exclusive_ns": {
+      "other": 1167847,
+      "journal_write": 2076648,
+      "transaction_exit": 3852236
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 64,
+      "transaction_exit": 1
+    }
+  },
+  "spread_16384_flush": {
+    "exclusive_ns": {
+      "other": 30572313,
+      "journal_write": 2816975,
+      "transaction_exit": 18506030,
+      "publisher_http": 254485081
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 63,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  },
+  "hot_4096": {
+    "exclusive_ns": {
+      "other": 601863
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "hot_4096_flush": {
+    "exclusive_ns": {
+      "other": 3166875,
+      "journal_write": 147361,
+      "transaction_exit": 22520308,
+      "publisher_http": 177208951
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 1,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  }
+}

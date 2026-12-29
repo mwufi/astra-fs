@@ -1,0 +1,108 @@
+{
+  "first_4096": {
+    "exclusive_ns": {
+      "other": 28646365,
+      "client_http": 268181632
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_4096": {
+    "exclusive_ns": {
+      "other": 629933
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "first_16384": {
+    "exclusive_ns": {
+      "other": 32299801,
+      "client_http": 256839282
+    },
+    "calls": {
+      "other": 1,
+      "client_http": 128
+    }
+  },
+  "repeat_16384": {
+    "exclusive_ns": {
+      "other": 529012
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096": {
+    "exclusive_ns": {
+      "other": 398352
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "spread_4096_flush": {
+    "exclusive_ns": {
+      "other": 7088254,
+      "journal_write": 2909433,
+      "transaction_exit": 6607537,
+      "publisher_http": 73083771
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 128,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  },
+  "spread_16384": {
+    "exclusive_ns": {
+      "other": 967820,
+      "journal_write": 1898012,
+      "transaction_exit": 3608066
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 64,
+      "transaction_exit": 1
+    }
+  },
+  "spread_16384_flush": {
+    "exclusive_ns": {
+      "other": 22524267,
+      "journal_write": 1926980,
+      "transaction_exit": 16929495,
+      "publisher_http": 129978172
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 63,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  },
+  "hot_4096": {
+    "exclusive_ns": {
+      "other": 559912
+    },
+    "calls": {
+      "other": 1
+    }
+  },
+  "hot_4096_flush": {
+    "exclusive_ns": {
+      "other": 6034797,
+      "journal_write": 113240,
+      "transaction_exit": 39667685,
+      "publisher_http": 138956202
+    },
+    "calls": {
+      "other": 1,
+      "journal_write": 1,
+      "transaction_exit": 4,
+      "publisher_http": 3
+    }
+  }
+}
