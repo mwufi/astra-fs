@@ -136,13 +136,44 @@ struct R2SignIn: View {
     }
 }
 
+struct R2ReadSummary: View {
+    let bytes: Int64?
+    let openDetails: () -> Void
+
+    var value: String {
+        guard let bytes else { return "Unavailable" }
+        return bytes == 1 ? "1 byte" : "\(bytes.formatted()) bytes"
+    }
+
+    var body: some View {
+        Button(action: openDetails) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("Read from R2").fontWeight(.medium)
+                    Spacer(minLength: 4)
+                    Text(bytes.map(fileBytes) ?? "—").monospacedDigit()
+                }.font(.callout)
+                Text("All clients since connection").font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Read from R2")
+        .accessibilityValue("\(value), all clients since connection")
+        .accessibilityHint("Opens workspace details with data pack and metadata totals.")
+        .help(bytes == nil ? "Read totals unavailable. Open workspace details." :
+              "\(value) read by this Mac’s helper since connection. Open workspace details for the breakdown.")
+    }
+}
+
 struct R2TransferMeter: View {
     let counters: R2Traffic
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("Workspace reads from R2").fontWeight(.medium)
+                Text("Read from R2 since connection").fontWeight(.medium)
                 Spacer()
                 Text(fileBytes(counters.received_bytes)).font(.headline.monospacedDigit())
             }
@@ -158,7 +189,7 @@ struct R2TransferMeter: View {
             }.font(.callout)
             Text("\(counters.get_requests) successful reads  ·  \(counters.range_requests) ranged  ·  \(counters.cache_hits) cache hits")
                 .font(.callout.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
-            Text("Includes repeat reads for all clients of this helper since connection. Player and R2 totals can overlap. Excludes uploads, separate folder jobs and network overhead.")
+            Text("Finder, the player and other clients share this total. It includes repeat reads and listings. Adding player bytes can double count data. Excludes uploads, separate folder jobs and network overhead.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -166,8 +197,7 @@ struct R2TransferMeter: View {
 
 struct R2Details: View {
     let profile: R2Location
-    let api: WorkspaceAPI
-    @State private var counters: R2Traffic?
+    let counters: R2Traffic?
     @State private var showingAgent = false
 
     var body: some View {
@@ -197,11 +227,6 @@ struct R2Details: View {
                             Button("Copy Command") { clipboard(command); showingAgent = false }
                         }.fixedSize(horizontal: false, vertical: true).padding(18).frame(width: 360)
                     }
-            }
-        }.task(id: profile.id) {
-            while !Task.isCancelled {
-                counters = try? await api.r2Traffic()
-                try? await Task.sleep(for: .seconds(2))
             }
         }
     }

@@ -462,6 +462,10 @@ struct Sidebar: View {
                     .help(model.driveRecovery?.warning ?? (model.mounted == nil
                         ? "Open the drive or add Astra FS to Finder Favorites" : "Finder drive · " + model.driveSummary))
             }
+            if model.r2 != nil {
+                R2ReadSummary(bytes: model.r2Traffic?.received_bytes) { model.sheet = .endpoint }
+                    .padding(.horizontal, 16).padding(.top, 14)
+            }
             Button { model.sheet = .endpoint } label: { Label("Workspace details", systemImage: "info.circle") }
                 .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
             Button { Task { await model.disconnect() } } label: {

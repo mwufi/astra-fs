@@ -384,17 +384,18 @@ def main():
         ):
             if sys.version_info < (3, 10):  # noqa: UP036 - Macs can still have a system Python 3.9.
                 raise UserError("Python 3.10 or later is required.")
+            options = sys.argv[3:]
             if (
                 len(sys.argv) < 3
                 or sys.argv[1] != "--home"
-                or sys.argv[3:] not in ([], ["--folder"])
+                or options not in ([], ["--folder"], ["--report-reads"])
             ):
                 raise UserError("Expected --home and an R2 profile directory.")
             home = Path(sys.argv[2])
             if not home.is_absolute() or home.resolve().is_relative_to(ROOT):
                 raise UserError("Use a private R2 profile directory outside the app.")
             config = validate(receive(16 << 10))
-            request = receive(64 << 10) if sys.argv[3:] else None
+            request = receive(64 << 10) if options == ["--folder"] else None
             stopping = threading.Event()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signal.signal(sig, lambda *_: stopping.set())
@@ -417,8 +418,9 @@ def main():
                         "engine": "blood" if server.origin.engine else "reference",
                         "r2": meter.snapshot(cache.hits),
                     }
+                    report = meter.reporter(1, cache) if options == ["--report-reads"] else None
                     announced = True
-                    local.serve(server, stopping)
+                    local.serve(server, stopping, report=report)
             return 0
     except Exception as exc:  # noqa: BLE001 - Never send raw cloud errors or inputs to the app.
         if not announced:

@@ -221,7 +221,7 @@ def workspace(home):
         os.close(lock)
 
 
-def serve(server, stopping):
+def serve(server, stopping, *, report=None):
     # Interrupt idle HTTP connections before waiting for workers, closing
     # the database and releasing the lock.
     guard = threading.Lock()
@@ -251,6 +251,8 @@ def serve(server, stopping):
             if server in ready:
                 server.handle_request()
             server.service_actions()
+            if report is not None:
+                report()
     finally:
         with guard:
             closing = True

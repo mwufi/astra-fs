@@ -338,7 +338,7 @@ final class Companion: DriveConnection, @unchecked Sendable {
         self.python = python
         let root = home ?? location.home
         struct Ready: Decodable { let port: Int?; let error: String? }
-        let data = try await start(python, ["-ISB", script.path, "--home", root.path],
+        let data = try await start(python, ["-ISB", script.path, "--home", root.path, "--report-reads"],
                                    failure: "Couldn’t start R2. Check the network and reconnect without creating a new workspace.",
                                    configuration: secret.request(location, initialize: initialize))
         let reply = try JSONDecoder().decode(Ready.self, from: data)

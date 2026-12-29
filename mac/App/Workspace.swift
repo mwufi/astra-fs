@@ -63,6 +63,8 @@ final class Workspace: ObservableObject {
     private var local: Companion?
     @Published private(set) var r2: R2Location?
     @Published private(set) var savedR2 = SavedR2().all
+    @Published private(set) var r2Traffic: R2Traffic?
+    private var r2Monitor: Task<Void, Never>?
     private var r2Secret: R2Secret?
     var personal: Bool { local != nil }
     var automaticDrive: Bool {
@@ -272,6 +274,14 @@ final class Workspace: ObservableObject {
             local = child
             r2 = profile
             r2Secret = key
+            let updates = child.messages { try? JSONDecoder().decode(R2Traffic.self, from: $0) }
+            r2Monitor = Task { [weak self, weak child] in
+                for await totals in updates {
+                    guard let self, let child, self.local === child, !Task.isCancelled else { return }
+                    self.r2Traffic = totals
+                }
+                if let child, self?.local === child { self?.r2Traffic = nil }
+            }
             api = client
             token = ""
             remember = false
@@ -308,6 +318,9 @@ final class Workspace: ObservableObject {
         job?.cancel()
         job = nil
         transfer = nil
+        r2Monitor?.cancel()
+        r2Monitor = nil
+        r2Traffic = nil
         local?.stop()
         local = nil
         r2Secret = nil

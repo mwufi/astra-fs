@@ -368,12 +368,6 @@ struct WorkspaceAPI: Sendable {
 
     func access() async throws -> Access { try await json("access") }
 
-    func r2Traffic() async throws -> R2Traffic? {
-        struct Record: Decodable { let r2: R2Traffic? }
-        let record: Record = try await json("meter")
-        return record.r2
-    }
-
     func head(_ ref: String) async throws -> String {
         guard validBranch(ref) || validID(ref) else { throw AstraError("Invalid reference.") }
         let reply: Head = try await json("head", ["ref": ref])

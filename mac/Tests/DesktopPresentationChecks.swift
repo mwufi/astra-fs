@@ -23,6 +23,7 @@ extension Workspace {
         api = WorkspaceAPI(origin: origin)
         local = Companion(local: true)
         r2 = profile
+        r2Traffic = empty ? nil : DesktopPresentationChecks.sampleTraffic
         branches = [branch]
         access = Access(branch: branch, subtree: nil, fork: false, max_upload: 1048576)
         let files = [
@@ -111,6 +112,17 @@ struct DesktopPresentationChecks {
     }
 
     static func checkMeters() throws {
+        let missing = R2ReadSummary(bytes: nil) {}
+        let single = R2ReadSummary(bytes: 1) {}
+        let full = R2ReadSummary(bytes: sampleTraffic.received_bytes) {}
+        precondition(missing.value == "Unavailable" && single.value == "1 byte")
+        precondition(full.value == "\(sampleTraffic.received_bytes.formatted()) bytes")
+        try render(VStack(spacing: 14) {
+            missing
+            single
+            full
+            R2ReadSummary(bytes: .max) {}
+        }.padding(16).frame(width: 184), "r2-sidebar")
         var traffic = VideoTraffic()
         for _ in 0..<2 {
             traffic.request(0..<131072)

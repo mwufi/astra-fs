@@ -427,8 +427,8 @@ struct ConnectionInfo: View {
                 }
             }
             Divider()
-            if let r2 = model.r2, let api = model.api {
-                R2Details(profile: r2, api: api)
+            if let r2 = model.r2 {
+                R2Details(profile: r2, counters: model.r2Traffic)
             } else if model.localMode {
                 Text("This workspace uses local storage. Agents on this Mac can connect while the workspace is open.")
             } else {

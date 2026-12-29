@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
+import select
+import stat
 import threading
+import time
 from collections import Counter
 
 
@@ -75,6 +80,37 @@ class R2Meter:
     def frame_hit(self):
         with self.lock:
             self.counts["cache_hits"] += 1
+
+    def reporter(self, fd, cache):
+        """Send only changed, cumulative counts on the desktop's private pipe."""
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise ValueError("Expected a private status pipe")
+        os.set_blocking(fd, False)
+        previous = None
+        deadline = 0
+
+        def report():
+            nonlocal previous, deadline
+            now = time.monotonic()
+            if now < deadline:
+                return
+            deadline = now + 2
+            counts = self.snapshot(cache.hits)
+            if counts == previous:
+                return
+            line = (json.dumps(counts) + "\n").encode()
+            # Atomic, best effort. A stalled desktop must never block the gateway.
+            if len(line) > select.PIPE_BUF:
+                return
+            try:
+                os.write(fd, line)
+                previous = counts
+            except BlockingIOError:
+                pass  # Retry the latest totals on the next tick.
+            except OSError:
+                deadline = float("inf")
+
+        return report
 
     def snapshot(self, metadata_hits=None):
         with self.lock:

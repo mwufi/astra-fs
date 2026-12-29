@@ -72,6 +72,41 @@ class Protocol(unittest.TestCase):
         self.assertEqual(counts["metadata_bytes"], 0)
         self.assertEqual(counts["received_bytes"], 10)
 
+    def test_read_reports_coalesce_and_never_block_the_gateway(self):
+        meter = R2Meter("private-prefix")
+        cache = SimpleNamespace(hits=3)
+        read, write = os.pipe()
+        with os.fdopen(write, "wb", buffering=0) as writer, os.fdopen(read, "rb", buffering=0) as reader:
+            report = meter.reporter(writer.fileno(), cache)
+            self.assertFalse(os.get_blocking(write))
+            os.set_blocking(read, False)
+            with patch("r2_meter.time.monotonic", return_value=0) as clock:
+                report()
+                self.assertEqual(json.loads(reader.read()), meter.snapshot(3))
+                clock.return_value = 2
+                report()
+                self.assertIsNone(reader.read())  # Unchanged.
+                meter.received("pack_bytes", 1024)
+                meter.listed(SimpleNamespace(status_code=200, content=b"xml"))
+                report()
+                self.assertIsNone(reader.read())  # Still within the interval.
+                with self.assertRaises(BlockingIOError):
+                    while True:
+                        os.write(write, bytes(select.PIPE_BUF))
+                clock.return_value = 4
+                report()  # No room. The next update must retry the cumulative total.
+                self.assertFalse(reader.read().strip(bytes(1)))  # No partial status line.
+                clock.return_value = 6
+                report()
+                record = json.loads(reader.read())
+                self.assertEqual(record, meter.snapshot(3))
+                self.assertEqual(record["received_bytes"], 1027)
+                self.assertTrue(all(type(value) is int for value in record.values()))
+                reader.close()
+                meter.frame_hit()
+                clock.return_value = 8
+                report()  # A closed status pipe must not interrupt file service.
+
     def test_reject_untrusted_hosts_and_ambiguous_profiles(self):
         endpoint = CONFIG["endpoint"]
         for suffix in ("", ".eu", ".fedramp", ".us"):

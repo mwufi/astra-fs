@@ -80,7 +80,7 @@ Use `replace PATH LOCAL_FILE --base ID` for a single **existing** regular file. 
 
 The local helper checks pinned metadata and fetches verified frames for reads. Folder verification, restoration and explicit downloads deliberately read the selected content. Finder, Quick Look and other applications decide how much to request. An indexed movie with nearby keyframes works well for seeking.
 
-- **Workspace details** shows responses the R2 helper consumed since it connected, including index data and file packs. It excludes separate import jobs, other devices and protocol overhead.
+- **Read from R2** in the sidebar totals [response bytes](GATEWAY.md#direct-r2-download-counters) consumed by this Mac’s helper since connection. Select it for the data pack and metadata breakdown. It includes startup, listings and repeat reads from all clients sharing that helper, including Finder and the player. It excludes uploads, separate folder jobs, other devices and protocol overhead.
 - The **player** reports unique verified coverage for the selected quality. Open its information button for requested, received, repeated and unverified bytes. The data delivered to the player overlaps with the helper's R2 reads. Adding the two totals overcounts transfers.
 - Keep free Mac space for dirty edits, local staging, offline copies and restores. Capacity and cost depend on stored versions, storage class and operation counts. Check [Cloudflare's current R2 pricing](https://developers.cloudflare.com/r2/pricing/). R2 Standard has storage and operation charges beyond its included allowances. Repeated reads and old versions can have a cost.
 
