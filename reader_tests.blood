@@ -109,6 +109,14 @@ test "selected checkout promotes only the union of missing bytes and repairs cor
         }
         s.checkout(rows,tmp.join("hot")?,files)?
         assert s.gets == 2 && s.read_bytes == 7
+        // A contradictory alias must fail even if both hashes have valid
+        // cache entries. A dense read used to catch this in the pack.
+        rows[4].chunks[0].id = digest("ab")
+        let invalid = tmp.join("aliases")?
+        let aliases:Option<()> = try s.checkout(rows,invalid,files)
+        assert aliases.is_none()
+        assert !std.sys.Fs.exists(invalid)?
+        rows[4].chunks[0].id = digest("ef")
         let entry = at_path(s.cache,digest("ef"))
         std.sys.Fs.write_atomic(entry,"??")?
         s.checkout(rows,tmp.join("repair")?,files)?

@@ -163,7 +163,9 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.
         let next = at+1
         while next < spans.len() && spans[next].start == span.start && spans[next].end == span.end {
             let part = spans[next].part
-            if rows[part.row].chunks[part.chunk].id != loc.id { break }
+            if rows[part.row].chunks[part.chunk].id != loc.id {
+                fail bad("conflicting hashes for the same pack span")
+            }
             next += 1
         }
         chosen.add(span)
