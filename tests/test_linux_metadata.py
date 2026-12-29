@@ -124,14 +124,55 @@ class Metadata(unittest.TestCase):
         self.assertFalse(ops.getattr(path)["st_mode"] & 0o222)
         self.error(errno.EROFS, ops.open, path, os.O_WRONLY)
 
-    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
-    def test_linux_stat_matches_mfusepy_including_padding_and_nanoseconds(self):
+    def fuse_bridge(self):
         with patch.dict(os.environ, FUSE_LIBRARY_NAME="fuse3"):
             import mfusepy
             with patch.object(mfusepy.FUSE, "__init__", autospec=True, return_value=None) as init:
                 local.live.serve(self.ops, Path("unused"))
         bridge = init.call_args.args[0]
         bridge.encoding, bridge.errors = "utf-8", "strict"
+        return mfusepy, bridge
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
+    def test_directory_stat_rechecks_live_node_and_permissions(self):
+        mfusepy, bridge = self.fuse_bridge()
+        ops = self.ops
+        fs = ops.fs
+        path = "/work/café"
+
+        def read():
+            result = mfusepy.c_stat()
+            bridge.getattr_fuse_3(path.encode(), ctypes.pointer(result), None)
+            return result
+
+        with patch.object(ops, "getattr", wraps=ops.getattr) as fetch:
+            first = read()
+            first.st_mode = 0  # The caller owns its buffer.
+            self.assertEqual(read().st_mode, stat.S_IFDIR | 0o755)
+            self.assertEqual(fetch.call_count, 1)
+        fs.scope = "outside"
+        self.assertEqual(read().st_mode, stat.S_IFDIR | 0o555)
+        fs.scope = None
+        fs.writable = False
+        self.assertEqual(read().st_mode, stat.S_IFDIR | 0o555)
+        fs.writable = True
+        node = fs.nodes[first.st_ino]
+        node.mode, node.mtime, node.size = 0o700, 1234567891, 8192
+        updated = read()
+        self.assertEqual((updated.st_mode, updated.st_size), (stat.S_IFDIR | 0o700, 8192))
+        self.assertEqual(updated.st_mtimespec.tv_nsec, 234567891)
+        self.refresh("2")
+        self.assertEqual(read().st_mode, stat.S_IFDIR | 0o755)
+        fs._restore({"commit": "3" * 64, "entries": [fs.entries["work"]]})
+        self.error(errno.ENOENT, read)
+        self.refresh("4")
+        self.assertNotEqual(read().st_ino, first.st_ino)
+        fs.close()
+        self.error(errno.ESTALE, read)
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
+    def test_linux_stat_matches_mfusepy_including_padding_and_nanoseconds(self):
+        mfusepy, bridge = self.fuse_bridge()
         fh = self.ops.create("/clock", 0o640)
         self.ops.write(None, b"x", 1024, fh)
         self.ops.utimens(None, (None, -123456789), fh)

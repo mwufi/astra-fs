@@ -398,6 +398,8 @@ def serve(ops, point):
     if mfusepy.fuse_version_major != 3:
         raise RuntimeError("expected FUSE 3")
 
+    directories = {}
+
     class Linux(mfusepy.FUSE):
         # mfusepy 3.2 otherwise drops renameat2 flags and some file handles.
         truncate_fuse_3 = mfusepy.FUSE.ftruncate
@@ -405,9 +407,34 @@ def serve(ops, point):
         def getattr_fuse_3(self, path, buf, fip):
             fh = fip.contents.fh if fip else None
             name = path.decode(self.encoding, self.errors) if path is not None else None
+            request = ops.requests
+            if (not fip and name and name.startswith("/") and not request.aliases
+                    and request.opcode not in (request.RENAME, request.RENAME2)):
+                # Linux checks every ancestor with zero attribute timeouts.
+                # Reuse only the packed struct, after resolving the exact path
+                # and checking every variable directory field under the lock.
+                fs = ops.fs
+                with fs.lock:
+                    node = fs.nodes.get(fs.paths.get(name[1:]))
+                    if node is not None and node.kind == "dir" and not fs.closed:
+                        key = (node.ino, node.path, node.mode, node.size, node.mtime,
+                               fs.writable, fs.scope, os.getuid(), os.getgid())
+                        saved = directories.get(key)
+                        if saved is None:
+                            if len(directories) >= 64:
+                                directories.clear()
+                            saved = mfusepy.c_stat()
+                            self.fill_stat(saved, ops.getattr(name))
+                            directories[key] = saved
+                        buf[0] = saved
+                        return 0
             row = ops.getattr(name, fh)
             ctypes.memset(buf, 0, ctypes.sizeof(mfusepy.c_stat))
-            st = buf.contents
+            self.fill_stat(buf.contents, row)
+            return 0
+
+        @staticmethod
+        def fill_stat(st, row):
             st.st_mode = row["st_mode"]
             st.st_ino = row["st_ino"]
             st.st_nlink = row["st_nlink"]
@@ -420,7 +447,6 @@ def serve(ops, point):
             stamp = st.st_mtimespec
             stamp.tv_sec, stamp.tv_nsec = divmod(int(row["st_mtime"]), 10**9)
             st.st_atimespec = st.st_ctimespec = stamp
-            return 0
 
         def readdir_fuse_3(self, path, buf, filler, offset, fip, flags):
             # Zero offsets let libfuse handle partial buffers. Without
