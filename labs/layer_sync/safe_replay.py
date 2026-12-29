@@ -5,7 +5,8 @@
 Start with None and an empty local layer. Retain the returned trusted receipt
 per peer. It binds a portable revision to this peer's local seal. Supply the
 immutable base fingerprint and sizes used by verify_chain. The native exporter
-checks the actual base, and the layer preflights the actual write ranges.
+checks the actual base. Use a layer build with layer.init and session-wide
+file identity checks so changes after fingerprinting invalidate staged writes.
 
 Use a private, stable root and immutable base. Only cooperating native writers
 may access the WAL. A failed SYNC or lost receipt can leave a complete batch
@@ -91,6 +92,9 @@ def receive(mirror, binary, exporter, root, base, sizes, previous=None, *, expec
             length += 64 + 32 + sum(48 + len(body) for _, _, body in edits)
         if records > apply.MAX_EDITS or length > apply.MAX_BYTES:
             raise OSError(errno.ENOSPC, "verified suffix exceeds local WAL capacity")
+        # Pin touched files before hashing. A first observation after hashing
+        # could silently bind a write to a different, same-sized base file.
+        pending = apply._preflight(local, edits)
         actual = subprocess.check_output(
             [os.path.abspath(exporter), "fingerprint", root],
             env={}, timeout=120,
@@ -99,7 +103,7 @@ def receive(mirror, binary, exporter, root, base, sizes, previous=None, *, expec
             raise publish.Conflict("local base fingerprint changed")
         if not edits:
             return previous
-        apply.apply_edits(local, edits)
+        apply._write_batch(local, pending)
         seal, end = _wal_state(wal)
         if end != length or seal in (apply.ZERO, previous.seal):
             raise OSError("unconfirmed local WAL change")

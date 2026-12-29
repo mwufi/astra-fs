@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -95,6 +96,42 @@ class Replay(unittest.TestCase):
         with self.assertRaises(publish.Conflict):
             self.receive()
         self.assertEqual(self.wal.read_bytes(), b"ALOG/02\n" + bytes(32))
+
+    def test_change_after_fingerprint_aborts_even_after_another_staged_edit(self):
+        target = self.root / "base/2"
+        fingerprint = subprocess.check_output
+
+        def change_after_hash(*args, **kwargs):
+            result = fingerprint(*args, **kwargs)
+            target.write_bytes(b"X23456789")
+            return result
+
+        with patch.object(subprocess, "check_output", change_after_hash):
+            with self.assertRaises(OSError) as fault:
+                self.receive()
+        self.assertEqual(fault.exception.errno, errno.EIO)
+        self.assertEqual(self.wal.read_bytes(), b"ALOG/02\n" + bytes(32))
+        target.write_bytes(FILES[2])
+        self.assertEqual(self.receive().digest, self.first[0])
+        self.check_bytes(FIRST_BYTES)
+
+    def test_marker_rejects_identical_replacement_then_original_can_catch_up(self):
+        receipt = self.receive()
+        marker = self.root / "layer.init"
+        init = marker.read_bytes()
+        self.assertEqual(init[:8], b"INIT/01\n")
+        head = self.advance()
+        saved = self.wal.rename(self.root / "original")
+        self.wal.write_bytes(saved.read_bytes())
+        with self.assertRaises(OSError):
+            self.receive(receipt)
+        self.assertEqual(self.wal.read_bytes(), saved.read_bytes())
+        self.assertEqual(marker.read_bytes(), init)
+        saved.replace(self.wal)
+        current = self.receive(receipt, expected=head[0])
+        self.assertEqual((current.digest, current.sequence), (head[0], 2))
+        self.assertEqual(marker.read_bytes(), init)
+        self.check_bytes(SECOND_BYTES)
 
     def test_offline_edit_during_fetch_and_retry_with_old_receipt(self):
         receipt = self.receive()

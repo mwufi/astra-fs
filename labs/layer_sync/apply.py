@@ -126,6 +126,11 @@ def apply_edits(client, edits: Iterable[Edit]) -> None:
     on failure so context exit cannot flush a prefix via STOP. An interrupted
     SYNC has an uncertain outcome. Use safe_replay.receive for remote updates.
     """
+    _write_batch(client, _preflight(client, edits))
+
+
+def _preflight(client, edits):
+    # STAT pins each observed identity for the lifetime of this native session.
     pending, sizes = [], {}
     remaining = MAX_BYTES
     for fid, offset, body in edits:
@@ -138,6 +143,10 @@ def apply_edits(client, edits: Iterable[Edit]) -> None:
         _range(offset, len(body), sizes[fid])
         pending.append((fid, offset, body))
         remaining -= len(body)
+    return pending
+
+
+def _write_batch(client, pending):
     if not pending:
         return
     dispose = getattr(client, "_dispose", None)
