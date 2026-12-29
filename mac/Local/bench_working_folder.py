@@ -39,8 +39,8 @@ def ms(start):
     return round((time.monotonic_ns() - start) / 1e6, 4)
 
 
-def fixture(count):
-    files = {f"input-{i:04d}.txt": digest(str(i), 4096) for i in range(count)}
+def fixture(count, size):
+    files = {f"input-{i:04d}.txt": digest(str(i), size) for i in range(count)}
     files["camera.bin"] = digest("camera", 8 * MIB)
     files["edit.txt"] = b"A" * 4096
     files["large.bin"] = digest("large", 32 * MIB + 1)
@@ -53,7 +53,7 @@ def read(folder, sources):
     entries = sorted(p.name for p in os.scandir(folder) if p.name.startswith("input-"))
     sizes = [os.stat(folder / path).st_size for path in entries]
     metadata = ms(start)
-    check(len(entries) == len(sources) - 3 and set(sizes) == {4096}, "directory contents changed")
+    check(len(entries) == len(sources) - 3 and set(sizes) == {len(sources["input-0000.txt"])}, "directory contents changed")
     start = time.monotonic_ns()
     bodies = [(folder / name).read_bytes() for name in entries]
     opens = ms(start)
@@ -120,8 +120,8 @@ def working(fs, home):
         check(not thread.is_alive(), "sync helper did not exit")
 
 
-def run(binary, pairs, count, mount):
-    sources = fixture(count)
+def run(binary, pairs, count, mount, size=4096):
+    sources = fixture(count, size)
     with tempfile.TemporaryDirectory(prefix="astra-local-pair-", dir="/private/tmp") as folder:
         home = Path(folder)
         # Match the working path's depth and component lengths on the same volume.
@@ -130,16 +130,23 @@ def run(binary, pairs, count, mount):
         for name, value in sources.items():
             if name != "large.bin":
                 (plain / name).write_bytes(value)
-        with synthetic(binary, home, sources, 0) as (fs, _):
-            out = dict(files=count, pairs=pairs, rounds=[])
+        with synthetic(binary, home, sources, 0) as (fs, trace):
+            out = dict(files=count, file_size=size, pairs=pairs, rounds=[])
             if mount:
                 with mounted_path(fs) as point:
                     out["drive_first"] = read(point, sources)
                     out["drive_repeat"] = [read(point, sources) for _ in range(3)]
+            before = fs.api.json("meter")
+            reads = len(trace.events)
             start = time.monotonic_ns()
             with working(fs, home) as ready:
                 first = ready()
                 out["initial_sync_ms"] = ms(start)
+                after = fs.api.json("meter")
+                out["initial"] = {k: after.get(k, 0) - before.get(k, 0)
+                                  for k in ("small_batches", "small_files", "ranges", "file_bytes")}
+                out["initial"]["pack_gets"] = len(trace.events) - reads
+                out["initial"]["pack_bytes"] = sum(e[2] for e in trace.events[reads:])
                 work = home / ".astra-fs" / "Offline" / first["key"] / offline.NAME
                 check(work.stat().st_dev == plain.stat().st_dev, "different local volumes")
                 check(not (work / "large.bin").exists(), "large asset was materialized")
@@ -194,9 +201,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", type=int, default=24)
     parser.add_argument("--files", type=int, default=512)
+    parser.add_argument("--size", type=int, default=4096, help="bytes per small file, up to 16 KiB")
     parser.add_argument("--mount", action="store_true")
     args = parser.parse_args()
     if not sys.platform == "darwin" or not (1 <= args.pairs <= 100 and 1 <= args.files <= 2048):
         parser.error("requires macOS, 1–100 pairs and 1–2048 input files")
+    if not 1 <= args.size <= 16 << 10:
+        parser.error("small files must be between 1 byte and 16 KiB")
     binary = Path(os.environ["DRIFT_BIN"]).resolve(strict=True)
-    print(json.dumps(run(binary, args.pairs, args.files, args.mount), indent=2))
+    print(json.dumps(run(binary, args.pairs, args.files, args.mount, args.size), indent=2))
