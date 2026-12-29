@@ -1,0 +1,110 @@
+namespace layer
+
+priv fn receive(mut buffer: std.bytes.Bytes, n: u64) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    buffer.clear()
+    while buffer.len() < n {
+        if std.sys.Stdio.read_in_max(mut buffer, n-buffer.len())? == 0 {
+            if buffer.is_empty() { return false }
+            fail std.sys.io(.UnexpectedEof,"request")
+        }
+    }
+    true
+}
+
+priv fn reply(status: u32, data: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let header = std.bytes.Bytes.with_capacity(12)
+    header.push_u32_le(status)
+    header.push_u64_le(data.len())
+    std.sys.Stdio.write_out_no_sigpipe(header)?
+    if !data.is_empty() { std.sys.Stdio.write_out_no_sigpipe(data)? }
+}
+
+priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
+    needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
+    let req = std.bytes.Bytes.with_capacity(24)
+    let data = std.bytes.Bytes.new()
+    while receive(mut req, 24)? {
+        let raw = req.view_of()
+        let op = raw[0..4]
+        let id = std.bytes.load_u32_le(raw,4)
+        let start = std.bytes.load_u64_le(raw,8)
+        let n = std.bytes.load_u64_le(raw,16)
+        let stop = std.bytes.eq(op,"STOP")
+        if stop || std.bytes.eq(op,"SYNC") {
+            if id != 0 || start != 0 || n != 0 { reply(22,[])?; continue }
+            if !observer {
+                l.sync(fd) catch { e => { reply(5,[])?; fail e } }
+            }
+            reply(0,[])?
+            if stop { return }
+            continue
+        }
+        let write = std.bytes.eq(op,"WRIT")
+        let stat = std.bytes.eq(op,"STAT")
+        if n > MAX_IO {
+            reply(22,[])?
+            if write { return }
+            continue
+        }
+        if write {
+            if !receive(mut data,n)? { fail std.sys.io(.UnexpectedEof,"write data") }
+            if observer { reply(30,[])?; continue }
+        } else if !std.bytes.eq(op,"READ") && !(stat && start == 0 && n == 0) {
+            reply(22,[])?
+            continue
+        }
+        if id == 0 || id > 1_000_000 { reply(22,[])?; continue }
+        let st = metadata(l.base,id) catch {
+            std.sys.IoError {kind:.NotFound,..} => { reply(2,[])?; continue },
+            _ => { reply(5,[])?; continue }
+        }
+        if write { reply(l.stage(id,st,start,data),[])?; continue }
+        data.clear()
+        if stat { data.push_u64_le(st.len) }
+        else {
+            l.read(id,st,start,n,mut data) catch { _ => { reply(5,[])?; continue } }
+        }
+        reply(0,data)?
+    }
+}
+
+priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
+    let observer = args.len() == 2 && args[1] == "--read-only"
+    if args.len() != 1 && !observer { fail std.sys.io(.Invalid, "usage: astra-layer ROOT [--read-only]") }
+    let root = args[0]
+    let dir = std.sys.Fs.open(root,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move dir)
+    if !(std.sys.Fs.stat_fd(dir)?.kind is .Dir) { fail corrupt() }
+    if !observer { std.sys.Fs.lock(dir,.ExclusiveNonBlocking)? }
+    let l = Layer {base:std.path.join(root, "base")}
+    if !(std.sys.Fs.lstat(l.base)?.kind is .Dir) { fail corrupt() }
+    let path = std.path.join(root, "layer.wal")
+    let fresh = !std.sys.Fs.exists(path)?
+    if observer && fresh { serve(mut l,dir,true)?; return }
+    let how: std.sys.OpenHow = if observer { .ReadNonBlockNoFollow }
+                               else if fresh { .ReadWriteCreateNew } else { .ReadWriteNoFollow }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),how,384)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, if observer { .Shared } else { .Exclusive })?
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.nlink != 1 || st.len > MAX_LOG { fail corrupt() }
+    if fresh {
+        l.bytes.push_str(MAGIC)
+        std.sys.Fs.write_all(fd,MAGIC)?
+    } else {
+        if std.sys.Fs.read_at(fd,0,st.len,mut l.bytes)? != st.len { fail corrupt() }
+        l.replay()?
+    }
+    if !observer {
+        std.sys.Fs.sync(fd,.Stable)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
+    }
+    std.sys.Fs.lock(fd,.Unlock)?
+    serve(mut l,fd,observer)?
+}
+
+pub fn main() -> u8 needs {std.sys.Host} {
+    try { run(std.os.args())?; 0 } catch {
+        std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("astra-layer: $kind $path"); 1 }
+    }
+}
