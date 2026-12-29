@@ -943,35 +943,47 @@ class FileSystem:
             return old == self.upload_pages.part(pin, edit.path, edit.size, first, edit.size)
         return True
 
+    def _save_child(self, tip, base):
+        """Follow the pinned first-parent history until the attempted CAS."""
+        # Missing a successful save and then seeing the original bytes again
+        # could replay that save over a peer's revert. Never infer rejection
+        # from the end of a page or an incomplete history.
+        seen = set()
+        while True:
+            astra.require(tip not in seen, "Cyclic drive history")
+            seen.add(tip)
+            history = self.remote.json(f"log?ref={tip}&limit=64")["commits"]
+            astra.require(isinstance(history, list) and 0 < len(history) <= 64, "Incomplete drive history")
+            for child in history:
+                parents = child["parents"]
+                astra.require(child["id"] == tip and isinstance(parents, list) and parents,
+                              "Inconsistent drive history")
+                tip = astra.commit(parents[0])
+                if tip == base:
+                    return child
+
     def _accepted(self, attempt, tree):
         """Only the direct child of the attempted base can have won its CAS."""
-        tip = tree["commit"]
-        history = self.remote.json(f"log?ref={tip}&limit=64")["commits"]
-        for child in history:
-            astra.require(child["id"] == tip, "Inconsistent drive history")
-            parents = child["parents"]
-            if not parents:
+        child = self._save_child(tree["commit"], attempt.base)
+        if child["parents"] != [attempt.base]:
+            return None
+        tip = child["id"]
+        if attempt.commit is not None and tip != attempt.commit:
+            return None
+        if attempt.sha256:
+            if not child["message"].startswith(attempt.message + "\n\nAstra-Upload: "):
                 return None
-            if parents != [attempt.base]:
-                tip = astra.commit(parents[0])
-                continue
-            if attempt.commit is not None and tip != attempt.commit:
+            if not attempt.commit and not self._receipt(attempt, child):
                 return None
-            if attempt.sha256:
-                if not child["message"].startswith(attempt.message + "\n\nAstra-Upload: "):
-                    return None
-                if not attempt.commit and not self._receipt(attempt, child):
-                    return None
-            elif child["message"] != attempt.message:
-                return None
-            saved = tree if tip == tree["commit"] else self.remote.tree(tip)
-            row = next((r for r in saved["entries"] if r["path"] == attempt.edit.path), None)
-            if not row or row["kind"] != "file" or row["size"] != attempt.edit.size:
-                return None
-            if not attempt.sha256 and not self._verified_patch(attempt, tip):
-                return None
-            return tip, row
-        return None
+        elif child["message"] != attempt.message:
+            return None
+        saved = tree if tip == tree["commit"] else self.remote.tree(tip)
+        row = next((r for r in saved["entries"] if r["path"] == attempt.edit.path), None)
+        if not row or row["kind"] != "file" or row["size"] != attempt.edit.size:
+            return None
+        if not attempt.sha256 and not self._verified_patch(attempt, tip):
+            return None
+        return tip, row
 
     def _recover(self, tree):
         """Resolve uncertain saves before the normal conflict-copy decision."""

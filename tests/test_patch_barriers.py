@@ -143,6 +143,46 @@ class PatchBarriers(unittest.TestCase):
         self.peer.refresh()
         self.assertEqual({self.peer.read(ino, 0, 9000) for _, ino in self.peer.readdir(1)}, {LATER, other})
 
+    def test_lost_reply_before_a_peer_revert_and_long_history(self):
+        original = self.peer.entries["file"]["content_id"]
+        self.interrupt("lost")
+        self.peer.refresh()
+        ino = self.peer.lookup(1, "file")
+        self.assertEqual(self.peer.read(ino, 0, len(BASE)), CHANGED)
+        self.peer.write(ino, 0, BASE)
+        self.assertTrue(self.peer.synchronize(force=True))
+        self.assertEqual(self.peer.entries["file"]["content_id"], original)
+        # Put the acknowledged save beyond a single history response.
+        for i in range(65):
+            self.peer.setattr(ino, mtime=i)
+        tip = self.peer.pin
+        with contextlib.closing(connect(self.home, self.url, "writer")) as fs:
+            self.assertFalse(fs.synchronize(force=True), "replayed a save over a peer's revert")
+            self.assertEqual(fs.status()["pending"], 0)
+            self.assertEqual(fs.pin, tip)
+            self.assertEqual(fs.read(fs.lookup(1, "file"), 0, len(BASE)), BASE)
+
+    def test_incomplete_or_cyclic_history_does_not_discard_the_intent(self):
+        self.interrupt("reply")
+        self.peer.refresh()
+        tip = self.peer.pin
+        send = astra.Gateway.json
+        for page in ([], [{"id": tip, "parents": []}], [{"id": tip, "parents": [tip]}]):
+            def broken(api, route, *args, **kwargs):
+                if route.startswith("log?"):
+                    return {"commits": page}
+                return send(api, route, *args, **kwargs)
+
+            with (patch.object(astra.Gateway, "json", broken),
+                  patch.object(astra.Gateway, "session", return_value=self.peer.api),
+                  self.assertRaises(astra.Error)):
+                live.FileSystem(self.peer.api, "main", self.home / "writer")
+            with contextlib.closing(sqlite3.connect(self.home / "writer/writes.sqlite")) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM attempts").fetchone(), (1,))
+        with contextlib.closing(connect(self.home, self.url, "writer")) as fs:
+            self.assertFalse(fs.synchronize(force=True))
+            self.assertEqual(fs.status()["pending"], 0)
+
     def test_exact_evidence_required_and_metadata_or_resize_keeps_receipt(self):
         for kind in ("plain", "missing", "mode", "time", "truncate", "upload"):
             with self.subTest(kind=kind):
