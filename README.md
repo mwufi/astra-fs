@@ -2,13 +2,15 @@
 
 **Branchable workspaces for agents, written in [Blood](https://blood-lang.org).** A branch starts as a 64-byte pointer. Two agents can share the same code and assets, modify separate paths, then merge without copying the full project. Keep objects in a local directory or an S3 prefix.
 
+**Private R2** · [Set up a Finder drive, verify a folder and grant a worker access](docs/PRIVATE-R2.md). A Mac and a trusted cloud agent can talk to the same private bucket directly. The [latest six-pair trial](docs/benchmarks/r2-mac-paired.json) decoded a frame near the end of a 2.15 GB movie in a median 0.563 seconds after opening the workspace. Each run consumed 2.33 MB of R2 response bodies, including metadata.
+
 ![Cloud agents and Finder exchange edits through a private gateway. The Mac can request only the ranges needed for playback.](docs/drive-flow.svg)
 
 - **On a Mac**, [install the app](docs/MAC.md) and open the [mounted disk in Finder](docs/FINDER.md). Edit regular files on a live branch or open a read-only revision. Use an [Offline folder](docs/FINDER.md#keep-an-offline-working-copy) for selected files you want to edit with the app closed.
 - **On an agent**, [clone metadata and fetch selected inputs](docs/CLOUD-CLI.md), [sync a directory](docs/SYNC.md) or [mount the branch on Linux](docs/LIVE-MOUNT.md). The [three-client exercise](docs/RESULTS.md#build-11-with-writable-finder-and-cloud-agents) covered saves, renames and deletions on two Linux workers and a Mac.
 - **For a large render**, [publish the original and a compact viewing copy](docs/VIDEO-PUBLISH.md). In a [Boat trial](docs/CLOUD-VIDEO.md#build-11-handoff), the Mac opened a regular mounted MP4 and decoded a frame near the end of a 2.15 GB movie after reading 2.56 MB. A separate [Quick Look test](docs/PLAYBACK.md#regular-files-in-macos) read under 0.5 MB for a thumbnail of a 91 MB movie. Applications choose how much to read.
 
-Clone `main` for current development. The [verification record](docs/RESULTS.md) identifies the exact revision for each tested build. Start with the app’s **Open local workspace** to try a 24-second sample. For remote storage, [operate the gateway](docs/GATEWAY-OPS.md) against a durable directory or dedicated S3-compatible prefix. Your provider sets capacity and prices. This build targets trusted teams and requires [independent backups](docs/BACKUPS.md). The lab VMs are temporary. Check the [desktop limitations](docs/RESULTS.md#desktop-and-production-limits) before mounting a live branch.
+Clone `main` for current development. The [verification record](docs/RESULTS.md) identifies the exact revision for each tested build. Start with the app’s **Open local workspace** to try a 24-second sample. For direct storage, use the **Cloudflare R2** tab in the full build. For centrally enforced branch and path write grants, [operate a gateway](docs/GATEWAY-OPS.md). Your provider sets capacity and prices. This build targets trusted teams and requires [independent backups](docs/BACKUPS.md). The lab VMs are temporary. Check the [desktop limitations](docs/RESULTS.md#desktop-and-production-limits) before mounting a live branch.
 
 Astra FS 0.7.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
@@ -16,6 +18,7 @@ Astra FS 0.7.0 uses the `drift` CLI and DriftFS v1 storage format. The native cl
 
 | When you want to… | Start here |
 | --- | --- |
+| Save a project or package tree | [Copy and verify a folder](docs/NODE-MODULES.md) and restore it to a fresh path before retiring the original. |
 | Set a task’s working set and read budget | [Preview a cold checkout](docs/CHECKOUT-PLAN.md), select exact files and compare predicted and actual GETs. |
 | Check for changed task inputs | [Record file, missing-name and listing dependencies](docs/READ-SETS.md), then compare them with the combined candidate. |
 | Give several agents a common base | Pin `head main`, then `fork ID NAME` per agent. Each branch has its own conditional updates. |
@@ -44,7 +47,7 @@ Open the resulting link in Astra FS with **⌘L**. The Mac must have its own acc
 
 ## Build and run
 
-The tested configuration is x86-64 Linux with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
+For Apple Silicon, use the [Mac build and checks](docs/BLOOD-MAC.md). The tested Linux configuration is x86-64 with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
 
 ```sh
 # From the root of the 0.7.0 source checkout

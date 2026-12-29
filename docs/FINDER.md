@@ -1,6 +1,6 @@
 # Astra FS in Finder
 
-Astra FS 0.6 mounts a branch inside the **Astra FS** Favorite in Finder. Open the disk inside that folder. Finder can label the disk **Astra FS** even though its path ends in `Files`. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
+Astra FS 0.7 mounts a branch inside the **Astra FS** Favorite in Finder. Open the disk inside that folder. Finder can label the disk **Astra FS** even though its path ends in `Files`. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
 
 ## Choose which files to keep on this Mac
 
@@ -26,8 +26,8 @@ The [folder client](SYNC.md) binds the copy and its private state to this locati
 
 If the app already shows **Synced**, use the disk icon labeled **Open in Finder**. It opens the mounted branch directly. From the pinned folder, open the disk inside it before dragging files in.
 
-1. [Install the full Mac build](MAC-BUILD.md) and Python 3.10 or later with SQLite. Open a local workspace or connect to the same gateway and branch as an agent.
-2. Choose **Finder drive…**. Confirm the workspace and write access. Choose **Pin in Finder…** to select the persistent location, then **Control–Command–T** to add it under Favorites. For local workspaces you can enable **Mount automatically when I open this local workspace**.
+1. [Install the full Mac build](MAC-BUILD.md) and Python 3.10 or later with SQLite. Open a [private R2 profile](PRIVATE-R2.md), a local workspace or the same gateway and branch as an agent.
+2. Choose **Finder drive…**. Confirm the workspace and write access. Choose **Pin in Finder…** to select the persistent location, then **Control–Command–T** to add it under Favorites. For local and saved R2 workspaces you can enable **Mount automatically when I open this workspace**.
 3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS** and open the disk inside it. Its displayed name can be **Astra FS** or **Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. While connected, right-click a file in the app and choose **Show in Finder** to select it by name. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
 4. Save a file and wait for **Synced**. A [folder sync agent](SYNC.md) receives changes on its next pass. The Mac polls for other clients’ updates. Close files before changing branches, viewing a different revision or ejecting. Choose **Eject Astra FS** to disconnect the drive. Your Favorite stays in place.
 
@@ -49,7 +49,7 @@ A separate [Astra Locations prototype](FINDER-LOCATIONS.md) targets a direct ent
 | Create, move, delete | Directories, metadata changes and changes to published names use conditional operations. An editor's temporary file can replace its target in one upload. Deletions affect everyone on the branch. Windows into history stay read-only. |
 | Concurrent changes | A file changed on both machines can result in a sibling named with `(conflict …)`. Check both copies. A racing namespace operation can return a retryable error. The gateway enforces the write branch and subtree. |
 | Connection lost | Previously cached bytes and local edits can remain usable. New reads of uncached pages and directory operations can fail. Pending pages are in `~/.astra-fs/Changes`. Reconnect to the same workspace, branch and credential to retry. Keep that directory intact across interrupted saves. |
-| Space | Local mode stores the entire object store on this Mac. A separate gateway can store remote objects. Reported free space reflects the staging disk. Provider quotas, staging capacity and a default 32 GiB gateway upload limit also apply. |
+| Space | Local mode stores the entire object store on this Mac. R2 and external gateways can store remote objects. Reported free space reflects the staging disk. Provider quotas, staging capacity and a default 32 GiB gateway upload limit also apply. |
 
 The private NFSv3 server speaks to the macOS client through a Unix-domain socket. The app passes the credential by pipe. Only the helper talks to the configured HTTPS or loopback gateway. The mount restricts access to this user, disables execution, and rejects devices and setuid behavior. See [permissions and gateway setup](GATEWAY-AUTH.md).
 

@@ -4,24 +4,28 @@ An agent publishes its movie once. Astra FS can jump to a frame by requesting th
 
 ## Install and try it
 
-Use macOS 14 or newer. Build a local disk image from trusted sources or use the one you built on this Mac. The universal build below includes the Finder helper and a personal workspace with a 24-second sample. Building the sample requires Python 3.10+ and FFmpeg with libx264. FFprobe is optional.
+For the native build use Apple Silicon and macOS 15 or newer. Build a local disk image from trusted sources or use the one you built on this Mac. The build below includes Blood, the R2 client, the Finder helper and a personal workspace with a 24-second sample. Building the sample requires Python 3.10+ and FFmpeg with libx264. FFprobe is optional.
 
 ```sh
 git clone --branch main --single-branch https://github.com/mwufi/astra-fs.git
 cd astra-fs
 out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
-mac/build.sh --output "$out" --universal --with-finder --with-workspace
-(cd "$out" && shasum -a 256 -c Astra-FS-0.7.0-universal.dmg.sha256)
-open "$out/Astra-FS-0.7.0-universal.dmg"
+mac/build.sh --output "$out" --with-blood --with-finder --with-r2
+(cd "$out" && shasum -a 256 -c Astra-FS-0.7.0-arm64.dmg.sha256)
+open "$out/Astra-FS-0.7.0-arm64.dmg"
 ```
 
 1. Drag **Astra FS** to Applications, then eject the disk image. For a single user, copy it to `~/Applications`. The local build is ad hoc signed. Follow [distribution requirements](MAC-BUILD.md) before delivering downloads to other Macs.
-2. Launch **Astra FS** and choose **Open local workspace**. New personal workspaces include a sample. Select **Videos → Tide.mp4**, type `0:18`, and press **Go**. The [meter](PLAYBACK.md) shows unique file data read for this quality. The second line includes repeats across the whole viewing session, with local transfers labeled separately. Hover for exact counts. The totals exclude headers, TLS and server storage reads.
+2. Launch **Astra FS** and choose **Open local workspace**. New personal workspaces include a sample. Select **Videos → Tide.mp4**, type `0:18`, and press **Go**. The [meter](PLAYBACK.md) shows unique file data read for this quality. The second line includes repeats across the whole viewing session, with local transfers labeled separately. Click the information button for exact counts. The totals exclude headers, TLS and server storage reads.
 3. For a local agent test, choose **Workspace details → Copy agent setup**. Run the commands in a trusted shell on this Mac while the app is connected. They supply the local endpoint and exact commit. A live branch uses the worker token file and sets the branch name. A pinned version uses the read-only viewer token file. For another computer use the remote instructions below.
 
 [On My Mac](../mac/Local/README.md) stores versions under `~/Library/Application Support/Astra FS/Local` on this Mac. The optional helper needs Python 3.10+ with SQLite from Homebrew or python.org. Remote access needs only the app and a reachable gateway. A Mac with no local Python can browse a remote workspace, preview and transfer files.
 
 ## Connect to remote storage
+
+Choose **Cloudflare R2** for a [direct connection to a private bucket](PRIVATE-R2.md). Open a saved workspace, then choose **Finder Drive… → Open in Finder**. Use **Copy Folder to Workspace…** to review a quiet local directory and verify its published contents. Open **Workspace details** to inspect R2 traffic or give a trusted agent short-lived access.
+
+### Connect to an independently operated gateway
 
 Use one [private gateway](GATEWAY.md) per read audience. A trusted operator runs it on Linux with the Blood executable and a dedicated durable directory or private S3-compatible prefix. The storage provider sets capacity, availability and charges. The [operations guide](GATEWAY-OPS.md) covers the TLS proxy, service identities and upload disk. Budget for old commits and backups as well as the visible version. Data and agent access disappear when a disposable lab machine is stopped.
 
@@ -61,7 +65,7 @@ Choose **Finder drive… → Open in Finder**. The [Astra FS volume](FINDER.md) 
 
 Choose **Pin in Finder…** and press **Control–Command–T** with Astra FS selected. Open **Favorites → Astra FS**, then double-click the disk inside. Finder may call the disk **Astra FS** or **Files**. Save inside that disk while connected. Items beside it stay local and can block reconnection. **Open in Finder** takes you straight to the disk.
 
-Enable automatic mounting to reconnect each time you open the local workspace. After a restart, launch Astra FS and choose **Open local workspace**. Wait for **Synced** before editing through the Favorite. To troubleshoot a stuck connection, choose **Open without mounting the drive** and follow the [recovery instructions](FINDER.md#scope-and-recovery).
+Enable automatic mounting to reconnect when you open your local workspace or saved R2 profile. After a restart, launch Astra FS and open that same workspace. Wait for **Synced** before editing through the Favorite. To troubleshoot a stuck connection, choose **Open without mounting the drive** and follow the [recovery instructions](FINDER.md#scope-and-recovery).
 
 The drive requires Python 3.10+ with SQLite and the full app. Every app decides how much of an open file to read. See the [AVPlayer and Quick Look measurements](PLAYBACK.md#regular-files-in-macos). For measured playback and choosing a lower-bitrate copy, use the player in Astra FS.
 

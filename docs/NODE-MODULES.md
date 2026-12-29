@@ -1,5 +1,7 @@
 # Copy a directory into Astra
 
+For the Mac workflow, see [private R2 setup, copying and recovery](PRIVATE-R2.md#move-a-folder-in-stages).
+
 Use the folder importer for an existing, quiet directory such as `node_modules`. It packs small files together, preserves real relative links and executable bits, and publishes the entire folder as one commit. Existing files and previous revisions stay in the workspace. The importer leaves the source in place.
 
 ## Before copying
@@ -15,10 +17,10 @@ Use the folder importer for an existing, quiet directory such as `node_modules`.
 | --- | --- | --- |
 | Plan | Reads the branch head and local files. Computes a manifest without publishing or uploading. | Review destination, file count, directory count, link count and logical bytes. |
 | Import | Rechecks the manifest and branch, packs reviewed bytes, then publishes with one conditional ref update. | Save the returned commit ID and manifest. Refresh the workspace to see the new folder. |
-| Verify | Compares the local directory to that exact commit and downloads each selected pack from the origin to check its contents, chunks and frames. | Confirm the same manifest. Keep the original if verification fails. |
+| Verify | Compares the local directory to that exact commit and reads selected content from the origin to check its chunks and frames. | Confirm the same manifest. Keep the original if verification fails. |
 | Restore | Downloads the selected folder from a pinned commit, reads the files back and creates links last. Publishes a new local folder with an exclusive rename. | Open the restored files and test the project from a clean directory. |
 
-The Mac folder tools read each selected pack in full during verification and again during restoration. A pack can include other data stored alongside selected files. The [standalone Blood verifier](VERIFY-FOLDER.md) reads just the union of selected byte ranges, combining adjacent or overlapping spans within each pack. These checks are separate from ordinary on-demand reads. Neither operation needs the branch to stay at the imported commit. Restoring requires enough free local space for the folder.
+The native Mac build uses the [Blood verifier](VERIFY-FOLDER.md), which reads just the union of selected byte ranges, combining adjacent or overlapping spans within each pack. The reference verifier and the restore tool read each selected pack in full. A pack can include nearby data. These checks are separate from ordinary on-demand reads. Neither operation needs the branch to stay at the imported commit. Restoring requires enough free local space for the folder.
 
 If the source or branch changes, recheck the current workspace and plan again. A network failure during publication can leave the outcome unknown. Check the branch head and destination before retrying. A failed or cancelled transfer can leave unreferenced immutable objects. Cancellation checks run up to the start of publication. An in-flight conditional write can still finish.
 

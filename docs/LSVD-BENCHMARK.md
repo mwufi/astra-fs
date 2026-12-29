@@ -1,5 +1,15 @@
 # Astra and LSVD on Boat
 
+## Smaller overwrites on Boat
+
+The [six balanced rounds](benchmarks/lsvd-boat-54f042e.json) compare `25aa1a1` with `54f042e` and one LSVD build. The newer Astra build stores small material overwrites separately from the unchanged sides of a verified frame. It also includes CPU and journal changes. This comparison measures the combined builds. [The native patch experiment](PATCHES.md) isolates the write layout.
+
+![Paired batch and synchronous timings in both orders](benchmarks/lsvd-paired-54f042e.svg)
+
+For a 128-call spread batch the 4 KiB publication median fell from 180.91 to 108.85 ms. LSVD measured 24.83 ms. At 16 KiB it fell from 241.35 to 172.08 ms with LSVD at 51.15 ms. Astra improved in 13 of 18 matched batches and LSVD finished first in all 18. All 54 fresh-image checks passed. The tested process kills preserved writes after local sync or close and lost the open unsynced write on both stacks. These tests leave the backing machine running.
+
+Single edits cost less storage. Median growth fell from 152,900 to 27,447 bytes at 4 KiB and from 153,800 to 43,565 at 16 KiB. Latency remains inconclusive for this change. In the [first order](benchmarks/lsvd-sync-54f042e.json) a 4 KiB write improved and a 16 KiB write slowed. In the [opposite order](benchmarks/lsvd-sync-54f042e-reverse.json) both slowed. The unchanged LSVD 4 KiB median moved from 2.465 to 20.041 ms. Time-varying guest costs make a single order unreliable. The primary remaining cost in the isolated [gateway profile](benchmarks/lsvd-profile-54f042e-candidate.json) is publication. Subsequent tests compare operations interleaved on the same guest.
+
 ## How long until a single write is published?
 
 On a single Boat VM, Astra [25aa1a1](https://github.com/mwufi/astra-fs/commit/25aa1a1978d78da1a910c7365d769903bf23f129) completed a 4 KiB write through publication and the guest disk barrier in **52.49 ms** at the median. The [previous commit](https://github.com/mwufi/astra-fs/commit/8e5865d9788b46e14788bb090ca9926fd962f0f3) took **209.73 ms**. That is a 75% reduction. LSVD took **2.78 ms**. For 16 KiB, the corresponding times were **43.78 ms**, **200.56 ms** and **5.29 ms**. The new version beat the previous one on all 64 matched writes. LSVD remained faster on all 64.
