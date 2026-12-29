@@ -358,6 +358,82 @@ class DeleteReview(unittest.TestCase):
         self.assertNotEqual(current["reviewKey"], old["reviewKey"])
         self.assertEqual(self.lab.read_xattr(self.note, key), comment)
 
+    def after_work(self, proc):
+        for _ in range(8):
+            state = test_offline.receive(proc)
+            if state["phase"] in ("starting", "syncing", "retrying"):
+                continue
+            if state["phase"] == "review":
+                self.assertEqual(proc.wait(timeout=10), 0)
+            return state
+        self.fail("No final sync status")
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_folder_comment_changed_while_remote_delete_in_flight(self):
+        peer = self.lab.a / "empty"
+        peer.mkdir()
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        peer.rmdir()
+        self.lab.invoke(self.lab.a)
+        review = self.review_remote()
+        self.assertEqual(review["sampleHere"], ["empty"])
+        folder = self.mac.folder / "empty"
+        with self.pending_delete(review) as (proc, release):
+            key, comment = self.tag(folder)
+            release.set()
+            new = self.after_work(proc)
+        self.assertTrue(folder.is_dir(), "lost a folder comment while waiting for the gateway")
+        self.assertEqual(new["phase"], "review")
+        self.assertEqual(new["sampleHere"], ["empty"])
+        self.assertNotEqual(new["reviewKey"], review["reviewKey"])
+        self.assertEqual(self.lab.read_xattr(folder, key), comment)
+
+    @contextlib.contextmanager
+    def busy_subfolder(self, *, move):
+        peer = self.lab.a / "takes"
+        peer.mkdir()
+        (peer / "clip").write_bytes(b"footage")
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        if move:
+            (peer / "clip").rename(self.lab.a / "final")
+        else:
+            (peer / "clip").unlink()
+        peer.rmdir()
+        self.lab.invoke(self.lab.a)
+        review = self.resume("review")
+        self.assertEqual(review["sampleHere"], ["takes"] if move else ["takes", "takes/clip"])
+        folder = self.mac.folder / "takes"
+        with (folder / "clip").open("rb") as reader, self.mac.helper(
+            commit=review["commit"], resumeKey=self.key, reviewDeletes=True,
+            approvedDeletes=review["reviewKey"],
+        ) as proc:
+            self.assertEqual(self.mac.wait(proc, "retrying")["busyCount"], 1)
+            yield proc, reader, folder, review
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Mac deletion")
+    def test_busy_probe_alone_does_not_invalidate_parent_removal(self):
+        with self.busy_subfolder(move=False) as (proc, reader, folder, _):
+            reader.close()
+            self.assertEqual(self.after_work(proc)["phase"], "ready")
+        self.assertFalse(folder.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_busy_move_preserves_review_for_parent_with_new_comment(self):
+        # The one-to-one move carries the clip's metadata. Its source folder
+        # remains a separately approved removal until the reader closes.
+        with self.busy_subfolder(move=True) as (proc, reader, folder, review):
+            key, comment = self.tag(folder)
+            reader.close()
+            new = self.after_work(proc)
+        self.assertTrue(folder.is_dir(), "lost a folder comment while waiting for an open child")
+        self.assertEqual(new["phase"], "review")
+        self.assertIn("takes", new["sampleHere"])
+        self.assertNotEqual(new["reviewKey"], review["reviewKey"])
+        self.assertEqual(self.lab.read_xattr(folder, key), comment)
+        self.assertEqual((self.mac.folder / "final").read_bytes(), b"footage")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
