@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Error(503, "patch requests busy", **{"Retry-After": "2"})
         try:
             spec = Patch.parse(self._body(BLOCK))
-            commit, read, written = self.server.origin.patch(
+            commit, pack_cost = self.server.origin.patch(
                 spec, actor, self.server.staging.max_file
             )
         finally:
@@ -203,8 +203,7 @@ class Handler(BaseHTTPRequestHandler):
                 patches=1,
                 patch_bytes=count,
                 upload_bytes=count,
-                patch_read_bytes=read,
-                patch_write_bytes=written,
+                **pack_cost,
             )
         self._json({"commit": commit})
 

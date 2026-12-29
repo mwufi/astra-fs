@@ -380,6 +380,8 @@ class GatewayTest(unittest.TestCase):
         meter = self.json("GET", "/v1/meter")
         self.assertEqual((meter["patches"], meter["upload_bytes"], meter["patch_bytes"]), (1, 6, 6))
         self.assertEqual((meter["patch_read_bytes"], meter["patch_write_bytes"]), (chunk, chunk))
+        self.assertEqual((meter["patch_pack_gets"], meter["patch_pack_puts"]),
+                         (len(reads), len(writes)))
         self.assertEqual(meter["file_bytes"], 0)
         self.restart()
         for ref, data in ((base, b"a" * 8), (pin, b"aediteda")):
@@ -403,7 +405,12 @@ class GatewayTest(unittest.TestCase):
             self.assertEqual(self.request("GET", "/v1/file?path=file")[1], expected)
 
         save(FRAME, initial + b"b" * FRAME, (FRAME, b"b" * FRAME))
+        appended = self.json("GET", "/v1/meter")
+        self.assertEqual((appended["patch_pack_gets"], appended["patch_pack_puts"]), (0, 1))
         save(2 * FRAME, initial[:-2] + b"ABCDEF" + b"b" * (FRAME - 4), (FRAME - 2, b"ABCDEF"))
+        crossed = self.json("GET", "/v1/meter")
+        # Two changed source chunks fit in one output pack.
+        self.assertEqual((crossed["patch_pack_gets"], crossed["patch_pack_puts"]), (2, 2))
         save(2 * FRAME, b"x" * FRAME + b"y" * FRAME, (0, b"x" * FRAME), (FRAME, b"y" * FRAME))
         save(7, b"xxxxABCDEFG" + b"\0" * 5 + b"Z", (4, b"ABCDEFG"), (16, b"Z"))
         save(12, b"xxxxABCDEFG\0")
@@ -522,7 +529,18 @@ class GatewayTest(unittest.TestCase):
         self.request("POST", "/v1/patch", self.patch_body(pin, limit, 0, (0, data)))
         meter = self.json("GET", "/v1/meter")
         self.assertEqual((meter["patch_bytes"], meter["patch_read_bytes"]), (limit, 0))
+        self.assertEqual((meter["patch_pack_gets"], meter["patch_pack_puts"]), (0, 1))
         self.assertEqual(self.request("GET", "/v1/file?path=file")[1], data)
+
+    def test_patch_unchanged_bytes_read_once_and_emit_no_pack(self):
+        pin = self.publish(self.spec("file", b"abc"), b"abc")
+        body = self.patch_body(pin, 3, 3, (0, b"a"), (2, b"c"))
+        self.request("POST", "/v1/patch", body)
+        self.request("GET", "/v1/file?path=file")
+        meter = self.json("GET", "/v1/meter")
+        self.assertEqual((meter["patches"], meter["patch_bytes"]), (1, 2))
+        self.assertEqual((meter["patch_read_bytes"], meter["patch_write_bytes"]), (3, 0))
+        self.assertEqual((meter["patch_pack_gets"], meter["patch_pack_puts"]), (1, 0))
 
     def test_patch_verifies_input_even_with_warm_reader(self):
         pin = self.publish(self.spec("file", b"abc"), b"abc")

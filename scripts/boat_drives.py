@@ -108,10 +108,13 @@ def recover_sparse(origin, token, base):
             delta = {k: after.get(k, 0) - before.get(k, 0) for k in (
                 "patches", "patch_bytes", "upload_bytes", "file_bytes",
                 "whole_files", "patch_read_bytes", "patch_write_bytes",
+                "patch_pack_gets", "patch_pack_puts",
             )}
             expect(delta["patches"] == 1 and delta["upload_bytes"] == delta["patch_bytes"] == len(changes)
                    and delta["file_bytes"] == delta["whole_files"] == status["received"] == 0,
                    "unexpected traffic after opening a cold journal")
+            expect(delta["patch_pack_gets"] == delta["patch_pack_puts"] == 1,
+                   "expected one read and one write of the 16 MiB fixture pack")
     # Construct the oracle from the fixture recipe without reading back the asset.
     expected = hashlib.sha256()
     for start in range(0, size, PAGE):

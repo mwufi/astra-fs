@@ -106,7 +106,15 @@ Set `size` to the final length in bytes. Set `keep` to the smallest of the origi
 
 Both gateway modes use the v1 reference writer for patches. It carries forward unchanged locators from the verified index and verifies affected source chunks and frames directly at storage. It works one chunk at a time without staging a full file. Appends can extend a short tail under 128 KiB. Patches preserve existing chunk boundaries where possible, so a fresh whole-file ingest of identical bytes may produce a different `content_id`. The gateway admits two patch requests at a time and shares publication capacity with uploads.
 
-After the first successful patch, `GET /v1/meter` includes `patches`, `patch_bytes` (decoded payload also counted in `upload_bytes`), `patch_read_bytes` (source chunk bytes) and `patch_write_bytes` (pack bytes submitted). These counters cover acknowledged publications and exclude JSON, base64 overhead, metadata, retries and storage-provider overhead. In the synthetic 2 GiB gateway test a six-byte edit sends six payload bytes and rebuilds one 16 MiB chunk. The other 127 locators carry forward unchanged.
+After the first successful patch, `GET /v1/meter` reports cumulative counters for this gateway process.
+
+| Counters | What they count |
+| --- | --- |
+| `patches`, `patch_bytes` | Successful patches and their decoded file payload. The payload already contributes to `upload_bytes`. |
+| `patch_read_bytes`, `patch_pack_gets` | Source bytes verified and logical reads from packs for these patches. |
+| `patch_write_bytes`, `patch_pack_puts` | Pack bytes and logical pack writes submitted by these patches. Several rewritten chunks may share one output pack. |
+
+The gateway increments these counters after successful publication. They exclude metadata, HTTP and base64 overhead, storage retries and work done by failed or competing publications. Use provider logs to measure billed operations. In the synthetic 2 GiB gateway test a six-byte edit sends six payload bytes and rebuilds one 16 MiB chunk with one pack read and one pack write. The other 127 locators carry forward unchanged. Rewriting identical bytes still verifies the touched chunk and can avoid a pack write.
 
 ## Save new bytes under a different name
 

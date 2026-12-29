@@ -297,11 +297,12 @@ class Patch:
 
     def rewrite(self, repo, entry):
         chunks, edits, touched = self.plan(entry)
-        written = 0
+        gets = puts = written = 0
 
         def submit(name, data):
-            nonlocal written
+            nonlocal written, puts
             repo.io.put(name, data)
+            puts += 1
             written += len(data)
 
         # Unchanged locators come from a verified pinned index. Only deduplicate
@@ -312,6 +313,7 @@ class Patch:
             loc = chunks[index]
             original = _read_chunk(repo, loc) if loc is not None else None
             if original is not None:
+                gets += 1
                 kept = min(self.keep, end) - start
                 data[:kept] = memoryview(original)[:kept]
             for offset, payload in self.parts[first:]:
@@ -325,7 +327,14 @@ class Patch:
                 chunks[index] = packer.add(data)
         packer.flush()
         changed = dict(entry, chunks=chunks, size=self.size, mtime=time.time_ns())
-        return changed, touched, written
+        # Count only this patch's pack operations. A process-wide delta would
+        # also pick up concurrent range reads and unrelated uploads.
+        return changed, {
+            "patch_read_bytes": touched,
+            "patch_write_bytes": written,
+            "patch_pack_gets": gets,
+            "patch_pack_puts": puts,
+        }
 
 
 def _read_chunk(repo, loc):
@@ -625,11 +634,11 @@ class Origin:
             original = entries.get(spec.path)
             if not original or original["kind"] != "file":
                 raise Error(409, "expected an existing file")
-            entries[spec.path], read, written = spec.rewrite(self.repo, original)
+            entries[spec.path], pack_cost = spec.rewrite(self.repo, original)
             # Both reader implementations consume the v1 locators directly.
             # publish() checks the base again and compares the ref atomically.
             commit = self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
-            return commit, read, written
+            return commit, pack_cost
 
     def publish(self, spec, actor, upload_id, data):
         with self._publication():
