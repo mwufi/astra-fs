@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none">
+  <title>Astra FS</title>
+  <defs>
+    <linearGradient id="sky" x1="18" y1="0" x2="120" y2="145" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7982ff"/>
+      <stop offset=".35" stop-color="#3c3cc3"/>
+      <stop offset=".74" stop-color="#151b5d"/>
+      <stop offset="1" stop-color="#081137"/>
+    </linearGradient>
+    <linearGradient id="plate" x1=".34" y1=".06" x2=".59" y2="1">
+      <stop stop-color="#83ccff"/>
+      <stop offset=".45" stop-color="#556aff"/>
+      <stop offset="1" stop-color="#4125c8"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".95" y2=".3">
+      <stop stop-color="#73d8ff"/>
+      <stop offset=".32" stop-color="#566eff"/>
+      <stop offset=".58" stop-color="#382de0"/>
+      <stop offset="1" stop-color="#252296"/>
+    </linearGradient>
+    <linearGradient id="light" x2=".15" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".58" stop-color="#c4fffc"/>
+      <stop offset="1" stop-color="#50ffda"/>
+    </linearGradient>
+    <g id="layer" stroke-linejoin="round" stroke-width=".85">
+      <path d="M21 56v7q0 2 3.6 4L66 88q6 3 12 0l41.4-21q3.6-2 3.6-4v-7Z"
+            stroke="#8addff" stroke-opacity=".73" fill="url(#edge)"/>
+      <path d="M24.6 52 66 31q6-3 12 0l41.4 21q7.2 4 0 8L78 81q-6 3-12 0L24.6 60q-7.2-4 0-8Z"
+            fill="url(#plate)" stroke="#ddf4ff"/>
+    </g>
+  </defs>
+  <path d="M52 2h40c36 0 50 14 50 50v40c0 36-14 50-50 50H52C16 142 2 128 2 92V52C2 16 16 2 52 2Z"
+        fill="url(#sky)" stroke="#9ecbff" stroke-opacity=".48" stroke-width="1.3"/>
+  <use href="#layer" y="34"/>
+  <use href="#layer" y="17"/>
+  <use href="#layer"/>
+  <path d="M71 37q1-3.7 2 0C76 50 81 52 99 55q4 1 0 2C81 60 76 62 73 75q-1 3.7-2 0C68 62 63 60 45 57q-4-1 0-2C63 52 68 50 71 37Z"
+        fill="url(#light)" stroke="white" stroke-width=".8"/>
+</svg>

@@ -9,3 +9,8 @@ __pycache__/
 /.env.*
 /my-run.json
 /test-results/
+/service/node_modules/
+/service/.wrangler/
+/service/.dev.vars*
+/service/.env*
+/service/dist/

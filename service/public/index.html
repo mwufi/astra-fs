@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in · Astra FS</title>
+  <script src="/app.js"></script>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+  <header class="sky">
+    <svg aria-hidden="true" class="orbits" viewBox="-440 -440 880 880" fill="none">
+      <g stroke="currentColor" stroke-width="1" transform="rotate(-24)">
+        <ellipse rx="310" ry="133" opacity=".31"/>
+        <ellipse rx="402" ry="174" opacity=".25"/>
+        <ellipse rx="494" ry="215" opacity=".20"/>
+        <ellipse rx="586" ry="256" opacity=".15"/>
+        <ellipse rx="678" ry="297" opacity=".11"/>
+        <ellipse rx="770" ry="338" opacity=".08"/>
+        <g fill="currentColor" stroke="none">
+          <circle cx="-266" cy="-68.3" r="3"/>
+          <circle cx="181" cy="155.4" r="3.2"/>
+          <circle cx="296.4" cy="-172" r="3"/>
+          <circle cx="-345.8" cy="153.5" r="4.2" fill="#90ffec"/>
+          <circle cx="-128" cy="-249.8" r="2.2" opacity=".7"/>
+          <circle cx="67" cy="-295.5" r="3.8" fill="#90ffec"/>
+          <circle cx="330" cy="259.4" r="2.5"/>
+        </g>
+      </g>
+    </svg>
+    <div class="brand">
+      <img src="/icon.svg" width="144" height="144" alt="">
+      <span>Astra FS</span>
+    </div>
+  </header>
+  <main>
+    <noscript>
+      <h1>Enable JavaScript</h1>
+      <p>Astra FS needs JavaScript to use your passkey. Enable it and start sign-in again.</p>
+    </noscript>
+    <section id="panel" aria-labelledby="title" hidden>
+      <svg id="success" class="success" aria-hidden="true" width="48" height="48" viewBox="0 0 48 48" hidden>
+        <circle cx="24" cy="24" r="24" fill="currentColor" opacity=".11"/>
+        <path d="m14 24 7 7 14-15" stroke="currentColor" stroke-width="3.4"
+              stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </svg>
+      <h1 id="title" tabindex="-1" aria-describedby="description"></h1>
+      <p id="description"></p>
+      <div id="comparison" hidden>
+        <div id="code" role="img"></div>
+        <time id="expiry" aria-live="off"></time>
+      </div>
+      <p id="error" role="alert"></p>
+      <div id="actions">
+        <button id="primary" type="button" hidden>
+          <svg id="passkey" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="8.4" cy="6.4" r="3.8"/>
+            <path d="M8.4 12C4.7 12 1 13.9 1 17v1.5A1.5 1.5 0 0 0 2.5 20H13v-5.3a6.9 6.9 0 0 1-1.6-2.3q-1.5-.4-3-.4Z"/>
+            <path fill-rule="evenodd" d="M18.5 4a4.5 4.5 0 0 0-1.9 8.6v7.2l1.9 2.1 2.6-2.9-1.4-1.6 1.4-1.6-1.4-1.6.7-1.6A4.5 4.5 0 0 0 18.5 4Zm0 2.2a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z"/>
+          </svg>
+          <span id="primary-label"></span>
+        </button>
+        <button id="cancel" type="button" hidden>Cancel</button>
+      </div>
+      <p id="invite" hidden><strong>New here?</strong> Astra FS is invite-only. Create your first passkey in the Mac app.</p>
+      <div id="status" role="status"></div>
+    </section>
+  </main>
+</body>
+</html>
