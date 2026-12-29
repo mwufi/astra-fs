@@ -53,6 +53,8 @@ An AAC sample can be a few hundred bytes surrounded by much larger video samples
 
 Run `python3 -IB mac/Tests/test_movie_session.py` to generate a 54-second movie with noise in its AAC track, publish it and its preview, and use the desktop's actual MovieSession. The player is muted. The test verifies seeks against decoded frames, exercises three replays, switches quality twice and compares counts against the gateway's recorded range union. In [one measured run](benchmarks/av-session-051.json) a cold seek to 38 seconds received 578,641 of 91,280,465 original bytes. Returning from the preview produced 578,641 bytes of repeated reads, shown separately.
 
+The [Build 11 app trace](benchmarks/mac-06-build11.json) used a new 91,278,563-byte test movie. The counter reached 576,739 bytes on the first seek to 0:38. Playing for about two seconds brought it to 8,834,275 bytes. Two more plays of that segment added zero. Switching to the viewing copy added 262,144 bytes and switching back fetched 576,739 original bytes again. The final 9,673,158 bytes matched the local gateway. The file size measures one version. The transfer total includes repeated requests and data for both versions.
+
 ## Regular files in macOS
 
 Run `python3 -IB mac/Drive/test_media_apps.py --mount` on a test Mac with Xcode, FFmpeg, libx264 and AAC. It creates a 54-second H.264/AAC movie with the same settings as the desktop test, publishes it to a disposable local gateway and removes the input copy. A separate [Swift program](../mac/Drive/MediaReader.swift) receives a regular file path on a read-only volume. Its process has no gateway token and uses the system media frameworks directly. The harness compares the decoded luma at 38 seconds with FFmpeg, plays two seconds while muted, then mounts again for a Quick Look thumbnail. It checks each drive counter against the gateway trace.
@@ -64,6 +66,8 @@ Across [three runs on Apple silicon](benchmarks/mac-readers-06.json), each movie
 | Open the MP4 in AVPlayer and decode the frame at 0:38 | 451,538 to 456,059 bytes |
 | Continue playing until 0:40 | 7,136,210 to 7,140,731 bytes |
 | Generate a 480 × 270 Quick Look thumbnail | 320,466 to 456,059 bytes |
+
+On [Build 11](benchmarks/mac-06-build11.json), the mounted reader opened a separate 91,289,444-byte movie. It read 456,548 bytes through the same seek. Playback through 0:40 brought the total to 7,141,220 bytes. Quick Look read 456,548 bytes on a fresh mount. The player’s frame matched the reference luma digest. The gateway recorded 7,597,768 bytes in 59 ranges across these two mounts.
 
 These local measurements show what these clients requested for this particular encoding. OS versions, media indexes, keyframe spacing, extra tracks, network conditions and active previews can all change the result. The [separate 2.15 GB cloud trial](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) used a different encoding and a mounted AVAssetReader.
 

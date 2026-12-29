@@ -1,0 +1,385 @@
+{
+  "release": "0.6.0",
+  "build": 11,
+  "date_utc": "2026-12-29",
+  "tested_sources": "340d55692d6c05693cdca43b2eb1b21a430b90c9",
+  "desktop_last_source_change": "270dc4a507c953ed41d2295873b29b6c1a7876f6",
+  "platform": {
+    "macos": "27.3.1",
+    "cpu": "arm64",
+    "universal_slices": [
+      "arm64",
+      "x86_64"
+    ],
+    "tested_intel_runtime": false,
+    "signing": "ad hoc",
+    "notarized": false
+  },
+  "artifacts": {
+    "Astra-FS-0.6.0-universal.dmg": "c56b1ec01add22346438f4936de3d4694cd504d9c9ea86ee935e00c4e167d774",
+    "Astra-FS-0.6.0-universal.zip": "a9e478291858f71310ba0abd7ba3c0ded6763e60e9dc8ea5687def2add629461"
+  },
+  "checks": [
+    {
+      "check": "desktop in temporary directory",
+      "passed": 5,
+      "skipped": 0
+    },
+    {
+      "check": "desktop under home directory",
+      "passed": 5,
+      "skipped": 0
+    },
+    {
+      "check": "NFS",
+      "passed": 21,
+      "skipped": 0
+    },
+    {
+      "check": "paired volumes",
+      "passed": 2,
+      "skipped": 0
+    },
+    {
+      "check": "eject fault simulation",
+      "passed": 12,
+      "skipped": 0
+    },
+    {
+      "check": "restart",
+      "passed": 7,
+      "skipped": 0
+    },
+    {
+      "check": "local workspace",
+      "passed": 6,
+      "skipped": 0
+    },
+    {
+      "check": "shared filesystem",
+      "passed": 29,
+      "skipped": 0
+    },
+    {
+      "check": "rename recovery",
+      "passed": 20,
+      "skipped": 0
+    },
+    {
+      "check": "lab controller",
+      "passed": 9,
+      "skipped": 0
+    },
+    {
+      "check": "local mounted handoff",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "mounted AVPlayer and Quick Look",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "mounted AVAssetReader",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "workspace API",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "offline working copy",
+      "passed": 8,
+      "skipped": 0
+    },
+    {
+      "check": "desktop movie session",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "media loader",
+      "passed": 8,
+      "skipped": 0
+    },
+    {
+      "check": "desktop file declaration",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "File Provider host and extension build",
+      "passed": 1,
+      "skipped": 0
+    },
+    {
+      "check": "File Provider callbacks",
+      "passed": 4,
+      "skipped": 0
+    },
+    {
+      "check": "CLI",
+      "passed": 20,
+      "skipped": 1
+    },
+    {
+      "check": "video publisher",
+      "passed": 10,
+      "skipped": 0
+    },
+    {
+      "check": "folder sync",
+      "passed": 38,
+      "skipped": 0
+    },
+    {
+      "check": "media lab",
+      "passed": 5,
+      "skipped": 0
+    },
+    {
+      "check": "Linux package",
+      "passed": 4,
+      "skipped": 0
+    },
+    {
+      "check": "gateway",
+      "passed": 37,
+      "skipped": 0
+    }
+  ],
+  "passed": 257,
+  "skipped": 1,
+  "skip_reasons": [
+    "Native CLI integration requires a Linux Blood binary"
+  ],
+  "manual_finder": {
+    "favorite_resolved_after_update": true,
+    "open_in_finder_toolbar_revealed_volume": true,
+    "volume_display_name": "Astra FS",
+    "regular_mp4_files": true,
+    "standalone_locations_domain": false
+  },
+  "installer": {
+    "installed_matches_read_only_disk_image": true,
+    "zip_verified": true,
+    "packaging_checks_passed": true,
+    "bundled_python_sources_match": true
+  },
+  "mounted_seek": {
+    "actualSeconds": 5.76,
+    "duration": 6.44,
+    "elapsed": 0.13539524999214336,
+    "frame": 144,
+    "height": 720,
+    "lumaSHA256": "dda643641d3fc8809d9cd333a9a32e65755653cfdac95db9a94c45336ac55cc2",
+    "packetOffset": 84877661,
+    "ranges": 34,
+    "received": 4456448,
+    "requestedSeconds": 5.76,
+    "size": 94966374,
+    "width": 1280
+  },
+  "movie_session": {
+    "covered": {
+      "original": 8834275,
+      "preview": 262144
+    },
+    "gateway": {
+      "file_bytes": 9673158,
+      "ranges": 28,
+      "upload_bytes": 98779245,
+      "whole_files": 0
+    },
+    "observations": [
+      {
+        "event": "open",
+        "received": 314595,
+        "repeated": 0,
+        "seconds": 0,
+        "unique": 314595,
+        "unverified": 0
+      },
+      {
+        "event": "cold seek",
+        "received": 576739,
+        "repeated": 0,
+        "seconds": 38,
+        "unique": 576739,
+        "unverified": 0
+      },
+      {
+        "event": "played",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 2.061025042,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "seek",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 38,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "played",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 2.100372,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "seek",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 38,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "played",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 2.091623161,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "seek",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 38,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "paused",
+        "received": 8834275,
+        "repeated": 0,
+        "seconds": 38,
+        "unique": 8834275,
+        "unverified": 0
+      },
+      {
+        "event": "preview",
+        "received": 9096419,
+        "repeated": 0,
+        "seconds": 38,
+        "unique": 262144,
+        "unverified": 0
+      },
+      {
+        "event": "returned",
+        "received": 9673158,
+        "repeated": 576739,
+        "seconds": 38,
+        "unique": 8834275,
+        "unverified": 0
+      }
+    ],
+    "original": 91278563,
+    "preview": 7500682
+  },
+  "local_handoff": {
+    "agent_verified_edit": true,
+    "both_directions_and_deletion": true,
+    "file": "Movies/Tide.mp4",
+    "history_tip": "3b1fa5e06fce2d36dc22d29dfae95c50bc3fa070a645c63d87d82ca2c6db609a",
+    "meter": {
+      "file_bytes": 2869271,
+      "patch_bytes": 24,
+      "patch_pack_gets": 2,
+      "patch_pack_puts": 2,
+      "patch_read_bytes": 3846342,
+      "patch_write_bytes": 3846342,
+      "patches": 2,
+      "ranges": 31,
+      "upload_bytes": 73653282,
+      "whole_files": 0
+    },
+    "mount_bytes": 0,
+    "native_frame": {
+      "actualSeconds": 4.84,
+      "duration": 5,
+      "elapsed": 0.17451754165813327,
+      "frame": 121,
+      "height": 720,
+      "lumaSHA256": "04a1f8035b2c5afab2b74f0bfa2fe27bf2b72d859ce37f8e4cdd36e905b4b8f1",
+      "requestedSeconds": 4.84,
+      "size": 73653216,
+      "width": 1280
+    },
+    "origin_patch_read": 1923171,
+    "origin_patch_write": 1923171,
+    "patch_fetch": 121824,
+    "patch_payload": 12,
+    "patched_bytes": 12,
+    "provider": {
+      "agent_commit": "38c99044862ad90bff89c86d4ee7d1025b392e2ca08a09d38aef3b646e09aeb9",
+      "mounted_domain": false,
+      "page": {
+        "length": 4096,
+        "offset": 70705152,
+        "sha256": "81456c3ae2c920aaa263d5c905cba34aca934fe1bd8d3bbee2d6b3fb6b6fb0a8"
+      },
+      "provider_commit": "c5c899db8a1189ce83c778f3a8bba4b9f1f882d84e8193b7eb661269f84a880b",
+      "requested": 1
+    },
+    "seek_bytes": 2621440,
+    "seek_requests": 20
+  },
+  "mounted_readers": {
+    "gateway": {
+      "file_bytes": 7597768,
+      "ranges": 59,
+      "upload_bytes": 91289444,
+      "whole_files": 0
+    },
+    "player": {
+      "events": [
+        {
+          "event": "open",
+          "received": 194404
+        },
+        {
+          "event": "seek",
+          "lumaSHA256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+          "received": 456548,
+          "time": 38
+        },
+        {
+          "elapsed": 2.140575625002384,
+          "event": "play",
+          "received": 7141220,
+          "time": 40.020333708
+        }
+      ],
+      "received": 7141220,
+      "requests": 55,
+      "unique": 7141220
+    },
+    "reference_luma_sha256": "64346ea76c2f10aa61742232ea65a2f07c30c5cb1761b52fb7c33e2ee5b69672",
+    "source_bytes": 91289444,
+    "thumbnail": {
+      "events": [
+        {
+          "event": "thumbnail",
+          "height": 270,
+          "received": 456548,
+          "width": 480
+        }
+      ],
+      "received": 456548,
+      "requests": 4,
+      "unique": 456548
+    }
+  },
+  "test_harness_revision": "8f50b592ec6542e723c21938828a7aa44f74fa77"
+}

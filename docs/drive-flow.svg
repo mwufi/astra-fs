@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="248" viewBox="0 0 704 248" role="img" aria-labelledby="title desc">
+<title id="title">Astra FS shares a writable branch with Finder and cloud agents</title>
+<desc id="desc">An agent publishes a file to a private gateway, and Finder requests only the ranges an application needs. Local changes travel back after the client syncs. Selected revisions stay readable. The gateway stores objects on disk or in an S3-compatible store.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif;font-size:14px;fill:#142a31}.s{font-size:13px;fill:#435b64}.b{font-size:16px;font-weight:620}.n{font-weight:600;fill:#046750}.v{font-weight:600;fill:#4946a6}path{stroke-linecap:round;stroke-linejoin:round}</style>
+<rect width="704" height="248" rx="15" fill="#f4f8f8"/>
+<g text-anchor="middle"><text x="98" y="32" class="b">Cloud agent</text><text x="352" y="32" class="b">Private gateway</text><text x="605" y="32" class="b">Mac Finder</text></g>
+<rect x="32" y="60" width="132" height="87" rx="8" fill="#203642"/><path d="M33 79h130" stroke="#6f8890"/><g fill="#d0e2e6"><circle cx="45" cy="70" r="2.6"/><circle cx="55" cy="70" r="2.6"/><circle cx="65" cy="70" r="2.6"/></g>
+<path d="M49 95l8 6-8 6m17 0h33M49 119l8 6-8 6m17 0h74" fill="none" stroke="#95eed0" stroke-width="3"/>
+<g stroke="#537078" stroke-width="1.5"><path d="M305 72v64c0 24 94 24 94 0V72" fill="#e4f1ee"/><ellipse cx="352" cy="72" rx="47" ry="16" fill="#fff"/><path d="M305 94c0 23 94 23 94 0M305 116c0 23 94 23 94 0" fill="none"/></g>
+<path d="M325 97v5m0 17v5m0 17v5" stroke="#077058" stroke-width="4"/>
+<rect x="536" y="60" width="139" height="87" rx="8" fill="#fff" stroke="#79949b" stroke-width="1.3"/>
+<path d="M536 79h139M581 79v68" stroke="#b7c9cd"/><g fill="#899da4"><circle cx="548" cy="70" r="2.6"/><circle cx="558" cy="70" r="2.6"/><circle cx="568" cy="70" r="2.6"/></g>
+<rect x="542" y="92" width="33" height="12" rx="3" fill="#c9c8ea"/><path d="M546 113h22m-22 10h17" stroke="#84999e" stroke-width="3"/>
+<rect x="593" y="89" width="68" height="40" rx="4" fill="#276957"/><path d="M621 99v20l16-10z" fill="#fff"/><path d="M609 137h35" stroke="#718d93" stroke-width="3"/>
+<g fill="none" stroke-width="1.7"><path d="M176 89h118l-7-6m7 6-7 6M410 89h114l-7-6m7 6-7 6" stroke="#046750"/><path d="M294 117H176l7-6m-7 6 7 6M524 117H410l7-6m-7 6 7 6" stroke="#4946a6"/></g>
+<g text-anchor="middle"><text x="235" y="75" class="n">Publish</text><text x="467" y="75" class="n">Read ranges</text><text x="235" y="141" class="v">Pull changes</text><text x="467" y="141" class="v">Save edits</text>
+<text x="98" y="179">CLI or live mount</text><text x="352" y="179">One versioned branch</text><text x="605" y="179">Ordinary files</text>
+<path d="M24 196H680" stroke="#c9d9da"/><text x="352" y="224" class="s">The gateway stores the data on disk or in object storage. Check Synced before handing off.</text></g></svg>

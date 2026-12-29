@@ -56,6 +56,8 @@ python3 -IB tests/drive_contention.py --bin ./drift --clients 5 --rounds 5
 
 The five-writer exercise preserved 20 conflict copies and 25 independent files alongside the current shared file. Native history verification covered 98 commits, including the separate mode changes for new files. The retry count depends on scheduling. The standard check runs a shorter three-writer exercise. These clients use the same filesystem implementation as the drives, with no kernel mount or remote account.
 
+For a longer run, use `--clients 8 --rounds 8`. Each of the eight clients reopens its journal once. On an offline Linux container this queued 128 edits. Every round kept one current version of the shared file and seven conflict siblings. The final snapshot contained 64 independent results, 56 conflict copies and one shared file. Blood verified the 251-commit history and a fresh reader retrieved the original version.
+
 ### Package a verified Linux build
 
 On the trusted controller, supply the exact local result directory from a successful extended run. Keep the corresponding Git commit available locally. This step uses no guest, network or credentials. It checks the recorded source archive and executable hashes, both peers and the self-host result, then packages the tested revision with the executable, source, notices, quick start and a SHA-256 manifest. It excludes lab logs and refuses to overwrite an existing package. The lab records are trusted inputs and the checksums are unsigned.

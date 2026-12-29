@@ -24,6 +24,8 @@ The [folder client](SYNC.md) binds the copy and its private state to this locati
 
 ### Connect and pin the on-demand drive
 
+If the app already shows **Synced**, use the disk icon labeled **Open in Finder**. It opens the mounted branch directly. From the pinned folder, open the disk inside it before dragging files in.
+
 1. [Install the full Mac build](MAC-BUILD.md) and Python 3.10 or later with SQLite. Open a local workspace or connect to the same gateway and branch as an agent.
 2. Choose **Finder drive…**. Confirm the workspace and write access. Choose **Pin in Finder…** to select the persistent location, then **Control–Command–T** to add it under Favorites. For local workspaces you can enable **Mount automatically when I open this local workspace**.
 3. Choose **Open in Finder** to go straight to the mounted **Files** folder. From Favorites, choose **Astra FS** and open the disk inside it. Its displayed name can be **Astra FS** or **Files**. Only changes **inside Files while connected** sync. Dropping something next to Files saves it on your Mac and can prevent a later connection. While connected, right-click a file in the app and choose **Show in Finder** to select it by name. When disconnected, Files contains a reconnect action. Move any unexpected local files to safety before reconnecting.
