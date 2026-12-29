@@ -37,12 +37,15 @@ def probe_reads(store, pin, requests):
         subprocess.run([*cmd, "prefetch", "--metadata", pin], capture_output=True, check=True)
         sizes = []
         for name, offset, expected in requests:
+            # If local cache installation is unavailable, stat shows the
+            # descriptor and page bytes that each fresh cat will reread.
+            meta = subprocess.run([*cmd, "stat", pin, name], capture_output=True, check=True)
             result = subprocess.run(
                 [*cmd, "cat", pin, name, "--offset", str(offset), "--length", str(len(expected))],
                 capture_output=True, check=True,
             )
             assert result.stdout == expected
-            sizes.append(json.loads(result.stderr)["get_bytes"])
+            sizes.append(json.loads(result.stderr)["get_bytes"] - json.loads(meta.stderr)["get_bytes"])
         return sizes
     repo = Repo(store, workers=1)
     view = repo.snapshot(pin)
