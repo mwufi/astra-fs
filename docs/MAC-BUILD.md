@@ -1,6 +1,6 @@
 # Build and install Astra FS on a Mac
 
-Astra FS 0.6.0 targets macOS 14 and later. The full build includes the desktop app, a private local workspace with a sample movie and a live Finder drive. Cloud storage requires a [separate gateway](GATEWAY.md) and a workspace credential.
+Astra FS 0.7.0 targets macOS 14 and later. The full build includes the desktop app, a private local workspace with a sample movie and a live Finder drive. Cloud storage requires a [separate gateway](GATEWAY.md) and a workspace credential.
 
 To test the standalone `drift` engine on Apple Silicon, see the [native Blood build and filesystem checks](BLOOD-MAC.md). The desktop installer does not include this CLI.
 
@@ -19,9 +19,9 @@ From the repository root, build a universal disk image and check it before openi
   set -eu
   out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
   mac/build.sh --output "$out" --universal --with-workspace --with-finder
-  (cd "$out" && shasum -a 256 -c Astra-FS-0.6.0-universal.dmg.sha256)
-  hdiutil verify "$out/Astra-FS-0.6.0-universal.dmg"
-  open "$out/Astra-FS-0.6.0-universal.dmg"
+  (cd "$out" && shasum -a 256 -c Astra-FS-0.7.0-universal.dmg.sha256)
+  hdiutil verify "$out/Astra-FS-0.7.0-universal.dmg"
+  open "$out/Astra-FS-0.7.0-universal.dmg"
 )
 ```
 

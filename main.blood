@@ -1,7 +1,7 @@
 namespace drift
 
 priv const USAGE: str = """
-Astra FS 0.4  |  Blood 0.0.25  |  v1 storage
+Astra FS 0.7.0  |  Blood 0.0.25  |  v1 storage
 drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
 
   push DIR [-b BRANCH] [--base ID] [-m MESSAGE]   Capture a complete tree
@@ -265,7 +265,7 @@ priv fn store_root(path:str) -> str needs {std.sys.Fs} fails {format.Invalid,std
 priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     let a = parse_args(std.os.args())?
     if a.cmd == "help" { output(USAGE)?; return }
-    if a.cmd == "version" { output("Astra FS 0.6.0 (drift, storage v1)")?; return }
+    if a.cmd == "version" { output("Astra FS 0.7.0 (drift, storage v1)")?; return }
     let root = store_root(a.root)?
     let cache = ""
     let budget:Option<u64> = .None
