@@ -188,7 +188,7 @@ class StreamTests(unittest.TestCase):
             self.assertEqual([c.args[1:] for c in fetch.call_args_list], [
                 (0, FRAME), (FRAME, FRAME), (2 * FRAME, 6 * FRAME), (MAX, MAX),
             ])
-            # Jumping away, an isolated probe and a new path break the sequence.
+            # A seek or short probe resets this path. A new path starts on demand.
             for name, at, n in [("asset", 20, FRAME), ("asset", 21, FRAME),
                                 ("asset", 22, 4096), ("asset", 23, FRAME),
                                 ("asset", 24, FRAME), ("other", 25, FRAME)]:
@@ -202,6 +202,39 @@ class StreamTests(unittest.TestCase):
             for i in range(8):
                 ordinary.read("asset", i * FRAME, FRAME)
             self.assertEqual([c.args[2] for c in fetch.call_args_list], [FRAME] * 8)
+
+    def scan_fetches(self, pages):
+        # Distinct frames keep verified cache hits from masking read-ahead costs.
+        names = sorted({name for name, _ in pages})
+        clips = {name: b"".join(bytes([32 * n + i]) * FRAME for i in range(32))
+                 for n, name in enumerate(names)}
+        self.push(**clips)
+        self.engine.stream_reads = True
+        view = self.view()
+        with patch.object(view, "_fetch", wraps=view._fetch) as fetch:
+            for name, page in pages:
+                pos = page * FRAME
+                self.assertEqual(view.read(name, pos, FRAME), clips[name][pos:pos + FRAME])
+        return [call.args for call in fetch.call_args_list]
+
+    def test_interleaved_scans_batch_each_clip(self):
+        calls = self.scan_fetches([(name, i) for i in range(8) for name in ("a", "b")])
+        batches = [(0, FRAME), (FRAME, FRAME), (2 * FRAME, 6 * FRAME)]
+        self.assertEqual(calls, [(name, pos, size) for pos, size in batches for name in ("a", "b")])
+
+    def test_three_page_seek_and_rewind_stay_on_demand(self):
+        # The third page lands on a MiB boundary. Then rewind to byte zero.
+        pages = [20, 6, 7, 8, 0, 1, 2]
+        calls = self.scan_fetches([("a", i) for i in pages])
+        self.assertEqual(calls, [("a", i * FRAME, FRAME) for i in pages])
+
+    def test_scan_eviction_restarts_only_the_least_recent_clip(self):
+        # Touch a again before c displaces b. Only a should batch its third page.
+        with patch.object(mount, "MAX_SCANS", 2):
+            calls = self.scan_fetches([
+                ("a", 0), ("b", 0), ("b", 1), ("a", 1), ("c", 0), ("a", 2), ("b", 2),
+            ])
+        self.assertEqual([size for _, _, size in calls], [FRAME] * 5 + [6 * FRAME, FRAME])
 
     def test_contiguous_scan_with_unaligned_chunk_boundaries(self):
         data = hashlib.shake_256(b"long native stream").digest(4 * MAX)
