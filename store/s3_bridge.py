@@ -12,8 +12,12 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
-from driftfs.store import Conflict, Missing, S3Store, http_status, open_store
+if __package__:
+    # In a gateway, catch the same exception classes as its existing SDK store.
+    from reference.driftfs.store import Conflict, Missing, S3Store, http_status, open_store
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
+    from driftfs.store import Conflict, Missing, S3Store, http_status, open_store
 
 MAX_OBJECT_BYTES = 134_217_728
 
@@ -129,12 +133,18 @@ def connect(uri):
 
 
 def serve(uri, reader, writer):
-    store = None
+    serve_existing(None, reader, writer, uri=uri)
+
+
+def serve_existing(store, reader, writer, *, uri=None, allowed=None):
+    """Keep an injected store fixed for the full lifetime of this connection."""
     # One line of ASCII fields followed by a length-delimited binary payload.
     while line := reader.readline(1024):
         if not line.endswith(b"\n"):
             raise ValueError("invalid request header")
         op, key, a, b, length = line[:-1].decode("ascii").split("\t")
+        if allowed is not None and not allowed(op, key):
+            raise ValueError("request outside workspace")
         n = int(length) if length.isdecimal() else -1
         if not 0 <= n <= MAX_OBJECT_BYTES or (op != "put" and n):
             raise ValueError("invalid request length")

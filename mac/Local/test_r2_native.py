@@ -1,0 +1,262 @@
+"""Exercise the private R2 worker with synthetic frames and optional loopback Moto."""
+
+import contextlib
+import io
+import os
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(ROOT), str(ROOT / "tests")]
+
+import gateway_s3 as lab
+import r2_native
+from r2_meter import R2Meter
+
+from bridges.mount import Engine, Snapshot
+from reference.driftfs import store as storage
+from reference.driftfs.repo import Repo
+
+BINARY = os.getenv("DRIFT_BIN")
+PRIVATE = "synthetic-private-credential"
+BASE = "a" * 64
+TIP = "b" * 64
+KEY = f"packs/aa/{BASE}"
+
+
+def reply(status, data=b""):
+    return struct.pack("<BI", status, len(data)) + data
+
+
+def launch(request, uri=lab.STORE):
+    return subprocess.run(
+        ["python3", "-I", "-B", os.environ["DRIFT_S3_BRIDGE"], uri],
+        input=request,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+
+
+class Relay(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.store = storage.S3Store(lab.BUCKET, lab.PREFIX, client=self.client)
+
+    def test_private_socket_environment_shutdown_and_reuse(self):
+        with patch.dict(os.environ, AWS_SECRET_ACCESS_KEY=PRIVATE, PYTHONPATH=PRIVATE):
+            for _ in range(2):
+                with r2_native.transport(self.store):
+                    address = Path(os.environ["ASTRA_R2_SOCKET"])
+                    self.assertEqual(stat.S_IMODE(address.parent.stat().st_mode), 0o700)
+                    self.assertEqual(stat.S_IMODE(address.stat().st_mode), 0o600)
+                    self.assertTrue(address.is_socket())
+                    self.assertEqual(
+                        set(os.environ), {"PATH", "ASTRA_R2_SOCKET", "DRIFT_S3_BRIDGE"}
+                    )
+                    self.assertNotIn(PRIVATE, (address.parent / "python3").read_text())
+                    with self.assertRaises(RuntimeError), r2_native.transport(self.store):
+                        self.fail("overlapping environments")
+                    idle = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self.addCleanup(idle.close)
+                    idle.settimeout(2)
+                    idle.connect(str(address))
+                    idle.sendall(lab.STORE.encode() + b"\n")
+                    self.assertEqual(idle.recv(1), b"+")
+                self.assertEqual(idle.recv(1), b"")
+                self.assertFalse(address.parent.exists())
+                self.assertEqual(os.environ["AWS_SECRET_ACCESS_KEY"], PRIVATE)
+                self.assertEqual(os.environ["PYTHONPATH"], PRIVATE)
+
+    def test_reject_other_workspaces_and_unrelated_objects(self):
+        with (
+            self.assertRaises(ValueError),
+            r2_native.transport(storage.S3Store(lab.BUCKET, client=self.client)),
+        ):
+            self.fail("bucket root accepted")
+        with r2_native.transport(self.store):
+            for uri in ("s3://other/isolated", lab.STORE + "-other", lab.STORE + "/"):
+                result = launch(b"get\trefs/main\t\t\t0\n", uri)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout + result.stderr)
+            for frame in (
+                b"get\t../refs/main\t\t\t0\n",
+                b"get\tother\t\t\t0\n",
+                b"put\trefs/main\t\t\t3\nbad",
+                f"put\tpacks/bb/{BASE}\t\t\t3\nbad\n".encode(),
+                f"cas\t{KEY}\t\t{TIP}\t0\n".encode(),
+                b"inventory\t../other\t\t\t0\n",
+                b"list\trefs/other\t\t\t0\n",
+            ):
+                result = launch(frame)
+                self.assertFalse(result.stdout + result.stderr)
+        self.assertFalse(self.client.mock_calls)
+
+    def test_truncated_request_never_reaches_sdk_and_shutdown_restores_environment(self):
+        with (
+            patch.dict(os.environ, AWS_SESSION_TOKEN=PRIVATE),
+            self.assertRaisesRegex(RuntimeError, "interrupted"),
+            r2_native.transport(self.store),
+        ):
+            directory = Path(os.environ["ASTRA_R2_SOCKET"]).parent
+            result = launch(f"put\t{KEY}\t\t\t64\nincomplete".encode())
+            self.assertFalse(result.stdout + result.stderr)
+            raise RuntimeError("interrupted")
+        self.assertFalse(directory.exists())
+        self.assertFalse(self.client.mock_calls)
+        self.assertNotIn("ASTRA_R2_SOCKET", os.environ)
+
+    def test_binary_framing_concurrent_reads_and_sdk_error_identity(self):
+        payload = bytes(range(256)) * 1024
+
+        def get(**params):
+            if params["Key"].endswith("/refs/main"):
+                raise storage.Missing("unavailable")
+            return {"Body": io.BytesIO(payload), "ContentLength": len(payload), "ETag": '"opaque"'}
+
+        self.client.get_object.side_effect = get
+        request = f"get\trefs/main\t\t\t0\nget\t{KEY}\t\t\t0\n".encode()
+        with r2_native.transport(self.store), ThreadPoolExecutor(max_workers=3) as pool:
+            for result in pool.map(launch, [request] * 3):
+                self.assertEqual(result.returncode, 0)
+                self.assertFalse(result.stderr)
+                self.assertTrue(result.stdout == reply(4) + reply(0, payload))
+        for observed in self.client.get_object.call_args_list:
+            self.assertEqual(observed.kwargs["Bucket"], lab.BUCKET)
+            self.assertIn(
+                observed.kwargs["Key"], [lab.PREFIX + "/" + k for k in (KEY, "refs/main")]
+            )
+
+    def test_conditional_ref_retries_preserve_etag_and_suppress_diagnostics(self):
+        def failure(status, code):
+            error = RuntimeError(PRIVATE)
+            error.response = {
+                "ResponseMetadata": {"HTTPStatusCode": status},
+                "Error": {"Code": code},
+            }
+            return error
+
+        def ref(**_):
+            return {"Body": io.BytesIO(BASE.encode()), "ContentLength": 64, "ETag": '"original"'}
+
+        self.client.get_object.side_effect = ref
+        self.client.put_object.side_effect = [
+            failure(429, "SlowDown"),
+            failure(412, "PreconditionFailed"),
+            TimeoutError(PRIVATE),
+        ]
+        update = f"cas\trefs/main\t{BASE}\t{TIP}\t0\n".encode()
+        with r2_native.transport(self.store), patch.object(storage, "sleep") as delay:
+            result = launch(update * 2)
+        self.assertEqual(result.stdout, reply(3) + reply(9))
+        self.assertFalse(result.stderr)
+        delay.assert_called_once()
+        self.assertEqual(self.client.get_object.call_count, 2)
+        writes = self.client.put_object.call_args_list
+        self.assertEqual(len(writes), 3)
+        self.assertEqual(writes, [writes[0]] * 3)
+        self.assertEqual(writes[0].kwargs["IfMatch"], '"original"')
+
+
+@unittest.skipUnless(BINARY and os.getenv("DRIFT_TEST_MOTO") == "1", "opt-in native loopback")
+class Native(unittest.TestCase):
+    def test_native_publication_and_metered_reads(self):
+        binary = Path(BINARY).resolve(strict=True)
+        with contextlib.ExitStack() as stack:
+            temp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            stack.enter_context(
+                patch.dict(
+                    os.environ,
+                    clear=True,
+                    PATH=os.defpath,
+                    HOME=str(temp),
+                    AWS_ACCESS_KEY_ID="synthetic",
+                    AWS_SECRET_ACCESS_KEY=PRIVATE,
+                    AWS_DEFAULT_REGION="us-east-1",
+                    AWS_EC2_METADATA_DISABLED="true",
+                    AWS_CONFIG_FILE=os.devnull,
+                    AWS_SHARED_CREDENTIALS_FILE=os.devnull,
+                    NO_PROXY="127.0.0.1",
+                )
+            )
+            import boto3
+            import botocore.session
+            from botocore.config import Config
+
+            stack.enter_context(patch.object(boto3, "DEFAULT_SESSION", None))
+            wire, _, _ = stack.enter_context(lab.emulator())
+            meter = R2Meter(lab.PREFIX)
+            session = botocore.session.Session()
+            meter.install(session)
+            sdk = boto3.Session(botocore_session=session).client(
+                "s3",
+                endpoint_url=os.environ["AWS_ENDPOINT_URL_S3"],
+                config=Config(retries={"total_max_attempts": 1}, proxies={}),
+            )
+            stack.callback(sdk.close)
+            store = storage.S3Store(lab.BUCKET, lab.PREFIX, client=sdk)
+            repo = Repo(store, workers=1)
+            files = temp / "files"
+            files.mkdir()
+            data = bytes(range(256)) * 1024
+            (files / "clip").write_bytes(data)
+            wire.take()
+
+            def run(*args, status=0):
+                result = subprocess.run(
+                    [binary, "--store", lab.STORE, *args],
+                    cwd=temp,
+                    capture_output=True,
+                    check=False,
+                    timeout=30,
+                )
+                self.assertNotIn(PRIVATE.encode(), result.stdout + result.stderr)
+                self.assertEqual(result.returncode, status, result.stderr)
+                return result.stdout
+
+            with r2_native.transport(store):
+                base = run("push", files).strip().decode()
+                self.assertEqual(repo.head("main")[0], base)
+                prior = meter.snapshot()
+                self.assertEqual(
+                    run("cat", "main", "clip", "--offset", "131070", "--length", "8"),
+                    data[131070:131078],
+                )
+                after = meter.snapshot()
+                for name in ("pack_bytes", "metadata_bytes", "range_requests"):
+                    self.assertGreater(after[name], prior[name])
+                run("fork", base, "work")
+                run("fork", base, "work", status=3)
+                edit = temp / "edit"
+                edit.write_bytes(b"changed")
+                # This is the gateway's pinned reader. Its idle worker must
+                # coexist with another connection publishing the next head.
+                with contextlib.closing(
+                    Snapshot(Engine(binary, lab.STORE), "work", timeout=15)
+                ) as pinned:
+                    self.assertEqual(pinned.id, base)
+                    updated = (
+                        run("replace", "clip", edit, "--base", base, "-b", "work").strip().decode()
+                    )
+                    self.assertEqual(pinned.read("clip", 12, 9), data[12:21])
+                self.assertEqual(repo.snapshot("work").id, updated)
+                self.assertEqual(repo.snapshot(updated).read("clip"), b"changed")
+                run("verify", updated)
+            puts = [
+                item for item in wire.take() if item.key == "refs/work" and item.method == "PUT"
+            ]
+            self.assertEqual([item.status for item in puts], [200, 412, 200])
+            self.assertTrue(puts[-1].match)
+
+
+if __name__ == "__main__":
+    unittest.main()
