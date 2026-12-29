@@ -58,6 +58,7 @@ python3 tests/test_stream.py
 python3 tests/test_selection.py
 python3 tests/test_sparse.py
 python3 tests/test_cache.py
+python3 -IB tests/test_branch_case.py
 python3 -m unittest discover -v -s tests -p test_journal.py
 python3 -m unittest -v bridges.test_mount
 if [ "${DRIFT_TEST_MCP:-0}" = 1 ]; then

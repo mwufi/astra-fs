@@ -7,20 +7,19 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 usage() {
     echo 'Usage: scripts/check-blood-mac.sh [--archive FILE] [--strict] [--emit-binary NEW_FILE]'
     echo 'Downloads the pinned release unless given a local archive.'
-    echo 'Use --strict to fail on known filesystem limitations too.'
+    echo 'All filesystem checks are required. --strict is accepted for compatibility.'
 }
 fail() { echo "$*" >&2; exit 1; }
 
 archive=
 emit=
-strict=no
 while (( $# )); do
     case "$1" in
         --archive)
             [[ -n ${2:-} && -f $2 ]] || fail 'Expected a release archive file'
             archive=$2
             shift ;;
-        --strict) strict=yes ;;
+        --strict) : ;;
         --emit-binary)
             [[ -n ${2:-} && ! -e $2 && ! -L $2 && -d $(dirname "$2") ]] ||
                 fail 'Expected a new file in an existing directory'
@@ -97,15 +96,6 @@ isolated xcrun otool -L drift
 isolated ./drift --version
 isolated DRIFT_BIN="$PWD/drift" sh scripts/demo.sh
 
-# Only the specific, observed platform failures count as known limitations.
-gaps=0
-limited() { echo "LIMIT  $*" >&2; gaps=$((gaps + 1)); }
-expect_error() {
-    if [[ $1 != 1 ]] || ! grep -Eq "$2" "$work/error"; then
-        cat "$work/error" >&2
-        fail "Unexpected drift result (exit $1)"
-    fi
-}
 drift() { isolated DRIFT_STORE="$work/store" "$work/src/drift" "$@"; }
 cd "$work"
 part=$(printf '%0225d' 0)
@@ -116,11 +106,15 @@ echo nested > "input/$deep/file"
 base=$(drift push "$work/input")
 drift verify "$base"
 
-if alias_id=$(drift head MAIN 2>error); then
-    [[ $alias_id == "$base" ]] || fail 'Unexpected MAIN head'
-    limited 'MAIN and main resolve to the same branch on this volume'
+if drift head MAIN 2>error; then
+    fail 'MAIN must not read the main branch'
 else
-    expect_error "$?" 'no such branch: MAIN$'
+    code=$?
+    if [[ -e $work/store/refs/MAIN ]]; then
+        [[ $code == 3 ]] && grep -q 'conflict: branch spelling' error || fail 'Missing branch spelling conflict'
+    else
+        [[ $code == 1 ]] && grep -q 'no such branch: MAIN$' error || fail 'Unexpected MAIN lookup error'
+    fi
 fi
 
 mkdir payloads
@@ -142,24 +136,14 @@ drift prefetch "$base" --cache "$work/disk"
 drift --stats cat "$base" file --cache "$work/disk" > fetched 2>stats
 cmp input/file fetched
 cat stats
-if drift cache --cache "$work/disk" 2>error; then
-    grep -q '"gets":0,' stats || fail 'Prefetched read still needed the origin'
-else
-    expect_error "$?" 'No such file or directory /proc/self/fd/[0-9]+/\.$'
-    limited 'cache requires /proc/self/fd even though prefetch and cat succeeded'
-fi
+drift cache --cache "$work/disk"
+grep -q '"gets":0,' stats || fail 'Prefetched read still needed the origin'
 
 # The same nested file fits under the input prefix but exceeds Darwin PATH_MAX here.
 dest="$work/$part"
-if drift checkout "$base" "$dest" 2>error; then
-    (cd "$dest" && cmp "$work/input/$deep/file" "$deep/file")
-else
-    expect_error "$?" 'File name too long'
-    [[ ! -e $dest && ! -L $dest ]] || fail 'Failed checkout left a partial tree'
-    limited 'checkout cannot restore this path beyond 1023 bytes'
-fi
-echo "Native arm64 build, Blood tests and demo passed. Filesystem limitations observed: $gaps"
-[[ $strict != yes || $gaps == 0 ]] || fail 'Strict filesystem checks failed'
+drift checkout "$base" "$dest"
+(cd "$dest" && cmp "$work/input/$deep/file" "$deep/file")
+echo 'Native arm64 build, Blood tests, demo and filesystem checks passed.'
 if [[ -n $emit ]]; then
     (set -C; cat "$work/src/drift" > "$emit")
     chmod 755 "$emit"

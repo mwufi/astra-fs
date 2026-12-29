@@ -113,3 +113,48 @@ test "missing objects and malformed heads have different outcomes" {
         assert stale is .Err(Problem { reason: "conflict" })
     }
 }
+
+test "raw object operations cannot bypass local reference spelling or CAS" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ref-spelling")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let c = connect(tmp.path())?
+        defer close(move c)
+        let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        cas(mut c, "Main", "", id)?
+        assert (try put(mut c, "ReFs/rogue", id)).is_err()
+        assert (try get(mut c, "refs/Main/child")).is_err()
+        assert (try get(mut c, "ReFs/Main")).is_err()
+        assert (try get(mut c, "refs/main")).is_err()
+        assert (try range(mut c, "refs/main", 0, 2)).is_err()
+        assert std.bytes.eq(get(mut c, "refs/Main")?, id)
+        assert std.bytes.eq(range(mut c, "refs/Main", 0, 2)?, "01")
+        assert branches(mut c)? == ["Main"]
+    }
+}
+
+test "listed branch spellings expire on rename and never authorize CAS" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ref-relist")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let c = connect(tmp.path())?
+        defer close(move c)
+        let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let next = "123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
+        cas(mut c, "main", "", id)?
+        assert branches(mut c)? == ["main"]
+        let lower = tmp.join("refs/main")?
+        let upper = tmp.join("refs/MAIN")?
+        let step = tmp.join("refs/intermediate")?
+        std.sys.Fs.rename(lower,step)?
+        std.sys.Fs.rename(step,upper)?
+        if std.sys.Fs.exists(lower)? {
+            assert (try head(mut c, "main")).is_err()
+        } else {
+            assert head(mut c, "main")? == ""
+        }
+        assert (try cas(mut c, "main", id, next)).is_err()
+        assert head(mut c, "MAIN")? == id
+        assert branches(mut c)? == ["MAIN"]
+    }
+}

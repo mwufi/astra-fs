@@ -34,7 +34,7 @@ class CacheTests(unittest.TestCase):
         for name in ("AWS_ENDPOINT_URL_S3", "DRIFT_CACHE_BYTES", "DRIFT_S3_BRIDGE"):
             self.env.pop(name, None)
         self.base = self.cli("push", self.src).decode().strip()
-        self.ns = self.cache / digest(f"\n{self.store}".encode())
+        self.ns = self.cache / digest(f"\n{self.store.resolve()}".encode())
 
     def cli(self, *args, env=None, status=0, data=b""):
         p = subprocess.run(

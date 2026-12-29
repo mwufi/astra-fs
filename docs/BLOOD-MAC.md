@@ -2,7 +2,7 @@
 
 **The `drift` CLI builds and runs natively on arm64 macOS.** The local
 [branch and merge demo](../scripts/demo.sh) and [batch edits](APPLY.md) work on
-Apple Silicon. The [desktop build](MAC-BUILD.md) uses its own workspace runtime.
+Apple Silicon. The [desktop build](MAC-BUILD.md) can bundle this engine for the local workspace and private R2.
 
 ## Reproduce the check
 
@@ -25,10 +25,10 @@ contents of Git-tracked Blood files and the demo into a private directory under
 fixtures and local store are temporary. The probe clears inherited build and
 storage settings and removes the directory on exit.
 
-The default check fails on a pin mismatch, a failed build or test, a broken
-demo, unexpected errors or inconsistent results. It reports recognized filesystem
-gaps as `LIMIT` lines. **Use `--strict` to require those checks to pass too.**
-On the tested volume the default run exited 0 and strict mode exited 1.
+The probe fails on a pin mismatch, a failed build or test, a broken demo,
+branch aliasing, a cold read after prefetch, or a partial deep checkout.
+Both invocations require all checks. Existing builds can continue to pass
+`--strict`. Use `--emit-binary /absolute/new/path` to keep a verified binary.
 
 ## Toolchain evidence
 
@@ -73,73 +73,28 @@ CLI. In separate builds, setting `MACOSX_DEPLOYMENT_TARGET=14.4` produced a
 14.4 minimum, while `14.0` fell back to 15.0, consistent with
 [Blood's defaults](https://github.com/anomalyco/blood/blob/v0.0.25/docs/blood-defaults.md#macos-version).
 Both variants ran the demo on the same Mac. Neither establishes runtime support
-on macOS 14 or coverage of the [app's 14.0 minimum](../mac/Packaging/Info.plist).
-Intel, universal packaging, signing for distribution and Finder integration remain untested.
+on macOS 14. A build with the bundled CLI requires macOS 15 or newer.
+Intel and universal packaging, Developer ID signing and notarization remain
+outside this local test. See the [Mac guide](MAC.md) for Finder integration.
 
-## Portable batch edits
+## Branch spelling and portable file access
 
-[`apply`](../apply.blood) now reads the manifest and each payload relative to
-the open bundle directory with Blood's [`openat`](https://github.com/anomalyco/blood/blob/v0.0.25/std/os/fd.blood#L458-L463).
-The Mac probe requires a nested replacement and a declared symlink to survive
-checkout. It still reported branch aliasing, disk cache and path length limits
-on the test volume.
+On case-insensitive volumes, `drift head MAIN` used to silently open `main`.
+The [local store](../store/store.blood) now checks the spelling of an existing
+reference before returning it and again under the publication lock. A different
+spelling returns a conflict. Case-sensitive volumes support both names.
+[The branch tests](../tests/test_branch_case.py) cover reads, edits, forks and
+racing writers. R2 key matching is independent of the local volume.
 
-| Suite with the directory-relative implementation | macOS arm64 | Linux |
-| --- | ---: | ---: |
-| Native Blood tests | 25/25 | 25/25 |
-| [Batch edits](../tests/test_apply.py) | 8/10 | 10/10 |
-| [Package links](../tests/test_native_package_links.py) | 5/5 | 5/5 |
+[Batch edits](../apply.blood), the [cache](CACHE.md) and [checkout](../read.blood)
+use directory-relative operations to avoid depending on Linux procfs or
+constructing a full destination path in one system call. The Mac check writes
+a replacement and a symlink, prefetches a snapshot, requires zero origin GETs on
+the next read and checks a restored path longer than Darwin's 1,023-byte limit.
+A single symlink target still has a platform limit. On the tested volume 1,023
+bytes worked and 1,024 bytes returned `ENAMETOOLONG`. Restoring a longer link
+can fail even when its snapshot verifies.
 
-Both Mac failures occurred at **checkout** after successful publication and
-verification. One destination exceeded the system path limit. The other used
-a 4,095-byte symlink target. A direct symlink creation on the same volume
-accepted 1,023 bytes and failed with `ENAMETOOLONG` at 1,024. A 4,095-byte
-input path with 64 components worked on both platforms.
-
-## Portable disk cache
-
-The [cache](CACHE.md) keeps the directory lock and uses the open descriptor
-for verification, eviction, staging and atomic rename. The cache port on
-`2bc65c5` passed all 44 native Blood tests, 11 cache CLI tests and eight
-portable checkout tests on macOS 27.3.1 arm64 and Linux. On both platforms,
-after prefetching a single-file snapshot and moving the store aside, a pinned
-`cat` returned the original bytes with three cache hits and zero GETs.
-`cache --limit 0` then removed all three objects.
-
-The Mac probe's cache and deep checkout checks passed. The branch case
-check still reported aliasing on the tested volume.
-
-## Initial filesystem results at `b22cbd2`
-
-These measurements predate the batch edit fix. All 24 original Blood tests passed.
-
-| Probe | Observed behavior | Implication |
-| --- | --- | --- |
-| Branch case | After creating `main`, `head MAIN` returned its ID on this case-insensitive volume. | [Local refs](../store/store.blood) map branch names directly to filenames. Names differing only by case cannot be independent here. |
-| Batch edits | A valid [`apply`](../apply.blood) replacement failed opening `/proc/self/fd/3/ops.json`. The head stayed unchanged. | Both manifest and source traversal require Linux procfs. The demo uses `replace`, which works independently. |
-| Disk cache | `prefetch` succeeded. A pinned `cat` returned the correct bytes with three origin GETs and zero cache hits. `cache` failed at `/proc/self/fd/3/.`. | The original cache depended on procfs. The [portable cache](#portable-disk-cache) resolves this limitation. |
-| Deep checkout | Four 225-byte components fit under a short source prefix. A longer destination produced `File name too long` and left no checkout. | `getconf PATH_MAX /private/tmp` reported 1024. [Checkout](../read.blood) splits only above 4095 bytes and then uses procfs. Count the destination prefix too. |
-
-Separate local runs with Python 3.12.8 and `DRIFT_BIN` pointing to the native
-CLI gave the following results. Counts are by test method. Some invalid-input
-`apply` tests can pass on the earlier manifest-open failure.
-
-| Command after `python3 -IB` | Passed | Failed or errored | Skipped |
-| --- | ---: | ---: | ---: |
-| [tests/compat.py](../tests/compat.py) | 7 | 2 | 0 |
-| [tests/test_promote.py](../tests/test_promote.py) | 5 | 0 | 0 |
-| [tests/test_apply.py](../tests/test_apply.py) | 3 | 5 | 0 |
-| [tests/test_cache.py](../tests/test_cache.py) | 0 | 9 | 0 |
-| [tests/test_sparse.py](../tests/test_sparse.py) | 2 | 3 | 1 |
-| [tests/test_selection.py](../tests/test_selection.py) | 2 | 2 | 0 |
-
-The two-way v1 codec round trip, executable mode and timestamp restoration,
-stale-writer race and cold sparse reads passed. Cache-dependent assertions
-failed across suites. The skipped test requires Linux inotify.
-
-For a portable implementation, Blood 0.0.25 exposes [directory-relative operations](https://github.com/anomalyco/blood/blob/v0.0.25/std/os/fd/dir.blood)
-including `open_dir_at_nofollow`, `open_at_bytes` and `rename_at_bytes`.
-Keep each directory pinned during traversal and explicitly request no-follow
-and nonblocking flags for file opens. Preserve the cache lock and atomic
-publication through the directory descriptor. Local refs also need a policy for
-case collisions before hosting shared branches on a case-insensitive volume.
+For CLI coverage, point `DRIFT_BIN` at the verified binary and run
+`python3 -IB tests/test_branch_case.py`, `python3 -IB tests/test_cache.py` and
+`python3 -IB tests/test_native_package_links.py` from the checkout root.
