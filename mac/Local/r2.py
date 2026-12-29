@@ -309,6 +309,7 @@ def private_roots(home):
 
 
 def folder(home, config, store, request, stopping):
+    import local
     from reference.driftfs.repo import Repo
     from scripts import astra_folder
 
