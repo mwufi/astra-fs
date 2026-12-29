@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import plistlib
 from pathlib import Path
 import sys
 import threading
@@ -152,6 +153,62 @@ class DeleteReview(unittest.TestCase):
                 self.assertEqual(self.lab.api.head("shots"), review["commit"])
                 self.assertIn("work/" + name, self.lab.paths())
                 replacement.unlink()
+
+    def tag(self, path):
+        key = "com.apple.metadata:kMDItemFinderComment"
+        value = plistlib.dumps("Mac-only edit", fmt=plistlib.FMT_BINARY)
+        self.lab.put_xattr(path, key, value)
+        self.assertEqual(self.lab.read_xattr(path, key), value)
+        return key, value
+
+    def check_review(self, target, comment, expected, **options):
+        with self.mac.helper(commit=self.lab.api.head("shots"), resumeKey=self.key,
+                             reviewDeletes=True, **options) as proc:
+            state = test_offline.receive(proc)
+            while state["phase"] in ("starting", "syncing"):
+                state = test_offline.receive(proc)
+            if state["phase"] == "review":
+                self.assertEqual(proc.wait(timeout=10), 0)
+        self.assertTrue(target.is_file(), f"removed {target.name} and its Finder comment before review")
+        key, value = comment
+        self.assertEqual(self.lab.read_xattr(target, key), value)
+        self.assertEqual(state["phase"], "review")
+        self.assertEqual(state["sampleHere"], sorted(expected))
+        self.assertEqual(state["deletesHere"], len(expected))
+        return state
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_new_local_copy_with_same_bytes_needs_fresh_approval(self):
+        (self.lab.a / "note.txt").unlink()
+        self.lab.invoke(self.lab.a)
+        old = self.resume("review")
+        self.assertEqual(old["sampleHere"], ["note.txt"])
+        saved = self.note.with_name(".save")
+        saved.write_bytes(self.note.read_bytes())
+        comment = self.tag(saved)
+        saved.replace(self.note)
+        new = self.check_review(self.note, comment, ["note.txt"], approvedDeletes=old["reviewKey"])
+        self.assertNotEqual(new["reviewKey"], old["reviewKey"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_ambiguous_destinations_do_not_hide_local_removal(self):
+        comment = self.tag(self.note)
+        (self.lab.a / "note.txt").rename(self.lab.a / "alpha")
+        (self.lab.a / "beta").write_bytes(self.note.read_bytes())
+        self.lab.invoke(self.lab.a)
+        self.check_review(self.note, comment, ["note.txt"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_ambiguous_sources_require_review_of_both_local_removals(self):
+        (self.lab.a / "zeta").write_bytes(self.note.read_bytes())
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        second = self.note.with_name("zeta")
+        comment = self.tag(second)
+        (self.lab.a / "note.txt").rename(self.lab.a / "alpha")
+        (self.lab.a / "zeta").unlink()
+        self.lab.invoke(self.lab.a)
+        self.check_review(second, comment, ["note.txt", "zeta"])
 
 
 if __name__ == "__main__":
