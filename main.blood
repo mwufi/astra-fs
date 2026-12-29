@@ -6,6 +6,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
 
   push DIR [-b BRANCH] [--base ID] [-m MESSAGE]   Capture a complete tree
   import DIR PATH --base ID [-b BRANCH] [-m MSG] Add a folder at a new path
+         [--manifest SHA256]                     Require a reviewed astra-folder-v1 plan
   branches                                       List branch names as JSON
   head BRANCH                                    Print pinned commit ID
   fork REV NEW                                   Create a branch
@@ -46,6 +47,7 @@ priv struct Args {
     items:Vec<str> = []
     branch:str = "main"
     base:str = ""
+    manifest:Option<str> = .None
     message:str = "snapshot"
     only:Vec<str> = []
     offset:u64 = 0
@@ -98,6 +100,10 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
                 "-b" | "--branch" => a.branch = value.clone(),
                 "--pin" => { format.check_id(value)?; a.pins.push(value.clone()) },
                 "--base" => { format.check_id(value)?; a.base = value.clone() },
+                "--manifest" => {
+                    if !a.manifest.is_none() { fail bad("duplicate --manifest") }
+                    a.manifest = .Some(value.clone())
+                },
                 "-m" | "--message" => { a.message = value.clone(); has_message = true },
                 "--limit" => a.limit = .Some(number(value)?),
                 "--offset" => a.offset = number(value)?,
@@ -144,6 +150,7 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
             "--branch" | "-b" | "--base" => update || a.cmd == "push" || a.cmd == "mirror",
             "-m" | "--message" => a.cmd == "push" || a.cmd == "apply" || a.cmd == "import" || a.cmd == "patch",
             "--allow-path" => a.cmd == "merge",
+            "--manifest" => a.cmd == "import",
             "--only" => a.cmd == "checkout" || a.cmd == "prefetch",
             "--length" | "--offset" => a.cmd == "cat",
             "--limit" => a.cmd == "cache",
@@ -177,7 +184,12 @@ priv fn dispatch(mut s:Session, a:Args)
     let first = a.items[0]
     if a.cmd == "apply" { output(s.apply(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "push" { output(s.push_tree(a.branch,a.base,first,a.message)?)?; return }
-    if a.cmd == "import" { output(s.import_folder(a.branch,a.base,first,a.items[1],a.message)?)?; return }
+    if a.cmd == "import" {
+        if a.manifest is .Some(id) {
+            output(s.import_reviewed(a.branch,a.base,first,a.items[1],a.message,id)?)?
+        } else { output(s.import_folder(a.branch,a.base,first,a.items[1],a.message)?)? }
+        return
+    }
     if a.cmd == "patch" { output(s.patch_file(a.branch,a.base,first,a.items[1],a.message)?)?; return }
     if a.cmd == "replace" { output(s.replace_file(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "seal" { output(s.seal(first,a.items[1])?)?; return }
