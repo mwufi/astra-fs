@@ -18,3 +18,29 @@ DRIFT_TEST_FUSE=1 python3 -IB tests/test_layer_mount.py
 ```
 
 The first command after the build should run 11 tests with no skips. Five exercise the threaded kernel mount, including concurrent writes across two inodes, duplicate close, independent observer reads and SIGKILL followed by cold replay. The second suite checks the single-threaded default. The kernel tests make no assumption about the number of grouped requests.
+
+## Run the v2 lab suite on Mac or Linux
+
+[check-layer.sh](../../scripts/check-layer.sh) uses prebuilt binaries and Python 3.10+ with `-IB`. Run as an ordinary user with a private writable temporary directory. The script stops at the first failure and installs nothing. From the repository root, set the executable paths and run the default suite.
+
+```sh
+export ASTRA_LAYER_BIN="$TMPDIR/astra-layer"
+export ASTRA_PACK_BIN="$TMPDIR/astra-pack"
+scripts/check-layer.sh
+```
+
+To build missing binaries with Blood 0.0.25, use `(cd labs/layer && blood build --release -o "$ASTRA_LAYER_BIN")` and `(cd labs/layer_sync && blood build --release -o "$ASTRA_PACK_BIN")` with absolute paths. The default suite covers the local protocol, corruption and recovery, grouped sync, both mount adapters' callbacks, pack export, publication, replay, checkpointing and two-peer exchange. It uses temporary fixtures and in-memory object storage.
+
+| Optional flag | Added coverage | Prerequisites |
+| --- | --- | --- |
+| `DRIFT_TEST_FUSE=1` | Single-threaded and grouped kernel mounts, including crash replay | Linux, accessible /dev/fuse, fusermount3, mfusepy 3.2 |
+| `ASTRA_TEST_STRACE=1` | Native fault injection, replay errors and metadata syscall counts | Linux with strace and permission to trace child processes |
+| `DRIFT_TEST_MOTO=1` | Conditional S3 requests against a loopback server using synthetic credentials | boto3 and moto[server] in the active Python environment |
+
+Flags default to zero and can be combined. For all checks on a prepared Linux guest run
+
+```sh
+DRIFT_TEST_FUSE=1 ASTRA_TEST_STRACE=1 DRIFT_TEST_MOTO=1 scripts/check-layer.sh
+```
+
+At `f12c1ff` the default Mac run passed 150 unittest cases and skipped 12. Moto enabled two more cases. Both runs also passed the standalone layer protocol and APACK01 checks. Fault tests deliberately cause worker error messages. Check the suite exit status.
