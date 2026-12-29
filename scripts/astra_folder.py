@@ -13,6 +13,7 @@ import os
 import secrets
 import signal
 import stat
+import subprocess
 import sys
 import time
 import unicodedata
@@ -34,7 +35,7 @@ from reference.driftfs.layout import (
 )
 from reference.driftfs.repo import Repo
 from reference.driftfs.snapshot import parallel
-from reference.driftfs.store import Conflict, Missing
+from reference.driftfs.store import Conflict, LocalStore, Missing, S3Store
 from scripts import astra
 
 
@@ -204,25 +205,30 @@ def _scan(local, path, report=None, *, reviewed=None, packer=None):
     return rows, signatures
 
 
+def _totals(rows):
+    kinds = Counter(row["kind"] for row in rows.values())
+    return dict(
+        files=kinds["file"],
+        directories=kinds["dir"],
+        links=kinds["link"],
+        bytes=sum(row.get("size", 0) for row in rows.values()),
+    )
+
+
 def _summary(path, rows):
     """Logical tree identity remains independent of timestamps and pack placement."""
     h = hashlib.sha256(encode(["astra-folder-v1", path]))
-    totals = {"files": 0, "directories": 0, "links": 0, "bytes": 0}
     for rel in sorted(rows):
         row = rows[rel]
         kind = row["kind"]
         if kind == "file":
-            totals["files"] += 1
-            totals["bytes"] += row["size"]
             value = [row["mode"], row["size"], [c[:2] for c in row["chunks"]]]
         elif kind == "dir":
-            totals["directories"] += 1
             value = row["mode"]
         else:
-            totals["links"] += 1
             value = row["target"]
         h.update(encode([rel, kind, value]))
-    return dict(path=path, manifest=h.hexdigest(), **totals)
+    return dict(path=path, manifest=h.hexdigest(), **_totals(rows))
 
 
 def _reserve(entries, path):
@@ -381,6 +387,180 @@ def _check_cancelled(cancelled):
         raise FolderError("Folder operation cancelled. Refresh before retrying.")
 
 
+def _native_command(binary, store, args, cancelled):
+    """Run only the supplied app binary. Neither SDK settings nor diagnostics cross the UI."""
+    if not isinstance(binary, Path) or not binary.is_absolute():
+        raise FolderError(_FAILED)
+    if isinstance(store, S3Store):
+        # r2_native.transport has already pinned the interpreter and relay.
+        # Never inherit fallback SDK configuration, provider secrets or a cache.
+        env = {k: os.environ[k] for k in ("PATH", "DRIFT_S3_BRIDGE", "ASTRA_R2_SOCKET")}
+        uri = f"s3://{store.bucket}/{store.prefix}"
+    elif isinstance(store, LocalStore):
+        env = {}
+        uri = str(store.root)
+        if args[0] == "import":
+            # A direct directory import would publish without consulting the
+            # desktop's cancellation flag. Let the helper own the sole ref write.
+            uri = "s3://astra-local/stage"
+            env.update(
+                PATH=str(Path(sys.executable).parent),
+                DRIFT_S3_BRIDGE=str(Path(__file__).resolve()),
+                ASTRA_STAGE_STORE=str(store.root),
+            )
+    else:
+        raise FolderError(_FAILED)
+    _check_cancelled(cancelled)
+    proc = subprocess.run(
+        [binary, "--store", uri, *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        env=env,
+    )
+    if proc.returncode:
+        _check_cancelled(cancelled)
+        if proc.returncode == 3:
+            raise Conflict("branch changed")
+        if proc.stderr.startswith(b"drift: source changed"):
+            raise FolderError(_CHANGED)
+        if args[0] == "verify-folder":
+            raise FolderError("Integrity check failed. Keep your local copy.")
+        raise FolderError(_FAILED)
+    return proc.stdout
+
+
+def _stage_local():
+    """Blood worker for one local candidate. It may write only immutable objects."""
+    from store import s3_bridge
+
+    class StagingStore(LocalStore):
+        def cas(self, key, expected, value):
+            # The protocol already compared this branch to the reviewed base.
+            # Return its candidate to the caller without modifying the ref.
+            if expected is None:
+                raise Conflict(key)
+
+    store = StagingStore(os.environ["ASTRA_STAGE_STORE"])
+    s3_bridge.serve_existing(store, sys.stdin.buffer, sys.stdout.buffer)
+
+
+def _publish_local(store, branch, tag, commit, ready):
+    class Publisher(LocalStore):
+        def read_ref(self, key):
+            # LocalStore.cas reads the tag under its publication lock. Check
+            # again here in case the source changed or the user cancelled
+            # while waiting for it. No progress callbacks run under the lock.
+            ref = super().read_ref(key)
+            ready()
+            return ref
+
+    Publisher(store.root).cas("refs/" + branch, tag, commit.encode("ascii"))
+
+
+@contextlib.contextmanager
+def _guard_r2(store, branch, tag, cancelled, complete, ready):
+    """The folder helper owns this dedicated SDK writer until its relay exits."""
+    events = store._writer.meta.events
+    failure = None
+
+    def on_put(params, **_):
+        nonlocal failure
+        key = params["Key"]
+        try:
+            if key.startswith(store.prefix + "/commits/"):
+                complete()
+            elif key.startswith(store.prefix + "/refs/"):
+                if key != store.prefix + "/refs/" + branch or params.get("IfMatch") != tag:
+                    raise Conflict("branch changed")
+                ready()
+        except (FolderError, Conflict) as exc:
+            # The relay deliberately reduces exceptions to status bytes. Keep
+            # only our fixed, safe errors for the thread reporting to the app.
+            failure = exc
+            raise
+
+    def before_send(**_):
+        # Includes retries after throttling and the gap between the final ETag
+        # read in s3_bridge and the conditional reference PUT.
+        _check_cancelled(cancelled)
+
+    prepare = "before-parameter-build.s3.PutObject"
+    guard = "before-send.s3.PutObject"
+    events.register(guard, before_send)
+    try:
+        events.register(prepare, on_put)
+        try:
+            yield
+        except FolderError:
+            if failure is not None:
+                raise failure from None
+            raise
+        finally:
+            events.unregister(prepare, on_put)
+    finally:
+        events.unregister(guard, before_send)
+
+
+def _native_import(binary, store, local, path, branch, previous, tag, expected, progress, cancelled):
+    # Metadata only. Keep the desktop's Unicode, permissions, links and device
+    # policy. Blood performs both content passes and the final descriptor scan.
+    reviewed = _scan(local, path)
+    result = dict(action="import", path=path, manifest=expected, **_totals(reviewed[0]))
+    report = _Progress(progress, "upload")
+    finished = False
+
+    def complete():
+        nonlocal finished
+        if not finished:
+            report.send(files=result["files"], size=result["bytes"], done=True)
+            finished = True
+        _check_cancelled(cancelled)
+
+    def ready():
+        if not finished:
+            raise FolderError(_FAILED)
+        _check_cancelled(cancelled)
+        _scan(local, path, reviewed=reviewed)
+        _check_cancelled(cancelled)
+
+    stage = isinstance(store, LocalStore)
+    guard = (
+        contextlib.nullcontext()
+        if stage else _guard_r2(store, branch, tag, cancelled, complete, ready)
+    )
+    with guard:
+        raw = _native_command(
+            binary,
+            store,
+            ["import", "--branch", branch, "--base", previous.id, "--manifest", expected,
+             "--message", "Import folder " + path, "--", str(local), path],
+            cancelled,
+        )
+    commit = astra.commit(raw.decode("ascii").strip())
+    if stage:
+        complete()
+        if Repo(store).snapshot(commit).commit["parents"] != [previous.id]:
+            raise FolderError(_FAILED)
+        _publish_local(store, branch, tag, commit, ready)
+    return dict(result, commit=commit)
+
+
+def _native_verify(binary, store, local, result, progress, cancelled):
+    path = result["path"]
+    _scan(local, path)
+    report = _Progress(progress, "verify")
+    raw = _native_command(
+        binary, store, ["verify-folder", "--", result["commit"], path, str(local)], cancelled
+    )
+    checked = astra.decode(raw)
+    if checked.get("verified") != result["commit"] or any(
+        checked.get(key) != result[key] for key in ("path", "files", "directories", "links", "bytes")
+    ):
+        raise FolderError(_FAILED)
+    report.send(files=result["files"], size=result["bytes"], done=True)
+    _check_cancelled(cancelled)
+
+
 def _restore(repo, rows, local, progress, cancelled):
     stage = ".astra-folder-" + secrets.token_hex(16)
     with _dir(local.parent) as parent:
@@ -406,7 +586,7 @@ def _restore(repo, rows, local, progress, cancelled):
                 os.rmdir(stage, dir_fd=parent)
 
 
-def _run(repo, request, progress, private_roots, cancelled):
+def _run(repo, request, progress, private_roots, cancelled, native):
     action = request.get("action") if isinstance(request, dict) else None
     if action not in _FIELDS or set(request) != _FIELDS[action] | {"action", "path"}:
         raise FolderError(_INVALID)
@@ -414,7 +594,8 @@ def _run(repo, request, progress, private_roots, cancelled):
     if _fold(path.split("/")[0]) == astra.CLONE:
         raise FolderError("Choose a destination outside the reserved .astra.json path.")
     local = _absolute(request["destination" if action == "restore" else "source"])
-    _separate(local, (getattr(repo.io.store, "root", None), repo.cache.root, *private_roots))
+    store = repo.io.store
+    _separate(local, (getattr(store, "root", None), repo.cache.root, *private_roots))
     # A fresh reader prevents any disk or warm RAM cache from masking lost objects.
     repo = Repo(repo.io, workers=repo.workers)
     if action in ("plan", "import"):
@@ -425,6 +606,10 @@ def _run(repo, request, progress, private_roots, cancelled):
             expected = astra.commit(request["manifest"])
             previous, tag = repo._start(branch, astra.commit(request["base"]))
         entries = _reserve(previous.entries, path)
+        if action == "import" and native is not None:
+            return _native_import(
+                native, store, local, path, branch, previous, tag, expected, progress, cancelled
+            )
         reviewed = _scan(local, path, _Progress(progress, "scan"))
         result = dict(action=action, **_summary(path, reviewed[0]))
         if action == "plan":
@@ -450,6 +635,8 @@ def _run(repo, request, progress, private_roots, cancelled):
     result = dict(action=action, commit=revision, **_summary(path, rows))
     if action == "restore":
         _restore(repo, rows, local, progress, cancelled)
+    elif native is not None:
+        _native_verify(native, store, local, result, progress, cancelled)
     else:
         reviewed = _scan(local, path, _Progress(progress, "scan"))
         if _summary(path, reviewed[0])["manifest"] != result["manifest"]:
@@ -459,8 +646,12 @@ def _run(repo, request, progress, private_roots, cancelled):
     return result
 
 
-def run(repo, request, progress=None, *, private_roots=(), cancelled=None):
-    """Perform a single operation. Local paths, provider errors and secrets stay private."""
+def run(repo, request, progress=None, *, private_roots=(), cancelled=None, native=None):
+    """Run one operation. The caller supplies the trusted app binary, never the request.
+
+    R2 requires the helper's dedicated store inside r2_native.transport. Plan
+    and restore always use the desktop's policy and exclusive restore path.
+    """
     try:
 
         def report(event):
@@ -469,7 +660,7 @@ def run(repo, request, progress=None, *, private_roots=(), cancelled=None):
                 progress(event)
 
         _check_cancelled(cancelled)
-        return _run(repo, request, report, private_roots, cancelled)
+        return _run(repo, request, report, private_roots, cancelled, native)
     except FolderError:
         raise
     except Conflict:
@@ -484,6 +675,16 @@ def run(repo, request, progress=None, *, private_roots=(), cancelled=None):
         raise FolderError("Select an accessible folder without symlinked parents.") from None
     except Exception:  # noqa: BLE001 - the SDK can raise provider-specific errors with secrets
         raise FolderError(_FAILED) from None
+
+
+def _packaged_engine():
+    workspace = Path(__file__).resolve().parents[1]
+    if workspace.parts[-3:] != ("Contents", "Resources", "Workspace"):
+        return None
+    import local
+
+    options = local.engine_options()
+    return Path(options[1]) if options[0] == "--bin" else None
 
 
 def main(argv=None):
@@ -518,6 +719,7 @@ def main(argv=None):
             lambda p: emit(progress=p),
             private_roots=args.private_root,
             cancelled=lambda: stopped,
+            native=_packaged_engine() if request.get("action") in ("import", "verify") else None,
         )
         emit(result=result)
         return 0
@@ -529,4 +731,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["s3://astra-local/stage"] and "ASTRA_STAGE_STORE" in os.environ:
+        _stage_local()
+        raise SystemExit(0)
     raise SystemExit(main())
