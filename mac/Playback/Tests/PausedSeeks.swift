@@ -97,11 +97,13 @@ struct PausedSeeks {
             try record("idle", frame: frame, since: idle)
         }
 
+        // A timestamp link seeks on MoviePreview's first 250 ms ready update.
+        let seekOnReady = args.contains("--seek-on-ready")
         while item.status == .unknown && now() - start < 8 {
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(for: .milliseconds(seekOnReady ? 250 : 5))
         }
         try record("open", frame: 0, since: start)
-        try await hold(0)
+        if !seekOnReady { try await hold(0) }
         for kind in [AVMediaType.video, .audio] {
             guard item.tracks.contains(where: { $0.isEnabled && $0.assetTrack?.mediaType == kind })
             else { throw Failure("Missing enabled \(kind.rawValue) track") }
