@@ -244,10 +244,42 @@ class StreamTests(unittest.TestCase):
             script.chmod(0o700)
             self.engine = mount.Engine(script, self.store)
             view = self.view(timeout=5)
+            child = view.reader.process
             with self.assertRaises(OSError) as error:
                 view.read("file", 0, 3)
             self.assertEqual(error.exception.errno, errno.EIO)
             self.assertIsNone(view.reader.process)
+            self.assertIsNotNone(child.returncode)
+            self.assertTrue(child.stdin.closed and child.stdout.closed)
+
+    def test_exited_group_eperm_preserves_read_error_and_reconnects(self):
+        self.push(file=b"abc")
+        view = self.view(timeout=5)
+        child = view.reader.process
+        child.kill()
+        child.wait(timeout=5)
+        # Reproduce the macOS group signal result on Linux as well.
+        denied = PermissionError(errno.EPERM, "reader group already exited")
+        with patch.object(os, "killpg", side_effect=denied):
+            with self.assertRaises(OSError) as error:
+                view.read("file", 0, 3)
+        self.assertEqual(error.exception.errno, errno.EIO)
+        self.assertIsInstance(error.exception.__cause__, BrokenPipeError)
+        self.assertTrue(child.stdin.closed and child.stdout.closed)
+        self.assertIsNone(view.reader.process)
+        self.assertEqual(view.read("file", 0, 3), b"abc")
+        self.assertEqual(view.reader.id, self.base)
+
+    def test_live_reader_eperm_is_reported(self):
+        self.push(file=b"abc")
+        view = self.view(timeout=5)
+        child = view.reader.process
+        denied = PermissionError(errno.EPERM, "signal denied")
+        with patch.object(os, "killpg", side_effect=denied):
+            with self.assertRaises(PermissionError):
+                view.reader.abort()
+        self.assertIsNotNone(child.returncode)
+        self.assertTrue(child.stdin.closed and child.stdout.closed)
 
     def s3_worker(self):
         # Use the real S3 worker framing with a directory in place of the SDK.
@@ -278,10 +310,13 @@ class StreamTests(unittest.TestCase):
     def test_dead_worker_fails_one_read_and_reconnects(self):
         pids = self.s3_worker()
         view = self.view(timeout=5)
+        child = view.reader.process
         os.kill(int(pids.read_text().strip()), signal.SIGKILL)
         with self.assertRaises(OSError) as error:
             view.read("two", 0, 4)
         self.assertEqual(error.exception.errno, errno.EIO)
+        self.assertIsNotNone(child.returncode)
+        self.assertTrue(child.stdin.closed and child.stdout.closed)
         self.assertEqual(view.read("two", 0, 4), b"beta")
         self.assertEqual(len(pids.read_text().splitlines()), 2)
 

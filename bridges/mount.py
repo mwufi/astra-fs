@@ -153,11 +153,19 @@ class _Stream:
     def abort(self):
         child, self.process = self.process, None
         if child is not None:
-            with contextlib.suppress(ProcessLookupError):
+            try:
                 os.killpg(child.pid, signal.SIGKILL)
-            child.stdin.close()
-            child.stdout.close()
-            child.wait(timeout=5)
+            except ProcessLookupError:
+                pass
+            except PermissionError as exc:
+                # Darwin can report EPERM for a group containing only a zombie.
+                # Signal before reaping so any surviving SDK worker is included.
+                if exc.errno != errno.EPERM or child.poll() is None:
+                    raise
+            finally:
+                child.stdin.close()
+                child.stdout.close()
+                child.wait(timeout=5)
 
     def close(self):
         child = self.process
