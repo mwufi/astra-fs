@@ -80,10 +80,10 @@ a new remote hard-link type. The Mac NFS drive already has `readlink` and
 
 ## Implementation order
 
-1. **Prevent false success.** If a selected `node_modules` contains hidden
-   package paths or links that the current client would omit, report an
-   incomplete-tree error rather than publishing the visible subset. Add a
-   preflight inventory and an opt-in setting without changing default sync.
+1. **Prevent false success.** A selected `node_modules` with excluded hidden
+   entries now reports an incomplete-tree error instead of publishing the
+   visible subset. Existing visible link and hard-link checks also stop the
+   pass. Add a preflight inventory and an opt-in setting before enabling sync.
 2. **Typed plan.** Version the private ledger schema, add kinds and modes,
    and retain the existing trusted-head and pending-upload fences. Migration
    of a nonempty older ledger needs review; equal bytes do not prove that

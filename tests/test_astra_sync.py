@@ -443,6 +443,62 @@ sys.exit(astra_sync.main())
         self.invoke(self.a, status=1)
         self.assertEqual(self.paths(), {"work", "work/note.txt"})
 
+    def test_node_modules_hidden_local_entries_block_partial_publication(self):
+        self.invoke(self.a)
+        head = self.api.head("shots")
+        paths = self.paths()
+        package = self.a / "project/node_modules"
+        (package / ".pnpm/pkg/node_modules/pkg").mkdir(parents=True)
+        (package / ".pnpm/pkg/node_modules/pkg/index.js").write_text("module.exports = 1\n")
+        (package / "visible.js").write_text("visible\n")
+        self.assertIn(b"incomplete node_modules", self.invoke(self.a, status=1))
+        self.assertEqual(self.api.head("shots"), head)
+        self.assertEqual(self.paths(), paths)
+        self.assertEqual((package / "visible.js").read_text(), "visible\n")
+        shutil.rmtree(package / ".pnpm")
+        self.assertEqual(self.invoke(self.a)["uploaded"], 1)
+        self.assertIn("work/project/node_modules/visible.js", self.paths())
+
+    def test_node_modules_hidden_remote_entries_block_partial_hydration(self):
+        self.seed()
+        head = self.api.head("shots")
+        published = self.api.json("apply", {
+            "branch": "shots", "base": head, "message": "dependency tree",
+            "ops": [
+                {"op": "mkdir", "path": "work/node_modules"},
+                {"op": "mkdir", "path": "work/node_modules/.pnpm"},
+            ],
+        })["commit"]
+        self.assertIn(b"incomplete node_modules", self.invoke(self.b, status=1))
+        self.assertEqual(self.api.head("shots"), published)
+        self.assertEqual((self.b / "note.txt").read_bytes(), b"base")
+        self.assertFalse((self.b / "node_modules").exists())
+        self.api.json("apply", {
+            "branch": "shots", "base": published, "message": "remove unsupported package metadata",
+            "ops": [{"op": "delete", "path": "work/node_modules/.pnpm"}],
+        })
+        self.assertEqual(self.invoke(self.b)["created_local_dirs"], 1)
+        self.assertTrue((self.b / "node_modules").is_dir())
+
+    def test_selected_dependency_root_blocks_hidden_entries(self):
+        self.options = ["--subtree", "work/node_modules", "--once"]
+        self.invoke(self.a)
+        head = self.api.head("shots")
+        (self.a / ".bin").mkdir()
+        (self.a / ".bin/cli").write_text("package executable\n")
+        self.assertIn(b"incomplete node_modules", self.invoke(self.a, status=1))
+        self.assertEqual(self.api.head("shots"), head)
+        self.assertEqual((self.a / ".bin/cli").read_text(), "package executable\n")
+
+    def test_physical_dependency_root_blocks_hidden_entries(self):
+        selected = self.root / "node_modules"
+        self.invoke(selected)
+        head = self.api.head("shots")
+        (selected / ".pnpm").mkdir()
+        self.assertIn(b"incomplete node_modules", self.invoke(selected, status=1))
+        self.assertEqual(self.api.head("shots"), head)
+        self.assertTrue((selected / ".pnpm").is_dir())
+
     def test_deny_credential_aliases_and_symlink_traversal(self):
         self.invoke(self.a)
         token = Path(self.env["ASTRA_TOKEN_FILE"])

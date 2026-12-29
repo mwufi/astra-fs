@@ -79,6 +79,20 @@ def ignored(part):
     )
 
 
+def dependency_tree(path):
+    return any(part.casefold() == "node_modules" for part in path.split("/"))
+
+
+def excluded_dependency_path(path, *, root=False):
+    inside = root
+    for part in path.split("/"):
+        if ignored(part):
+            return inside
+        if part.casefold() == "node_modules":
+            inside = True
+    return False
+
+
 def checked(path):
     astra.relative(path)
     parts = path.split("/")
@@ -411,6 +425,7 @@ class Folder:
         self.work = work
         self.ledger = ledger
         self.binding = binding
+        self.dependency_root = dependency_tree(str(work)) or dependency_tree(binding["subtree"])
         self.allow_import = allow_import
         self.guard_open_files = guard_open_files
         if guard_open_files:
@@ -509,6 +524,10 @@ class Folder:
         def visit(fd, prefix):
             for name in os.listdir(fd):
                 if ignored(name):
+                    require(
+                        not excluded_dependency_path(prefix + name, root=self.dependency_root),
+                        "incomplete node_modules: excluded paths require a reviewed folder copy",
+                    )
                     protected.update(ancestors(prefix + name))
                     continue
                 path = checked(prefix + name)
@@ -920,7 +939,7 @@ class Folder:
         return bool(copy)
 
 
-def remote_files(tree, subtree):
+def remote_files(tree, subtree, *, dependency_root=False):
     files, protected, missing = {}, set(), set()
     if subtree:
         missing = {subtree, *ancestors(subtree)}
@@ -933,6 +952,12 @@ def remote_files(tree, subtree):
             continue
         path = name[len(subtree) + 1 :] if subtree else name
         if any(map(ignored, path.split("/"))):
+            require(
+                not excluded_dependency_path(
+                    path, root=dependency_root or dependency_tree(subtree)
+                ),
+                "incomplete node_modules: excluded paths require a reviewed folder copy",
+            )
             protected.update(ancestors(path))
             continue
         checked(path)
@@ -1272,7 +1297,10 @@ class Sync:
                 self.prove_ancestor(receipt, self.pin)
                 published = remote
                 if receipt != self.pin:
-                    published = remote_files(self.api.tree(receipt), self.args.subtree)[0]
+                    published = remote_files(
+                        self.api.tree(receipt), self.args.subtree,
+                        dependency_root=self.folder.dependency_root,
+                    )[0]
                 if historical:
                     self.verify_upload(receipt, request, published.get(path))
             with self.ledger.db:
@@ -1340,7 +1368,9 @@ class Sync:
         # All writes form one conditional chain. One pinned tree is enough to
         # learn every new content_id, even if a peer has since moved the branch.
         self.tree = self.api.tree(self.pin)
-        published = remote_files(self.tree, self.args.subtree)[0]
+        published = remote_files(
+            self.tree, self.args.subtree, dependency_root=self.folder.dependency_root
+        )[0]
         with self.ledger.db:
             for path in paths:
                 self.remember(path, local[path], published[path])
@@ -1454,7 +1484,9 @@ class Sync:
             # are allowed on this path, so no second head check is needed.
             return None
         self.pin = self.tree["commit"]
-        remote, guarded_remote, missing = remote_files(self.tree, subtree)
+        remote, guarded_remote, missing = remote_files(
+            self.tree, subtree, dependency_root=self.folder.dependency_root
+        )
         self.history_children.clear()
         advance_head = self.check_history()
         self.folder.recover()
