@@ -670,12 +670,13 @@ class Plan:
 
 
 class Sync:
-    def __init__(self, args, folder, *, before_apply=None):
+    def __init__(self, args, folder, *, before_apply=None, batch_small=False):
         self.args = args
         self.folder = folder
         self.ledger = folder.ledger
         self.tree = None
         self.before_apply = before_apply
+        self.batch_small = batch_small
 
     def remote(self, path):
         return astra.relative(self.args.subtree + "/" + path if self.args.subtree else path)
@@ -776,7 +777,7 @@ class Sync:
                 self.remember(path, local[path], published[path])
                 self.ledger.put("U" + path, None)
 
-    def fetch(self, path, local, remote, plan):
+    def fetch(self, path, local, remote, plan, *, batch=None):
         def download(stream):
             if path in plan.reuse:
                 source = plan.reuse[path]
@@ -796,7 +797,12 @@ class Sync:
                     self.args.max_file_bytes is None or size <= self.args.max_file_bytes,
                     "download exceeds sync limit",
                 )
-                self.api.read(self.pin, self.remote(path), stream, size)
+                name = self.remote(path)
+                data = batch.pop(name, None) if batch else None
+                if data is None:
+                    self.api.read(self.pin, name, stream, size)
+                else:
+                    require(stream.write(data) == len(data), "short local write")
 
         copy = None
         if path in plan.conflicts:
@@ -840,10 +846,17 @@ class Sync:
             plan.deletes_here = len(plan.remove_here) + len(empty_here)
             plan.deletes_there = len(plan.remove_there) + len(empty_there)
             self.before_apply(self.pin, plan, remote, missing)
+        pulls = sorted(plan.pull)
+        batch = {}
         if self.ledger.get("binding") is None:
             require(
                 self.folder.allow_import or not local, "review files before using --import-existing"
             )
+            # Verify before binding or installing anything. No batch survives
+            # a retry, and subsequent syncs use the ordinary reconciliation path.
+            if self.batch_small and not local and grant.get("batch_small") is True:
+                candidates = ((self.remote(p), remote[p]["size"], remote[p]["id"]) for p in pulls)
+                batch = self.api.read_small(self.pin, candidates)
             with self.ledger.db:
                 self.ledger.put("binding", self.folder.binding)
 
@@ -856,8 +869,8 @@ class Sync:
 
         for path in sorted(make_here):
             local[path] = self.folder.mkdir(path)
-        for path in sorted(plan.pull):
-            self.fetch(path, local, remote, plan)
+        for path in pulls:
+            self.fetch(path, local, remote, plan, batch=batch)
 
         # A metadata move is conditional on the same tree as our comparison.
         # Create all missing parents explicitly and delete empty folders last.

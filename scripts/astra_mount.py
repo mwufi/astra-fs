@@ -12,7 +12,6 @@ import contextlib
 import ctypes
 import errno
 import fcntl
-import hashlib
 import itertools
 import json
 import os
@@ -85,58 +84,13 @@ class PreloadGateway(astra.Gateway):
         pin = astra.commit(fs.pin)
         if isinstance(fs.pages, PreloadedPages):
             return
-        paths, total = [], 0
-        # Take a sorted prefix. Count escaped JSON path bytes and separators
-        # incrementally to avoid encoding the growing array for each file.
-        length = len(astra.encode({"commit": pin, "paths": []}))
-        for path in sorted(fs.entries):
-            entry = fs.entries[path]
-            if entry["kind"] != "file" or not 0 < entry["size"] <= 16 << 10:
-                continue
-            length += len(astra.encode(path)) + (1 if paths else 0)
-            if len(paths) >= 2048 or length > 256 << 10 or total + entry["size"] > 1 << 20:
-                break
-            paths.append(path)
-            total += entry["size"]
-        if not paths:
-            return
-
-        request = astra.encode({"commit": pin, "paths": paths})
-        refusal = astra.encode({"error": "unsupported_small_layout"})
-        response, body = self.request(
-            "POST", "small", body=request, limit=total, error_limits={422: len(refusal)},
-            headers={"Content-Type": "application/json", "X-Astra-Report-Layout": "1"},
+        candidates = (
+            (path, fs.entries[path]["size"], fs.entries[path].get("content_id"))
+            for path in sorted(fs.entries) if fs.entries[path]["kind"] == "file"
         )
-        if response.status == 422:
-            # Only a preflight refusal for this exact selection permits lazy reads.
-            astra.require(
-                response.getheader("Content-Type") == "application/json" and body == refusal
-                and response.getheader("X-Astra-Commit") == pin
-                and response.getheader("X-Astra-SHA256") is None
-                and response.getheader("X-Astra-Request-SHA256") == hashlib.sha256(request).hexdigest(),
-                "invalid small-file layout refusal",
-            )
-            return
-        astra.require(
-            response.status == 200 and response.getheader("Content-Type") == "application/octet-stream"
-            and response.getheader("X-Astra-Commit") == pin and isinstance(body, bytes) and len(body) == total
-            and response.getheader("X-Astra-SHA256") == hashlib.sha256(body).hexdigest(),
-            "invalid small-file response",
-        )
-        # The tree omits locators. Reconstruct the single-chunk content_id
-        # for every file before exposing any of the batch to readers.
-        verified = {}
-        offset = 0
-        for path in paths:
-            entry = fs.entries[path]
-            size = entry["size"]
-            data = body[offset:offset + size]
-            digest = hashlib.sha256(b"astra-content-v1\0" + hashlib.sha256(data).digest()
-                                    + size.to_bytes(8, "big")).hexdigest()
-            astra.require(digest == entry["content_id"], "small-file content mismatch")
-            verified[path] = data
-            offset += size
-        fs.pages = PreloadedPages(fs.pages, pin, MappingProxyType(verified), total)
+        files = self.read_small(pin, candidates)
+        if files:
+            fs.pages = PreloadedPages(fs.pages, pin, MappingProxyType(files), sum(map(len, files.values())))
 
 
 @dataclass

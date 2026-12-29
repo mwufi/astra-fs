@@ -289,6 +289,60 @@ class Gateway:
         response, _ = retry(lambda: self.request("HEAD", name, limit=(1 << 63) - 1), self.read_attempts)
         return int(response.getheader("Content-Length")), etag(response, pin)
 
+    def read_small(self, pin, candidates):
+        """Verify one bounded batch of (path, size, content_id) tuples in caller order."""
+        pin = commit(pin)
+        selected, total = {}, 0
+        # Count escaped paths incrementally to avoid re-encoding the growing array.
+        length = len(encode({"commit": pin, "paths": []}))
+        for path, size, content_id in candidates:
+            if not 0 < size <= 16 << 10:
+                continue
+            length += len(encode(path)) + (1 if selected else 0)
+            if len(selected) >= 2048 or length > 256 << 10 or total + size > 1 << 20:
+                break
+            require(path not in selected, "duplicate small-file path")
+            selected[relative(path)] = (size, content_id)
+            total += size
+        if not selected:
+            return {}
+
+        request = encode({"commit": pin, "paths": list(selected)})
+        refusal = encode({"error": "unsupported_small_layout"})
+        response, body = self.request(
+            "POST", "small", body=request, limit=total, timeout=self.read_timeout,
+            error_limits={422: len(refusal)},
+            headers={"Content-Type": "application/json", "X-Astra-Report-Layout": "1"},
+        )
+        if response.status == 422:
+            # Only a preflight refusal for this exact selection permits lazy reads.
+            require(
+                response.getheader("Content-Type") == "application/json" and body == refusal
+                and response.getheader("X-Astra-Commit") == pin
+                and response.getheader("X-Astra-SHA256") is None
+                and response.getheader("X-Astra-Request-SHA256") == hashlib.sha256(request).hexdigest(),
+                "invalid small-file layout refusal",
+            )
+            return {}
+        require(
+            response.status == 200 and response.getheader("Content-Type") == "application/octet-stream"
+            and response.getheader("X-Astra-Commit") == pin and isinstance(body, bytes) and len(body) == total
+            and response.getheader("X-Astra-SHA256") == hashlib.sha256(body).hexdigest(),
+            "invalid small-file response",
+        )
+        # The tree omits locators. Reconstruct the single-chunk content_id
+        # for every file before exposing any of the batch to readers.
+        verified = {}
+        offset = 0
+        for path, (size, content_id) in selected.items():
+            data = body[offset:offset + size]
+            digest = hashlib.sha256(b"astra-content-v1\0" + hashlib.sha256(data).digest()
+                                    + size.to_bytes(8, "big")).hexdigest()
+            require(digest == content_id, "small-file content mismatch")
+            verified[path] = data
+            offset += size
+        return verified
+
     def read(self, pin, path, stream, size, start=0, length=None, tag=None):
         name = resource(pin, path)
         stop = size if length is None else start + length
