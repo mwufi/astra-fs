@@ -1,0 +1,428 @@
+{
+  "arms": {
+    "release": "3c91fccc4de5ca954febebf3d761caf1af77cb7f",
+    "candidate": "1e1bc31d8b856c8efa47a650be6a04c4f354b2d4"
+  },
+  "runs": [
+    {
+      "release": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 64,
+          "pack_bytes": 8388608,
+          "total_ms": 5961.86,
+          "median_ms": 43.481,
+          "p95_ms": 96.756,
+          "max_ms": 97.542
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 1.033,
+          "median_ms": 0.008,
+          "p95_ms": 0.011,
+          "max_ms": 0.025
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 285.686,
+          "median_ms": 98.568,
+          "p95_ms": 98.579,
+          "max_ms": 98.579
+        },
+        "drive_received": 8781824
+      },
+      "candidate": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 18,
+          "pack_bytes": 8388608,
+          "total_ms": 1785.441,
+          "median_ms": 0.357,
+          "p95_ms": 98.277,
+          "max_ms": 100.96
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.602,
+          "median_ms": 0.005,
+          "p95_ms": 0.007,
+          "max_ms": 0.016
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 290.002,
+          "median_ms": 96.634,
+          "p95_ms": 97.345,
+          "max_ms": 97.345
+        },
+        "drive_received": 8781824
+      }
+    },
+    {
+      "candidate": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 18,
+          "pack_bytes": 8388608,
+          "total_ms": 1764.585,
+          "median_ms": 0.338,
+          "p95_ms": 97.292,
+          "max_ms": 100.162
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.628,
+          "median_ms": 0.005,
+          "p95_ms": 0.006,
+          "max_ms": 0.011
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 278.827,
+          "median_ms": 92.892,
+          "p95_ms": 93.101,
+          "max_ms": 93.101
+        },
+        "drive_received": 8781824
+      },
+      "release": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 64,
+          "pack_bytes": 8388608,
+          "total_ms": 5946.876,
+          "median_ms": 41.954,
+          "p95_ms": 96.353,
+          "max_ms": 98.647
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.587,
+          "median_ms": 0.005,
+          "p95_ms": 0.005,
+          "max_ms": 0.007
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 271.64,
+          "median_ms": 90.12,
+          "p95_ms": 92.135,
+          "max_ms": 92.135
+        },
+        "drive_received": 8781824
+      }
+    },
+    {
+      "release": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 64,
+          "pack_bytes": 8388608,
+          "total_ms": 5787.099,
+          "median_ms": 41.403,
+          "p95_ms": 93.639,
+          "max_ms": 95.936
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.605,
+          "median_ms": 0.005,
+          "p95_ms": 0.006,
+          "max_ms": 0.011
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 266.696,
+          "median_ms": 90.657,
+          "p95_ms": 92.667,
+          "max_ms": 92.667
+        },
+        "drive_received": 8781824
+      },
+      "candidate": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 18,
+          "pack_bytes": 8388608,
+          "total_ms": 1672.496,
+          "median_ms": 0.301,
+          "p95_ms": 93.768,
+          "max_ms": 97.751
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.581,
+          "median_ms": 0.004,
+          "p95_ms": 0.006,
+          "max_ms": 0.008
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 280.42,
+          "median_ms": 92.622,
+          "p95_ms": 95.195,
+          "max_ms": 95.195
+        },
+        "drive_received": 8781824
+      }
+    },
+    {
+      "candidate": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 18,
+          "pack_bytes": 8388608,
+          "total_ms": 1666.201,
+          "median_ms": 0.261,
+          "p95_ms": 93.401,
+          "max_ms": 97.594
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.809,
+          "median_ms": 0.005,
+          "p95_ms": 0.009,
+          "max_ms": 0.078
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 279.922,
+          "median_ms": 93.23,
+          "p95_ms": 93.767,
+          "max_ms": 93.767
+        },
+        "drive_received": 8781824
+      },
+      "release": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 64,
+          "pack_bytes": 8388608,
+          "total_ms": 5866.919,
+          "median_ms": 42.176,
+          "p95_ms": 93.831,
+          "max_ms": 97.145
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.677,
+          "median_ms": 0.005,
+          "p95_ms": 0.009,
+          "max_ms": 0.014
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 281.741,
+          "median_ms": 92.699,
+          "p95_ms": 96.716,
+          "max_ms": 96.716
+        },
+        "drive_received": 8781824
+      }
+    },
+    {
+      "release": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 64,
+          "pack_bytes": 8388608,
+          "total_ms": 5881.92,
+          "median_ms": 41.497,
+          "p95_ms": 95.185,
+          "max_ms": 97.92
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.631,
+          "median_ms": 0.005,
+          "p95_ms": 0.006,
+          "max_ms": 0.008
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 277.785,
+          "median_ms": 92.961,
+          "p95_ms": 93.028,
+          "max_ms": 93.028
+        },
+        "drive_received": 8781824
+      },
+      "candidate": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 18,
+          "pack_bytes": 8388608,
+          "total_ms": 1668.858,
+          "median_ms": 0.257,
+          "p95_ms": 93.154,
+          "max_ms": 94.254
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.563,
+          "median_ms": 0.004,
+          "p95_ms": 0.005,
+          "max_ms": 0.007
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 256.298,
+          "median_ms": 85.612,
+          "p95_ms": 88.075,
+          "max_ms": 88.075
+        },
+        "drive_received": 8781824
+      }
+    },
+    {
+      "candidate": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 18,
+          "pack_bytes": 8388608,
+          "total_ms": 1686.981,
+          "median_ms": 0.275,
+          "p95_ms": 93.312,
+          "max_ms": 94.412
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.578,
+          "median_ms": 0.004,
+          "p95_ms": 0.005,
+          "max_ms": 0.007
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 279.514,
+          "median_ms": 93.222,
+          "p95_ms": 93.281,
+          "max_ms": 93.281
+        },
+        "drive_received": 8781824
+      },
+      "release": {
+        "open_pack_bytes": 0,
+        "interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 64,
+          "pack_bytes": 8388608,
+          "total_ms": 5765.417,
+          "median_ms": 41.62,
+          "p95_ms": 93.114,
+          "max_ms": 95.549
+        },
+        "repeat_interleaved": {
+          "application_bytes": 8388608,
+          "reads": 128,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.607,
+          "median_ms": 0.005,
+          "p95_ms": 0.005,
+          "max_ms": 0.008
+        },
+        "stopped_seek": {
+          "application_bytes": 393216,
+          "reads": 3,
+          "pack_gets": 3,
+          "pack_bytes": 393216,
+          "total_ms": 270.828,
+          "median_ms": 92.752,
+          "p95_ms": 92.953,
+          "max_ms": 92.953
+        },
+        "drive_received": 8781824
+      }
+    }
+  ]
+}
