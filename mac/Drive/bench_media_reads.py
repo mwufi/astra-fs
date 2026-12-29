@@ -147,7 +147,24 @@ def drive(fs):
             root.rmdir()
 
 
-def trial(binary, delay, mounted):
+def interleaved_reads(trace, readers, sources):
+    # Alternate 64 KiB reads. A runs straight through while B cuts away to
+    # 6 MiB for one MiB, then resumes at 2 MiB. Replay the exact same edit.
+    step = 64 << 10
+    edit = []
+    for a, b in enumerate((0, 1, 6, 2)):
+        for pos in range(0, MIB, step):
+            edit.append((readers[0], sources[0], a * MIB + pos, step))
+            edit.append((readers[1], sources[1], b * MIB + pos, step))
+
+    # Stop on the third cold page, just as a new MiB window begins.
+    page = 128 << 10
+    seek = [(readers[0], sources[0], 5 * MIB - i * page, page) for i in (2, 1, 0)]
+    return dict(interleaved=trace.measure(edit), repeat_interleaved=trace.measure(edit),
+                stopped_seek=trace.measure(seek))
+
+
+def trial(binary, delay, mounted, interleaved=False):
     sources = [hashlib.shake_256(name.encode()).digest(8 * MIB) for name in FILES]
     with tempfile.TemporaryDirectory(prefix="astra-editor-", dir="/private/tmp") as temp, \
             synthetic(binary, Path(temp), sources, delay) as (fs, trace), contextlib.ExitStack() as stack:
@@ -156,15 +173,18 @@ def trial(binary, delay, mounted):
             return lambda start, count: fs.read(ino, start, count)
 
         readers = stack.enter_context(drive(fs)) if mounted else list(map(direct, FILES))
-        jumps = [(readers[i % 4], sources[i % 4], (4 + i // 4) * MIB + 8192, 4096)
-                 for i in range(16)]
         result = dict(open_pack_bytes=sum(e[2] for e in trace.events))
-        result["cold_jumps"] = trace.measure(jumps)
-        result["repeat_jumps"] = trace.measure(jumps[::-1])
-        # Separate the scan and the jumps so all contiguous frames start cold.
-        scan = [(readers[1], sources[1], i << 16, 1 << 16) for i in range(64)]
-        result["scan"] = trace.measure(scan)
-        result["repeat_scan"] = trace.measure(scan)
+        if interleaved:
+            result.update(interleaved_reads(trace, readers, sources))
+        else:
+            jumps = [(readers[i % 4], sources[i % 4], (4 + i // 4) * MIB + 8192, 4096)
+                     for i in range(16)]
+            result["cold_jumps"] = trace.measure(jumps)
+            result["repeat_jumps"] = trace.measure(jumps[::-1])
+            # Separate the scan and the jumps so all contiguous frames start cold.
+            scan = [(readers[1], sources[1], i << 16, 1 << 16) for i in range(64)]
+            result["scan"] = trace.measure(scan)
+            result["repeat_scan"] = trace.measure(scan)
         result["drive_received"] = fs.status()["received"]
         return result
 
@@ -174,13 +194,16 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=40)
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--mount", action="store_true")
+    parser.add_argument("--interleaved", action="store_true",
+                        help="run a two-clip edit, replay and stopped seek instead of the default trace")
     args = parser.parse_args()
     if args.mount and sys.platform != "darwin":
         parser.error("--mount requires macOS")
     if not 0 <= args.delay_ms <= 250 or not 1 <= args.trials <= 12:
         parser.error("use 0..250 milliseconds and 1..12 trials")
     binary = Path(os.environ["DRIFT_BIN"]).resolve(strict=True)
-    samples = [trial(binary, args.delay_ms / 1000, args.mount) for _ in range(args.trials)]
+    samples = [trial(binary, args.delay_ms / 1000, args.mount, args.interleaved)
+               for _ in range(args.trials)]
     print(json.dumps(dict(mounted=args.mount, simulated_pack_delay_ms=args.delay_ms, samples=samples),
                      indent=2))
 
