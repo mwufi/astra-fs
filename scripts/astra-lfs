@@ -1,0 +1,201 @@
+#!/usr/bin/env -S python3 -IB
+"""Standalone Git LFS transfers over Blood. One message at a time, no shell."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+OID = re.compile(r"[0-9a-f]{64}")
+MAX_LINE = 65536
+BLOCK = 1 << 20
+ERROR = {"code": 1, "message": "Astra could not verify or transfer this LFS object."}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("invalid transfer")
+
+
+def emit(**fields):
+    print(json.dumps(fields, separators=(",", ":")), flush=True)
+
+
+def progress(oid, total, delta):
+    emit(event="progress", oid=oid, bytesSoFar=total, bytesSinceLast=delta)
+
+
+def fields(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def message():
+    line = sys.stdin.buffer.readline(MAX_LINE + 1)
+    if not line:
+        return {"event": "terminate"}
+    require(len(line) <= MAX_LINE and line.endswith(b"\n"))
+    request = json.loads(line.decode("utf-8"), object_pairs_hook=fields)
+    require(type(request) is dict)
+    return request
+
+
+def object_path(oid):
+    return f"lfs/{oid[:2]}/{oid[2:4]}/{oid}"
+
+
+class Store:
+    def __init__(self):
+        binary = Path(os.environ.get("DRIFT_BIN", Path(__file__).resolve().parents[1] / "drift"))
+        require(binary.is_absolute() and binary.is_file() and os.access(binary, os.X_OK))
+        store = os.environ["ASTRA_LFS_STORE"]
+        self.env = {"PATH": os.defpath}
+        self.local = None
+        if store.startswith("s3://"):
+            # Accept only the live, prefix-bound SDK socket from the grant launcher.
+            require(re.fullmatch(r"s3://[a-z0-9][a-z0-9-]{1,61}[a-z0-9](?:/[A-Za-z0-9._-]+)+", store))
+            require(all(p not in (".", "..") for p in store[5:].split("/")))
+            sock = Path(os.environ["ASTRA_R2_SOCKET"])
+            require(sock.is_absolute() and stat.S_ISSOCK(sock.lstat().st_mode))
+            self.env["ASTRA_R2_SOCKET"] = str(sock)
+        else:
+            root = Path(store)
+            require(root.is_absolute() and not root.is_symlink() and root.parent.is_dir())
+            self.local = root.resolve()
+            require(self.local != self.local.parent)
+            store = str(self.local)
+        self.cmd = (str(binary.resolve()), "--store", store)
+
+    def run(self, *args):
+        return subprocess.run(
+            [*self.cmd, *args], stdin=subprocess.DEVNULL, capture_output=True,
+            env=self.env, timeout=3600, check=False,
+        )
+
+    @staticmethod
+    def commit(reply):
+        require(reply.returncode == 0)
+        pin = reply.stdout.decode("ascii").strip()
+        require(OID.fullmatch(pin))
+        return pin
+
+    def head(self, initialize=False):
+        reply = self.run("head", "main")
+        if initialize and self.local and reply.returncode != 0:
+            self.local.mkdir(mode=0o700, exist_ok=True)
+            if not any(self.local.iterdir()):
+                with tempfile.TemporaryDirectory() as empty:
+                    # push without a base uses conditional creation. A competitor
+                    # may have initialized first. In either case re-read main.
+                    self.run("push", str(Path(empty).resolve()))
+            reply = self.run("head", "main")
+        return self.commit(reply)
+
+    def read(self, pin, oid, size, destination=None):
+        # An extra byte distinguishes a size mismatch from a valid short object.
+        args = [*self.cmd, "cat", pin, object_path(oid), "--length", str(size + 1)]
+        digest, used = hashlib.sha256(), 0
+        with subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=self.env,
+        ) as proc:
+            try:
+                while data := proc.stdout.read(BLOCK):
+                    used += len(data)
+                    require(used <= size)
+                    digest.update(data)
+                    if destination is not None:
+                        destination.write(data)
+                        progress(oid, used, len(data))
+                require(proc.wait(timeout=30) == 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        require(used == size and digest.hexdigest() == oid)
+
+    def upload(self, req):
+        oid, size = req["oid"], req["size"]
+        source = Path(req["path"])
+        require(source.is_absolute())
+        source = source.parent.resolve(strict=True) / source.name
+        info = source.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_size == size)
+        pin = self.head(initialize=True)
+        for _ in range(4):
+            reply = self.run("lfs-put", oid, str(source), "--base", pin)
+            if reply.returncode == 0:
+                self.commit(reply)
+                return
+            # A reply can be lost after publication. Only accept an independent
+            # read of exactly the requested object, including its Git digest.
+            observed = self.head()
+            exists = self.run("stat", observed, object_path(oid))
+            if exists.returncode == 0:
+                self.read(observed, oid, size)
+                return
+            if reply.returncode != 3 or observed == pin:
+                break
+            pin = observed
+        raise OSError("publication was not confirmed")
+
+    def transfer(self, request, operation):
+        oid, size = request["oid"], request["size"]
+        require(type(size) is int and 0 <= size < 2**63 - 1)
+        require(request["event"] == operation and request.get("action") is None)
+        if operation == "upload":
+            self.upload(request)
+            progress(oid, size, size)
+            emit(event="complete", oid=oid)
+            return
+        pin = self.head()
+        fd, path = tempfile.mkstemp(prefix="astra-lfs-")
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                self.read(pin, oid, size, stream)
+            if not size:
+                progress(oid, 0, 0)
+            # Git LFS takes ownership of the verified file on completion.
+            emit(event="complete", oid=oid, path=path)
+        except BaseException:
+            Path(path).unlink(missing_ok=True)
+            raise
+
+
+def main():
+    os.umask(0o077)
+    try:
+        init = message()
+        operation = init["operation"]
+        require(init["event"] == "init" and operation in ("upload", "download"))
+        remote = os.environ.get("ASTRA_LFS_REMOTE")
+        require(not remote or init.get("remote") == remote)
+        store = Store()
+    except Exception:
+        emit(error={"code": 1, "message": "Check the Astra LFS store, remote and Blood executable."})
+        return 1
+    emit()
+    while True:
+        try:
+            req = message()
+            if req.get("event") == "terminate":
+                return 0
+            oid = req.get("oid")
+            require(type(oid) is str and OID.fullmatch(oid))
+        except Exception:
+            emit(event="complete", oid="", error=ERROR)
+            return 1
+        try:
+            store.transfer(req, operation)
+        except Exception:
+            emit(event="complete", oid=oid, error=ERROR)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
