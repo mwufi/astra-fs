@@ -22,7 +22,7 @@ from scripts import astra, astra_auth, astra_gateway, astra_sync
 
 
 class SyncTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, batch_small=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -38,6 +38,8 @@ class SyncTest(unittest.TestCase):
                     astra_auth.main([*cmd, "--auth-file", auth, "--output-dir", str(tokens)]), 0
                 )
         backend = ["--bin", os.environ["DRIFT_BIN"]] if os.getenv("DRIFT_BIN") else ["--reference"]
+        if batch_small:
+            backend.append("--batch-small")
         opts = astra_gateway.options(
             backend
             + [

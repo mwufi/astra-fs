@@ -36,12 +36,12 @@ def eventually(check):
 
 
 class Mount(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, batch_small=False):
         # Share the isolated gateway fixture and use the ordinary-files client
         # as the independent peer. Its worker can only edit shots/work.
         self.lab = peer.SyncTest()
         self.addCleanup(self.lab.doCleanups)
-        self.lab.setUp()
+        self.lab.setUp(batch_small=batch_small)
         self.root = self.lab.root.resolve()
         self.env = self.lab.env
 

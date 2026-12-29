@@ -3,12 +3,15 @@
 DRIFT_BIN="$PWD/drift" python3 -IB tests/bench_linux_git.py --trials 3 [--profile]
 Add --modes snapshot preload to compare the same pin with and without warmup.
 First rows include mount_ms (launch to ready) and first_total_ms (mount + status).
-The existing ms and traffic counters cover only Git status. Index setup and
-profile markers are outside both timings.
+mount_* traffic ends at readiness. Unprefixed counters cover only Git status.
+requests counts payload requests, including each small-file batch once. With
+--profile, http_requests includes metadata too. Index setup, profile markers
+and final checksum verification are outside both timings.
 """
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import subprocess
@@ -24,6 +27,26 @@ import labs_monorepo as lab
 
 DEFAULT_MODES = ("live", "readonly", "uncached", "snapshot")
 PINNED = ("uncached", "snapshot", "preload")
+COUNTERS = (*lab.COUNTERS, "small_files", "small_batches")
+
+
+def traffic(before, after):
+    counts = {k: after.get(k, 0) - before.get(k, 0) for k in COUNTERS}
+    counts["requests"] = counts["ranges"] + counts["whole_files"] + counts["small_batches"]
+    return counts
+
+
+def http_profile(sample, counts):
+    calls = sample["calls"]
+    lab.check(calls.pop("http_files", 0) == counts["requests"], "HTTP count mismatch")
+    return dict(http_requests=calls.pop("http_requests", 0),
+                http_ms=round(calls.pop("http_ns", 0) / 1e6, 2))
+
+
+def verify(work, files):
+    for path, data in files.items():
+        actual = hashlib.sha256((work / path).read_bytes()).digest()
+        lab.check(actual == hashlib.sha256(data).digest(), f"checksum mismatch: {path}")
 
 
 def daemon(mode, output, trace, args):
@@ -51,7 +74,9 @@ def daemon(mode, output, trace, args):
         return wrap(self, name, func, *rest, **kwargs)
 
     def timed(self, method, target, **kwargs):
-        if not target.startswith("file?"):
+        calls["http_requests"] += 1
+        if not ((method == "GET" and target.startswith("file?")) or
+                (method == "POST" and target == "small")):
             return request(self, method, target, **kwargs)
         calls["http_files"] += 1
         start = time.perf_counter_ns()
@@ -110,17 +135,26 @@ def instrumented(gateway, mode, output, trace, pin):
         yield point, mount_ns
 
 
-def profile(gateway, env, meta, mode, trace, pin):
+def profile(gateway, env, meta, mode, trace, pin, files):
     output = gateway.root / (mode + ".jsonl")
+    before_mount = gateway.lab.meter()
     with instrumented(gateway, mode, output, trace, pin) as (point, mount_ns):
+        startup = traffic(before_mount, gateway.lab.meter())
+        if mode == "preload":
+            lab.check(startup["small_batches"] == 1 and startup["small_files"] == len(files)
+                      and startup["file_bytes"] == sum(map(len, files.values()))
+                      and startup["requests"] == 1, "incomplete startup preload")
         work = point / "work"
-        lab.git(env, work, "read-tree", "HEAD", meta=meta)
 
         def marker():
             lab.run(env, sys.executable, "-IB", "-c", "import os,sys;os.statvfs(sys.argv[1])", point)
             return json.loads(output.read_text().splitlines()[-1])
 
+        if trace:
+            startup.update(http_profile(marker(), startup))
+        lab.git(env, work, "read-tree", "HEAD", meta=meta)
         previous = marker()
+        rows = []
         for step in ("first", "repeat", "repeat2"):
             before = gateway.lab.meter()
             start = time.perf_counter_ns()
@@ -129,28 +163,33 @@ def profile(gateway, env, meta, mode, trace, pin):
             lab.check(status == "", f"unexpected status {status!r}")
             current = marker()
             after = gateway.lab.meter()
-            traffic = {k: after.get(k, 0) - before.get(k, 0) for k in lab.COUNTERS}
+            counts = traffic(before, after)
             row = dict(mode=mode, step=step, ms=round(elapsed / 1e6, 2),
-                       daemon_cpu_ms=round((current["cpu"] - previous["cpu"]) / 1e6, 2), **traffic)
+                       daemon_cpu_ms=round((current["cpu"] - previous["cpu"]) / 1e6, 2), **counts)
             if step == "first":
+                row.update({"mount_" + k: v for k, v in startup.items()})
                 row.update(mount_ms=round(mount_ns / 1e6, 2),
                            first_total_ms=round((mount_ns + elapsed) / 1e6, 2))
             if trace:
-                calls = current["calls"]
-                lab.check(calls.pop("http_files", 0) == traffic["ranges"], "HTTP count mismatch")
-                row.update(http_ms=round(calls.pop("http_ns", 0) / 1e6, 2), callbacks=calls,
+                row.update(http_profile(current, counts), callbacks=current["calls"],
                            opcodes=current["opcodes"])
-            yield row
+            rows.append(row)
             previous = current
+        verify(work, files)
+        yield from rows
 
 
 def trial(modes, trace):
-    with lab.sandbox() as gateway:
+    with contextlib.ExitStack() as stack:
+        gateway = lab.Mount()
+        stack.callback(gateway.doCleanups)
+        gateway.setUp(batch_small="preload" in modes)
         root = gateway.root
         env = lab.environment(root)
         source, meta = root / "source", root / "seed.git"
         work = source / "work"
-        for name, data in lab.fixture().items():
+        files = lab.fixture()
+        for name, data in files.items():
             path = work / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
@@ -161,7 +200,7 @@ def trial(modes, trace):
         pin = gateway.lab.api.head("shots")
         for mode in modes:
             (meta / "index").unlink()
-            yield from profile(gateway, env, meta, mode, trace, pin)
+            yield from profile(gateway, env, meta, mode, trace, pin, files)
 
 
 if __name__ == "__main__":

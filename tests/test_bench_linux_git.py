@@ -1,8 +1,9 @@
-"""Exercise the Git benchmark controller without a gateway, FUSE or a mount."""
+"""Exercise the Git benchmark controller without FUSE or a mount."""
 
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -17,26 +18,45 @@ class Controller(unittest.TestCase):
     def test_modes_share_one_pin_and_keep_status_timings_separate(self):
         for trace in (False, True):
             with self.subTest(trace=trace):
-                self.check_modes(trace)
+                self.check_modes(trace, (*bench.DEFAULT_MODES, "preload"))
+                self.check_modes(trace, ("preload", "snapshot"))
+                self.check_modes(trace, bench.DEFAULT_MODES)
 
-    def check_modes(self, trace):
+    def check_modes(self, trace, modes):
         self.assertEqual(bench.DEFAULT_MODES, ("live", "readonly", "uncached", "snapshot"))
-        modes = (*bench.DEFAULT_MODES, "preload")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         gateway = bench.lab.Mount()
         gateway.root, gateway.env, gateway.lab = Path(tmp.name), {}, Mock()
         pin = "a" * 64
         gateway.lab.api.head.return_value = pin
-        gateway.lab.meter.return_value = {}
+        meter = bench.Counter(file_bytes=21, ranges=4, small_batches=3, small_files=7)
+        gateway.lab.meter.side_effect = lambda: dict(meter)
+        files = {"note": b"test"}
+
+        def sample(count=0, requests=0):
+            calls = {"getattr": 2, "http_files": count, "http_requests": requests,
+                     "http_ns": count * 2000000}
+            output.write_text(json.dumps(dict(cpu=0, calls=calls, opcodes={})))
+
+        output = None
+        mode = None
 
         def git(env, work, *args, meta):
             if args[0] in ("commit", "read-tree"):
                 meta.mkdir(exist_ok=True)
                 (meta / "index").touch()
+            if args[0] == "read-tree":
+                meter.update(file_bytes=11, ranges=1)
+                sample(1, 1)
+            if args[0] == "status":
+                count = int(mode != "preload")
+                meter.update(file_bytes=count * 4, ranges=count)
+                sample(count, count)
             return ""
 
         def launch(command, **kwargs):
+            nonlocal mode, output
             mode, output = command[4:6]
             self.assertEqual("--read-only" in command, mode != "live")
             self.assertEqual("--preload-small" in command, mode == "preload")
@@ -44,7 +64,9 @@ class Controller(unittest.TestCase):
                 self.assertEqual(command[command.index("--pin") + 1], pin)
             else:
                 self.assertNotIn("--pin", command)
-            output.write_text(json.dumps(dict(cpu=0, calls={"getattr": 2}, opcodes={})))
+            count = int(mode == "preload")
+            meter.update(file_bytes=4 * count, small_batches=count, small_files=count)
+            sample(count, 2 + count)
             ready = dict(writable=mode == "live", commit=pin, branch=None)
             proc = Mock(stdout=io.BytesIO(json.dumps(ready).encode()), returncode=0)
             proc.communicate.return_value = (b"", b"")
@@ -55,8 +77,10 @@ class Controller(unittest.TestCase):
         clock = [(i * 1000 + ms) * 1_000_000 for i, mode in enumerate(modes)
                  for ms in (0, 125 if mode == "preload" else 25, 500, 510, 600, 603, 700, 702)]
         with (
-            patch.object(bench.lab, "sandbox", return_value=contextlib.nullcontext(gateway)),
-            patch.object(bench.lab, "fixture", return_value={"note": b"test"}),
+            patch.object(bench.lab, "Mount", return_value=gateway),
+            patch.object(gateway, "setUp") as setup,
+            patch.object(bench, "verify") as verify,
+            patch.object(bench.lab, "fixture", return_value=files),
             patch.object(bench.lab, "git", git),
             patch.object(bench.lab, "drift"),
             patch.object(bench.lab, "run"),
@@ -66,18 +90,82 @@ class Controller(unittest.TestCase):
             patch.object(bench.time, "perf_counter_ns", side_effect=clock),
         ):
             rows = list(bench.trial(modes, trace))
+        setup.assert_called_once_with(batch_small="preload" in modes)
+        self.assertEqual(verify.call_count, len(modes))
         gateway.lab.api.head.assert_called_once_with("shots")
-        fields = {"mode", "step", "ms", "daemon_cpu_ms", *bench.lab.COUNTERS}
+        counters = {"requests", *bench.COUNTERS}
         if trace:
-            fields.update(("http_ms", "callbacks", "opcodes"))
+            counters.update(("http_ms", "http_requests"))
+        fields = {"mode", "step", "ms", "daemon_cpu_ms", *counters}
+        if trace:
+            fields.update(("callbacks", "opcodes"))
         for mode in modes:
             first, repeat, again = [row for row in rows if row["mode"] == mode]
             mount_ms = 125 if mode == "preload" else 25
             self.assertEqual((first["mount_ms"], first["first_total_ms"]), (mount_ms, mount_ms + 10))
             self.assertEqual([row["ms"] for row in (first, repeat, again)], [10, 3, 2])
-            self.assertEqual(set(first), fields | {"mount_ms", "first_total_ms"})
+            self.assertEqual(set(first), fields | {"mount_ms", "first_total_ms"} |
+                             {"mount_" + key for key in counters})
+            preload = int(mode == "preload")
+            self.assertEqual(first["mount_file_bytes"], 4 * preload)
+            self.assertEqual(first["mount_ranges"], 0)
+            for key in ("requests", "small_batches", "small_files"):
+                self.assertEqual(first["mount_" + key], preload)
+            for row in (first, repeat, again):
+                self.assertEqual((row["requests"], row["ranges"], row["file_bytes"]),
+                                 (1 - preload, 1 - preload, 4 * (1 - preload)))
+                self.assertEqual((row["small_batches"], row["small_files"]), (0, 0))
+                if trace:
+                    self.assertEqual((first["mount_http_requests"], first["mount_http_ms"]),
+                                     (2 + preload, 2 * preload))
+                    self.assertEqual(row["callbacks"], {"getattr": 2})
+                    self.assertEqual(row["http_ms"], 2 * (1 - preload))
             for row in (repeat, again):
                 self.assertEqual(set(row), fields)
+
+    @unittest.skipUnless(os.getenv("DRIFT_BIN"), "requires native DRIFT_BIN")
+    def test_real_preload_traffic_without_mount(self):
+        gateway = bench.lab.Mount()
+        self.addCleanup(gateway.doCleanups)
+        gateway.setUp(batch_small=True)
+        root, files = gateway.root, bench.lab.fixture()
+        source = root / "source"
+        for name, data in files.items():
+            path = source / "work" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        pin = bench.lab.drift(bench.lab.environment(root), root, "push", source,
+                              "-b", "shots", "--base", gateway.lab.main).strip()
+        live = bench.lab.live
+        for mode, cls in [("snapshot", live.astra.Gateway), ("preload", live.PreloadGateway)]:
+            before = gateway.lab.meter()
+            with contextlib.closing(cls(gateway.env["ASTRA_URL"], root / "tokens/viewer.token")) as api:
+                with contextlib.closing(live.FileSystem(api, pin, root / mode, writable=False)) as fs:
+                    if mode == "preload":
+                        api.preload(fs)
+                    ready = gateway.lab.meter()
+                    startup = bench.traffic(before, ready)
+                    for name, data in files.items():
+                        self.assertEqual(fs.read(fs.paths["work/" + name], 0, live.PAGE), data)
+                    scan = bench.traffic(ready, gateway.lab.meter())
+            self.assertEqual(startup["small_batches"], int(mode == "preload"))
+            self.assertEqual(startup["small_files"], len(files) if mode == "preload" else 0)
+            self.assertEqual(startup["file_bytes"] + scan["file_bytes"], sum(map(len, files.values())))
+            self.assertEqual((startup["requests"], scan["requests"]),
+                             (1, 0) if mode == "preload" else (0, len(files)))
+
+    def test_http_profile_rejects_missing_batch(self):
+        sample = {"calls": {"http_requests": 2}}
+        with self.assertRaisesRegex(AssertionError, "HTTP count mismatch"):
+            bench.http_profile(sample, bench.traffic({}, {"small_batches": 1}))
+
+    def test_checksum_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "note").write_bytes(b"same")
+            bench.verify(root, {"note": b"same"})
+            with self.assertRaisesRegex(AssertionError, "checksum mismatch"):
+                bench.verify(root, {"note": b"size"})
 
     def test_preload_rejects_branch_before_launch(self):
         with self.assertRaises(bench.lab.live.astra.Error):
