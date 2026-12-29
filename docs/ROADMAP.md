@@ -8,7 +8,7 @@ The [design review](RESEARCH.md) separates reproducible workspaces, agent execut
 
 The Mac app can keep an ordinary APFS working folder and publish changes in the background. An editor reads and saves local files at local filesystem speed. The separate Finder drive serves on-demand ranges when keeping the whole original locally would be wasteful. A local save and peer-visible publication are separate events; check a fresh peer before removing the source. The [paired Mac measurements](benchmarks/working-folder.md) and [2 GiB sparse seek matrix](benchmarks/working-seeks.md) report those paths separately.
 
-The default working-folder limit defers incoming files above 32 MiB without creating placeholders. The folder excludes dot paths and protected names, and visible links can block sync. It does not give Git metadata, pnpm trees, Keynote bundles or a video editor's live project database a complete project-wide atomic handoff. One selected folder syncs at a time and no automatic eviction is enabled. The [Finder guide](FINDER.md) explains the available choices.
+The default working-folder limit defers incoming files above 32 MiB without creating placeholders. The folder excludes dot paths and protected names, and visible links can block sync. It does not give Git metadata, pnpm trees, Keynote bundles or a video editor's live project database a complete project-wide atomic handoff. The [linked working-folder plan](LINKED-WORKING-FOLDERS.md) defines the next version's dependency-tree contract. One selected folder syncs at a time and no automatic eviction is enabled. The [Finder guide](FINDER.md) explains the available choices.
 
 | Production task | Measured control or failure | Acceptance target |
 | --- | --- | --- |
