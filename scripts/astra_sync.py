@@ -555,6 +555,22 @@ class Folder:
                 raise astra.Conflict("move metadata changed during sync")
             return digest
 
+    def review_stamp(self, path, row):
+        """Bind offline deletion approval to the exact file or directory."""
+        with self.parent(path) as fd:
+            current = info(fd, path.rpartition("/")[2])
+        if row["sha"] == DIR:
+            if not current or not stat.S_ISDIR(current.st_mode) or identity(current) != row["stamp"]:
+                raise astra.Conflict("folder changed during review")
+            return stamp(current)
+        if not current or stamp(current) != row["stamp"]:
+            raise astra.Conflict("file changed during review")
+        if sys.platform != "darwin":
+            return row["stamp"]
+        # A guarded busy probe changes ctime even if the editor did nothing.
+        # Compare the actual mode and Finder metadata across retries.
+        return [*row["stamp"][:4], stat.S_IMODE(current.st_mode), self.move_metadata(path, row)]
+
     def replicated(self, path, tmp, old, job, *, conflict=None):
         """Check displaced bytes against the baseline or the planned conflict copy."""
         previous = conflict or self.ledger.get("F" + path)
@@ -1258,7 +1274,7 @@ class Sync:
             # Byte reuse among duplicates does not make a deletion harmless.
             carried = {plan.reuse[path] for path in plan.carry}
             plan.deletes_here = sorted((plan.remove_here - carried) | empty_here)
-            plan.delete_stamps = [local[p]["stamp"] for p in plan.deletes_here]
+            plan.delete_rows = {p: local[p] for p in plan.deletes_here}
             plan.deletes_there = sorted(plan.remove_there | empty_there)
             self.before_apply(self.pin, plan, remote, missing)
         pulls = sorted(plan.pull)

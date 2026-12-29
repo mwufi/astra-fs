@@ -110,6 +110,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             raise Paused("stopping")
 
     reviewed = False
+    approved_here = set()
     with sync.directory(None, (root / "state").parts[1:]) as storage:
         wal = sync._local_apfs(storage)
     with sync.workspace(args, identity, pipe_token=True, require_binding=resume, local_wal=wal,
@@ -129,7 +130,8 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 # Confirm the exact scope, pinned branch and list. Equal counts
                 # on a different set of paths do not carry permission forward.
                 here, there = plan.deletes_here, plan.deletes_there
-                selection = [key, commit, limit, here, plan.delete_stamps, there]
+                marks = [folder.review_stamp(p, plan.delete_rows[p]) for p in here]
+                selection = [key, commit, limit, here, marks, there]
                 review = hashlib.sha256(json.dumps(selection).encode()).hexdigest()
                 if config.get("approvedDeletes") != review:
                     def sample(paths):
@@ -140,6 +142,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     state.update(deletesHere=len(here), deletesThere=len(there), reviewKey=review,
                                  sampleHere=sample(here), sampleThere=sample(there), commit=commit)
                     raise Paused("review")
+                approved_here.update(here)
             reviewed = True
             required = sum(remote[p]["size"] for p in plan.pull)
             space = os.fstatvfs(folder.root)
@@ -169,7 +172,10 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     # most three scans. Keep checking access and head each tick.
                     busy = set(result.get("busy", ()))
                     probes = 3 if watched and not busy and quiet(result) else 0
-                    check_deletions = False
+                    # A busy removal may remain pending after other work
+                    # succeeds. Keep checking the original approval until then.
+                    approved_here.intersection_update(busy)
+                    check_deletions = bool(approved_here)
                     send(phase="retrying" if busy else "ready", commit=result["commit"],
                          skipped=len(result["skipped"]) - len(busy),
                          deferredConflicts=len(set(result["deferred_conflicts"]) - busy),

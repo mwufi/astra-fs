@@ -326,6 +326,20 @@ class DeleteReview(unittest.TestCase):
         self.assertEqual(self.lab.read_xattr(folder, key), comment)
 
     @unittest.skipUnless(sys.platform == "darwin", "guarded Mac deletion")
+    def test_busy_probe_alone_does_not_invalidate_approval(self):
+        (self.lab.a / "note.txt").unlink()
+        self.lab.invoke(self.lab.a)
+        old = self.resume("review")
+        with self.note.open("rb") as reader, self.mac.helper(
+            commit=old["commit"], resumeKey=self.key, reviewDeletes=True,
+            approvedDeletes=old["reviewKey"],
+        ) as proc:
+            self.assertEqual(self.mac.wait(proc, "retrying")["busyCount"], 1)
+            reader.close()
+            self.mac.wait(proc)
+        self.assertFalse(self.note.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Mac deletion")
     def test_comment_added_during_busy_delete_needs_review_after_close(self):
         (self.lab.a / "note.txt").unlink()
         self.lab.invoke(self.lab.a)
