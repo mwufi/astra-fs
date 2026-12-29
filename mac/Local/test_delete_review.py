@@ -305,6 +305,45 @@ class DeleteReview(unittest.TestCase):
             self.assertEqual((folder / "edited.txt").read_bytes(), b"peer edit")
             self.assertEqual((folder / "moved").read_bytes(), b"base")
 
+    @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
+    def test_comment_on_original_empty_folder_invalidates_approval(self):
+        peer = self.lab.a / "takes"
+        peer.mkdir()
+        self.lab.invoke(self.lab.a)
+        self.resume("ready")
+        folder = self.mac.folder / "takes"
+        peer.rmdir()
+        self.lab.invoke(self.lab.a)
+        old = self.resume("review")
+        self.assertEqual(old["sampleHere"], ["takes"])
+        original = folder.stat()
+        key, comment = self.tag(folder)
+        self.assertTrue(os.path.samestat(original, folder.stat()))
+        current = self.resume("review")
+        self.assertNotEqual(current["reviewKey"], old["reviewKey"])
+        repeated = self.resume("review", approvedDeletes=old["reviewKey"])
+        self.assertEqual(repeated["reviewKey"], current["reviewKey"])
+        self.assertEqual(self.lab.read_xattr(folder, key), comment)
+
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Mac deletion")
+    def test_comment_added_during_busy_delete_needs_review_after_close(self):
+        (self.lab.a / "note.txt").unlink()
+        self.lab.invoke(self.lab.a)
+        old = self.resume("review")
+        with self.note.open("rb") as reader, self.mac.helper(
+            commit=old["commit"], resumeKey=self.key, reviewDeletes=True,
+            approvedDeletes=old["reviewKey"],
+        ) as proc:
+            busy = self.mac.wait(proc, "retrying")
+            self.assertEqual(busy.get("busyCount"), 1)
+            key, comment = self.tag(self.note)
+            self.assertTrue(os.path.samestat(os.fstat(reader.fileno()), self.note.stat()))
+            reader.close()
+            current = self.mac.wait(proc, "review")
+        self.assertEqual(current["sampleHere"], ["note.txt"])
+        self.assertNotEqual(current["reviewKey"], old["reviewKey"])
+        self.assertEqual(self.lab.read_xattr(self.note, key), comment)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
