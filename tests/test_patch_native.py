@@ -214,7 +214,59 @@ class NativePatch(unittest.TestCase):
         updated = json.loads(self.invoke(repeated["commit"], manifest(n, n, different)).stdout)
         self.assertEqual(updated["patch_pack_gets"], 1)
         self.assertEqual(updated["patch_write_bytes"], len(payload))
-        self.assertEqual(len(Repo(self.store).snapshot().entry("asset")["chunks"]), len(chunks))
+        latest = Repo(self.store).snapshot()
+        self.assertEqual(len(latest.entry("asset")["chunks"]), len(chunks))
+        for pos, block in different:
+            expected[pos:pos+len(block)] = block
+        latest.verify()
+        self.assertEqual(latest.read("asset"), expected)
+        self.assertEqual(Repo(self.store).snapshot(base).read("asset"), data)
+
+    def test_two_runs_in_one_frame_and_bounded_fragmentation(self):
+        data = b"a" * (4 * FRAME)
+        base = self.seed(data)
+        # Two disjoint writes, a no-op next to a changed run, a frame
+        # with three writes that must fall back, and an untouched frame.
+        parts = [(17, b"b" * 4096), (FRAME // 2, b"c" * 4096),
+                 (FRAME + 32, b"a" * 4096), (FRAME + 16384, b"d" * 4096)]
+        parts += [(2 * FRAME + i * 8192, b"e" * 4096) for i in range(3)]
+        expected = bytearray(data)
+        for at, block in parts:
+            expected[at:at+len(block)] = block
+        reply = json.loads(self.invoke(base, manifest(len(data), len(data), parts)).stdout)
+        self.assertEqual(reply["patch_read_bytes"], 3 * FRAME)
+        self.assertEqual(reply["patch_write_bytes"], 3 * 4096 + FRAME)
+        self.assertEqual((reply["patch_pack_gets"], reply["patch_pack_puts"]), (1, 1))
+        view = Repo(self.store).snapshot()
+        self.assertEqual(len(view.entry("asset")["chunks"]), 5 + 3 + 1 + 1)
+        view.verify()
+        self.assertEqual(view.read("asset"), expected)
+        frame = self.cli("cat", view.id, "asset", "--length", str(FRAME))
+        self.assertEqual(json.loads(frame.stderr)["gets"], 2 + 5)
+        self.assertEqual(frame.stdout, expected[:FRAME])
+
+    def test_dense_parent_at_nonzero_range_offset_and_neighboring_noop(self):
+        packer = Packer({}, self.repo.io.put)
+        blocks = [b"p" * 4096, b"a" * (2 * FRAME), b"b" * (2 * FRAME)]
+        chunks = [packer.add(b) for b in blocks]
+        packer.flush()
+        data = b"".join(blocks)
+        file = dict(kind="file", mode=0o640, mtime=1, size=len(data), chunks=chunks)
+        rows = {"": dict(kind="dir", mode=0o755, mtime=1), "asset": file}
+        base = self.repo._finish("main", None, None, rows, "seed").id
+        parts = [(0, b"!"), (4096, b"c" * 4096), (4096+FRAME, b"d" * 4096),
+                 (4096+2*FRAME, b"b" * 4096), (4096+3*FRAME, b"b" * 4096)]
+        reply = json.loads(self.invoke(base, manifest(len(data), len(data), parts)).stdout)
+        self.assertEqual(reply["patch_read_bytes"], len(data))
+        self.assertEqual(reply["patch_pack_gets"], 1)
+        self.assertEqual(reply["patch_write_bytes"], 3 * 4096)
+        view = Repo(self.store).snapshot()
+        self.assertEqual(view.entry("asset")["chunks"][-1], chunks[-1])
+        view.verify()
+        expected = bytearray(data)
+        for at, block in parts:
+            expected[at:at+len(block)] = block
+        self.assertEqual(view.read("asset"), expected)
 
     def test_clipping_crosses_frames_and_covers_a_short_tail(self):
         data = b"a" * (3 * FRAME + 8192)
