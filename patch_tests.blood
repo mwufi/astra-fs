@@ -72,4 +72,23 @@ test "patch preflight charges original chunks and caps expansion across saves" {
     let budget = patch_frame_budget(existing)
     for _ in 0..budget { existing.push(small.clone()) }
     assert patch_frame_budget(existing) == 0
+    let full = format.Entry {path:"asset", kind:"file", mode:420, mtime:0,
+                             size:FRAME_BYTES * budget, chunks:move existing}
+    let edit = Patch {size:full.size, keep:full.size}
+    edit.parts.push(PatchPart {start:10, end:4106, data:0})
+    assert patch_plan(edit, full)?.side_budget == 0
+}
+
+test "patch clips one contiguous run without recursive fragmentation" {
+    let spec = Patch {size:2*FRAME_BYTES, keep:2*FRAME_BYTES}
+    spec.parts.push(PatchPart {start:FRAME_BYTES-1024, end:FRAME_BYTES+512, data:128})
+    let right = patch_span(spec, FRAME_BYTES, FRAME_BYTES, false)
+    let .Some(clip) = patch_clip(spec, right, FRAME_BYTES) else { assert false; return }
+    assert clip.start == 0 && clip.end == 512 && clip.data == 1152
+    let short = patch_span(spec, FRAME_BYTES, FRAME_BYTES/2, false)
+    assert patch_clip(spec, short, FRAME_BYTES/2) is .None
+    short.from_frame = true
+    assert patch_clip(spec, short, FRAME_BYTES/2) is .Some(_)
+    spec.parts.push(PatchPart {start:FRAME_BYTES+2048, end:FRAME_BYTES+4096, data:2000})
+    assert patch_clip(spec, right, FRAME_BYTES) is .None
 }

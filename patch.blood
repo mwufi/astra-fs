@@ -6,6 +6,11 @@ priv const PATCH_LIMIT: u64 = 4_194_304
 priv const PATCH_PARTS: u64 = 256
 priv const PATCH_READ_LIMIT: u64 = 67_108_864
 priv const PATCH_MANIFEST_LIMIT: u64 = 32 + 16 * PATCH_PARTS + PATCH_LIMIT
+priv const PATCH_LOCATOR_BYTES: u64 = 166
+priv const PATCH_FRAME_COST: u64 = 100
+// Promoting a frame retires an index hash. A side needs a whole new
+// locator, so round its cost up to the next frame slot.
+priv const PATCH_SIDE_COST: u64 = (PATCH_LOCATOR_BYTES + PATCH_FRAME_COST - 1) / PATCH_FRAME_COST
 
 @derive(Copy)
 priv struct PatchPart {
@@ -55,6 +60,10 @@ priv struct PatchSpan {
     first: u64
     dirty: bool
     index: u64 = 0
+    from_frame: bool = false
+    // A dense split still owes the whole-chunk digest, in addition to
+    // every frame digest. Zero means no additional check.
+    verify_parent: u64 = 0
 }
 
 @derive(Copy)
@@ -64,11 +73,42 @@ priv struct SplitChunk {
     parent: u64
 }
 
+priv struct PatchSide {
+    before: u64
+    loc: format.Locator
+}
+
 priv struct PatchPlan {
     chunks: Vec<format.Locator> = []
     edits: Vec<PatchSpan> = []
     splits: Vec<SplitChunk> = []
+    sides: Vec<PatchSide> = []
+    side_budget: u64 = 0
     tail: u64 = 0
+}
+
+priv fn PatchPart.side_count(clip: PatchPart, size: u64) -> u64 {
+    if clip.start == 0 || clip.end == size { 1 } else { 2 }
+}
+
+// Carve at most one contiguous overwrite per verification frame. Allow a
+// short final frame only while splitting its parent. The resulting pieces
+// are shorter than a frame and can never split again.
+priv fn patch_clip(spec: Patch, span: PatchSpan, size: u64) -> Option<PatchPart> {
+    let i = span.first
+    if (!span.from_frame && size != FRAME_BYTES) || span.start + size != span.end || span.end > spec.keep ||
+       i >= spec.parts.len() || (i+1 < spec.parts.len() && spec.parts[i+1].start < span.end) {
+        return .None
+    }
+    let part = spec.parts[i]
+    let lo = std.num.max(span.start, part.start)
+    let hi = std.num.min(span.end, part.end)
+    if lo >= hi { return .None }
+    // Both the edit and the saved bytes must cover the index growth.
+    let clip = PatchPart {start:lo-span.start, end:hi-span.start, data:part.data + (lo-part.start)}
+    let cost = clip.side_count(size) * PATCH_LOCATOR_BYTES
+    if hi - lo < cost || size - (hi - lo) < cost { return .None }
+    .Some(clip)
 }
 
 priv fn patch_span(spec: Patch, start: u64, n: u64, regrow: bool) -> PatchSpan {
@@ -100,13 +140,13 @@ priv fn PatchPlan.add(mut plan: PatchPlan, move loc: format.Locator, span: Patch
 // per locator plus 67 per hash, with room for the path, attributes and suffix.
 priv fn patch_frame_budget(old: [format.Locator]) -> u64 {
     let slots: u64 = 1_073_741_824 / FRAME_BYTES
-    let used = old.len() * 166 + 65_536
+    let used = old.len() * PATCH_LOCATOR_BYTES + 65_536
     for loc in old {
         if loc.size <= FRAME_BYTES && slots > 0 { slots -= 1 }
         used += loc.frames.len() * 67
     }
     if used >= 67_108_864 { return 0 }
-    std.num.min(slots, (67_108_864 - used)/100)
+    std.num.min(slots, (67_108_864 - used)/PATCH_FRAME_COST)
 }
 
 // Charge the original touched chunks before any source range or immutable
@@ -135,15 +175,23 @@ priv fn patch_plan(spec: Patch, file: format.Entry) -> PatchPlan fails {format.I
         if !loc.frames.is_empty() && loc.frames.len() <= budget {
             let pieces: Vec<PatchSpan> = []
             let split = false
+            let carve = false
             for j in 0..loc.frames.len() {
                 let pos = start + j * FRAME_BYTES
                 if pos >= spec.keep && !regrow { split = true; break }
                 let n = std.num.min(FRAME_BYTES, loc.size - j * FRAME_BYTES)
                 let part = patch_span(spec, pos, n, regrow)
+                part.from_frame = true
                 if !part.dirty { split = true }
+                else if !split && !carve && patch_clip(spec, part, n) is .Some(_) { carve = true }
                 pieces.push(part)
             }
-            // Dense changes retain one chunk and check both digest levels.
+            // Only split a fully touched parent for a useful partial write.
+            // Its physical frames form a single range in rewrite.
+            if !split && carve && budget - pieces.len() >= 2 * PATCH_SIDE_COST {
+                pieces[0].verify_parent = i + 1
+                split = true
+            }
             if split {
                 let begin = plan.chunks.len()
                 for j in 0..pieces.len() {
@@ -163,6 +211,7 @@ priv fn patch_plan(spec: Patch, file: format.Entry) -> PatchPlan fails {format.I
         }
         plan.add(loc.clone(), edit)
     }
+    plan.side_budget = budget / PATCH_SIDE_COST
     plan
 }
 
@@ -190,8 +239,16 @@ priv fn patch_overlay(spec: Patch, raw: [u8], span: PatchSpan, original: [u8]) -
     out
 }
 
+// Called only on slices of the just-verified source. A v1 locator must
+// name exactly this byte range, even when it lies inside a larger pack.
+priv fn patch_side(loc: format.Locator, bytes: [u8], at: u64, before: u64) -> PatchSide {
+    let side = format.Locator {id:digest(bytes), size:bytes.len(), pack:loc.pack.clone(),
+                               offset:loc.offset + at, total:loc.total}
+    PatchSide {before, loc:move side}
+}
+
 priv fn PatchPlan.rewrite(mut plan: PatchPlan, mut s: Session, mut packer: Packer,
-                         spec: Patch, raw: [u8])
+                         spec: Patch, raw: [u8], old: [format.Locator])
     needs {std.sys.Fs, std.sys.Process} fails {format.Invalid, store.Problem} {
     let i: u64 = 0
     while i < plan.edits.len() {
@@ -206,7 +263,9 @@ priv fn PatchPlan.rewrite(mut plan: PatchPlan, mut s: Session, mut packer: Packe
         while next < plan.edits.len() {
             let k = plan.edits[next].index
             let loc = plan.chunks[k]
-            if k != plan.edits[next-1].index + 1 || loc.pack != pack || loc.offset != end { break }
+            // Successive packed edits may be separated by unchanged
+            // logical spans. Only physical adjacency matters here.
+            if loc.pack != pack || loc.offset != end { break }
             if loc.total != total { fail bad("inconsistent patch pack length") }
             end += loc.size
             next += 1
@@ -218,6 +277,11 @@ priv fn PatchPlan.rewrite(mut plan: PatchPlan, mut s: Session, mut packer: Packe
         for j in i..next {
             let loc = plan.chunks[plan.edits[j].index]
             let at = loc.offset - start
+            let parent = plan.edits[j].verify_parent
+            if parent > 0 {
+                let whole = old[parent-1]
+                check_data(whole, data[at..at + whole.size], false)?
+            }
             check_data(loc, data[at..at + loc.size], true)?
         }
         for j in i..next {
@@ -225,6 +289,22 @@ priv fn PatchPlan.rewrite(mut plan: PatchPlan, mut s: Session, mut packer: Packe
             let k = span.index
             let at = plan.chunks[k].offset - start
             let source = data[at..at + plan.chunks[k].size]
+            if patch_clip(spec, span, source.len()) is .Some(clip) {
+                let bytes = raw[clip.data..clip.data + (clip.end-clip.start)]
+                if std.bytes.eq(source[clip.start..clip.end], bytes) { continue }
+                let count = clip.side_count(source.len())
+                if count <= plan.side_budget {
+                    if clip.start > 0 {
+                        plan.sides.push(patch_side(plan.chunks[k], source[0..clip.start], 0, k))
+                    }
+                    if clip.end < source.len() {
+                        plan.sides.push(patch_side(plan.chunks[k], source[clip.end..source.len()], clip.end, k+1))
+                    }
+                    plan.side_budget -= count
+                    plan.chunks[k] = packer.add(mut s, bytes)?
+                    continue
+                }
+            }
             let changed = patch_overlay(spec, raw, span, source)
             if !std.bytes.eq(source, changed.view_of()) {
                 plan.chunks[k] = packer.add(mut s, changed.view_of())?
@@ -242,8 +322,8 @@ priv fn PatchPlan.rewrite(mut plan: PatchPlan, mut s: Session, mut packer: Packe
 // Before Packer.finish, only freshly written locators have an empty pack.
 // Collapse untouched runs back to their parent to preserve content_id on no-ops.
 priv fn patch_chunks(move plan: PatchPlan, old: [format.Locator]) -> Vec<format.Locator> {
-    let PatchPlan {chunks, splits, ..} = move plan
-    if splits.is_empty() { return move chunks }
+    let PatchPlan {chunks, splits, sides, ..} = move plan
+    if splits.is_empty() && sides.is_empty() { return move chunks }
     for group in splits {
         let changed = false
         for i in group.start..group.end {
@@ -255,9 +335,17 @@ priv fn patch_chunks(move plan: PatchPlan, old: [format.Locator]) -> Vec<format.
         }
     }
     let result: Vec<format.Locator> = []
+    let i: u64 = 0
+    let j: u64 = 0
     for loc in move chunks {
+        while j < sides.len() && sides[j].before == i {
+            result.push(sides[j].loc.clone())
+            j += 1
+        }
         if loc.size > 0 { result.push(move loc) }
+        i += 1
     }
+    for k in j..sides.len() { result.push(sides[k].loc.clone()) }
     result
 }
 
@@ -312,7 +400,7 @@ pub fn Session.patch_file(mut s: Session, branch: str, base: str, path: str, man
     let read = s.read_bytes
     let sent = s.sent_bytes
     let packer = Packer.start([])
-    plan.rewrite(mut s, mut packer, spec, raw)?
+    plan.rewrite(mut s, mut packer, spec, raw, rows[index].chunks)?
     rows[index].chunks = patch_chunks(move plan, rows[index].chunks)
     rows[index].size = spec.size
     rows[index].mtime = std.sys.Clock.wall().ns

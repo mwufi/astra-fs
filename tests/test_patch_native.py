@@ -156,6 +156,113 @@ class NativePatch(unittest.TestCase):
         parts = tuple((i * FRAME + 11, b"Z") for i in range(40))
         self.save(pin, parts, (40 * FRAME, FRAME, 1, 1))
 
+    def test_dense_overwrites_pack_only_changed_runs_and_merge_replays(self):
+        n = 8 * FRAME
+        data = hashlib.shake_256(b"shared pack").digest(n)
+        pad = b"old prefix"
+        base = self.seed(data, pad=pad)
+        parts = [(i * FRAME + 17, bytes([i]) * 4096) for i in range(n // FRAME)]
+        payload = b"".join(block for _, block in parts)
+        old = self.repo.snapshot(base).entry("asset")["chunks"][0]
+        unchanged = [(i, data[i:i+len(block)]) for i, block in parts]
+        self.save(base, unchanged, (n, 0, 1, 0))
+        base = self.repo.head("main")[0]
+        request = manifest(n, n, parts)
+        result = self.invoke(base, request)
+        reply = json.loads(result.stdout)
+        pin = reply.pop("commit")
+        self.assertEqual(reply, dict(
+            patch_read_bytes=n, patch_write_bytes=len(payload), patch_pack_gets=1, patch_pack_puts=1,
+        ))
+        view = Repo(self.store).snapshot()
+        self.assertEqual(view.id, pin)
+        stats = json.loads(result.stderr)
+        self.assertEqual(stats["put_bytes"], self.metadata(view) + len(payload))
+        chunks = view.entry("asset")["chunks"]
+        self.assertEqual(len(chunks), 3 * len(parts))
+        new_pack = hashlib.sha256(payload).hexdigest()
+        self.assertEqual(self.repo.origin("packs", new_pack), payload)
+        expected = bytearray(data)
+        for i, (pos, block) in enumerate(parts):
+            expected[pos:pos+len(block)] = block
+            left, middle, right = chunks[3*i:3*i+3]
+            self.assertEqual(left[1:], [17, old[2], len(pad) + i*FRAME, old[4], []])
+            self.assertEqual(middle[1:], [len(block), new_pack, i*len(block), len(payload), []])
+            end = pos + len(block)
+            self.assertEqual(right[1:], [(i+1)*FRAME-end, old[2], len(pad)+end, old[4], []])
+        view.verify()
+        self.cli("verify", "--history", pin)
+        out = self.root / pin
+        self.cli("checkout", pin, out)
+        self.assertEqual((out / "asset").read_bytes(), expected)
+        self.assertEqual((out / "clone").read_bytes(), data)
+        self.assertEqual(Repo(self.store).snapshot(base).read("asset"), data)
+        for at, length, gets in ((17, 4096, 1), (0, FRAME, 3)):
+            result = self.cli("cat", pin, "asset", "--offset", str(at), "--length", str(length))
+            self.assertEqual(result.stdout, expected[at:at+length])
+            stats = json.loads(result.stderr)
+            self.assertEqual(stats["get_bytes"], self.metadata(view) - 64 + length)
+            self.assertEqual(stats["gets"], gets + 2)
+        self.invoke(base, request, status=3)
+        repeated = json.loads(self.invoke(pin, request).stdout)
+        self.assertEqual(repeated["patch_read_bytes"], len(payload))
+        self.assertEqual(repeated["patch_pack_gets"], 1)
+        self.assertEqual(repeated["patch_write_bytes"], 0)
+        self.assertEqual(Repo(self.store).snapshot().entry("asset")["chunks"], chunks)
+        # Rewriting the same packed ranges again needs no extra locators.
+        different = [(i, bytes([j + 50]) * len(d)) for j, (i, d) in enumerate(parts)]
+        updated = json.loads(self.invoke(repeated["commit"], manifest(n, n, different)).stdout)
+        self.assertEqual(updated["patch_pack_gets"], 1)
+        self.assertEqual(updated["patch_write_bytes"], len(payload))
+        self.assertEqual(len(Repo(self.store).snapshot().entry("asset")["chunks"]), len(chunks))
+
+    def test_clipping_crosses_frames_and_covers_a_short_tail(self):
+        data = b"a" * (3 * FRAME + 8192)
+        base = self.seed(data)
+        parts = [(FRAME - 2048, b"b" * 4096), (len(data) - 4096, b"c" * 4096)]
+        reply = json.loads(self.invoke(base, manifest(len(data), len(data), parts)).stdout)
+        self.assertEqual(reply["patch_read_bytes"], 2 * FRAME + 8192)
+        self.assertEqual(reply["patch_pack_gets"], 2)
+        # Both halves of the crossing are identical and deduplicate.
+        self.assertEqual(reply["patch_write_bytes"], 2048 + 4096)
+        expected = bytearray(data)
+        for at, block in parts:
+            expected[at:at+len(block)] = block
+        view = Repo(self.store).snapshot()
+        view.verify()
+        self.assertEqual(view.read("asset"), expected)
+        self.assertEqual(len(view.entry("asset")["chunks"]), 7)
+        # Edits inside an already-carved side replace that piece as a unit.
+        self.save(view.id, [(4096, b"x" * 4096)], (FRAME-2048, FRAME-2048, 1, 1))
+
+    def test_material_overwrite_in_every_frame_checks_both_hash_levels(self):
+        n = 3 * FRAME
+        base = self.seed(b"a" * n, pad=b"prefix")
+        request = manifest(n, n, [(i * FRAME + 17, b"z" * 4096) for i in range(3)])
+        for level in ("parent", "frame"):
+            rows = self.repo.snapshot(base).entries
+            loc = rows["asset"]["chunks"][0]
+            if level == "parent":
+                loc[0] = "0" * 64
+            else:
+                loc[5][-1] = "0" * 64
+            previous = self.repo.head("main")[0]
+            broken = self.repo.publish("main", previous, rows, {})
+            self.reject(broken.id, request)
+
+    def test_reused_sides_and_overwritten_bytes_are_both_verified(self):
+        base = self.seed(b"a" * (3 * FRAME))
+        pack = next((self.store / "packs").glob("*/*"))
+        request = manifest(3 * FRAME, 3 * FRAME, [(FRAME + 64, b"z" * 4096)])
+        for at in (FRAME, FRAME + 64, 2 * FRAME - 1):
+            with pack.open("r+b") as stream:
+                stream.seek(at)
+                stream.write(b"?")
+                stream.flush()
+                self.reject(base, request)
+                stream.seek(at)
+                stream.write(b"a")
+
     def test_nonzero_pack_offset_noop_truncate_and_regrow(self):
         data = hashlib.shake_256(b"shared pack").digest(6 * FRAME + 11)
         base = self.seed(data, pad=b"pack prefix")
