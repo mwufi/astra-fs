@@ -15,6 +15,15 @@ sh scripts/check-drive.sh "$pin"
 
 It checks rename recovery, eject handling, journal restarts, filesystem operations, gateway behavior, two-way folder sync and the lab controller. The local gateway uses the Python store. The Boat lab adds the native Blood executable, real mounts and cross-machine traffic. Reuse the same `"$pin"` for the guest command so later commits do not change the revision under test.
 
+## Check the local working folder
+
+Build or select a trusted native `drift` executable and run the [working-folder check](../scripts/check-working-folder.sh) from the repository root. It uses generated files, private temporary homes and loopback gateways. On macOS it also checks guarded installs, the Swift folder flow and offscreen presentation. Set `DRIFT_TEST_MOTO=1` when boto3 and Moto are available. This runner does not install the app or mount a volume.
+
+```sh
+export DRIFT_BIN=/absolute/path/to/drift
+DRIFT_TEST_MOTO=1 sh scripts/check-working-folder.sh
+```
+
 ## Mac playback and drive diagnostics
 
 Run from the root of a checkout containing the diagnostics (`7affd72` or later). These tests use generated data. For playback, use macOS 14+, Python 3.10+, Xcode command-line tools, FFmpeg with libx264 and AAC, and FFprobe. The [startup trace](benchmarks/av-startup-072.md) needs Git commit `ae12dee` locally for the 0.7.2 loader. The other tests exercise the current checkout.

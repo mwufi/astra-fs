@@ -87,6 +87,8 @@ printf 'Native working-folder tests (%s, Moto=%s)\n' "$platform" "$moto"
 run tests/test_reader_small.py
 run tests/test_gateway_small.py
 run tests/test_sync_small.py
+run tests/test_sync_upload_priority.py
+run tests/test_working_sparse.py
 run tests/test_astra_sync.py 7
 run tests/test_astra_sync_wal.py 3
 run tests/test_sync_cancel.py
@@ -96,8 +98,8 @@ run tests/test_folder_recovery_paths.py
 run tests/test_working_folder_scope.py
 run mac/Local/test_offline_poll.py
 run mac/Local/test_offline_resume.py 1
-run mac/Local/test_saved_resume.py 6
-run mac/Local/test_delete_review.py 8
+run mac/Local/test_saved_resume.py 9
+run mac/Local/test_delete_review.py 12
 run mac/Local/test_offline.py 2
 if [ "$moto" = 1 ]; then
     run tests/test_reader_small_socket.py

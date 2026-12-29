@@ -244,7 +244,7 @@ struct OfflineFolderForm: View {
                         Spacer()
                         if plan.deferred > 0 { Text("\(plan.deferred) over limit") }
                     }.font(.callout.weight(.medium)).monospacedDigit()
-                    Text("The limit applies to downloads. Open larger files on the Finder drive. Hidden files and protected names are excluded.")
+                    Text("The limit applies to downloads. Open larger files on the Finder drive. Dot names and protected files are excluded. This estimate may include protected files.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                 Toggle("Resume sync when I reopen this workspace", isOn: $resume).disabled(model.locked)

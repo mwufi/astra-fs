@@ -45,6 +45,19 @@ The first copy can batch eligible small files when the personal gateway advertis
 
 The desktop test made five groups of three rapid atomic replacements under a subfolder. Starting immediately after an idle pass puts a timer-only helper near its longest wait. Median time from the first save to a confirmed commit fell from **3,080 ms to 265 ms** when recursive file events woke the helper (`62fb57b` versus `96e81d1`). These runs used the same event test with the baseline timing assertion reversed. Polling remains necessary because [macOS can coalesce or drop notifications](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html). A long transfer, retry or open document can delay visibility.
 
+## Publishing a small edit beside a render
+
+The [upload-order harness](../../tests/bench_sync_upload_order.py) put a 4 KiB project edit and a 33 MiB render in the same sync pass. The render's name sorted first. It used the native Blood gateway on loopback. Each condition ran three fresh trials with the render named first and three with the project named first. The table shows the median for the render-first cases, measured from the start of the pass until an independent client read the project edit.
+
+| Render state | Original path order | Small files first |
+| --- | ---: | ---: |
+| Closed, no added delay | 312 ms | 77 ms |
+| Closed, 50 ms delay per upload block | 589 ms | 77 ms |
+| Open and idle, same delay | 602 ms | 81 ms |
+| Changing after each first block | Not published | 114 ms |
+
+With the new ordering, files fitting in one 8 MiB upload block publish before larger files. The render continues in the background. Under repeated render changes the 4 KiB edit became visible even though four render attempts could not finish. These are loopback results with an injected delay, so they do not predict a wide-area transfer. The source still moves a complete large file when it is stable. Finish an active render outside the working folder and move it in after close to avoid publishing intermediate versions and retry traffic.
+
 ## If the asset stays online
 
 The on-demand drive has a different path. In [a mounted test](../../mac/Drive/bench_blocked_mount.py), one cold read was deliberately delayed about one second. A warm read and an attribute lookup on another file originally waited about 1,022 ms each. Across six trials of the concurrent reader, the warm read finished in 0.338–0.414 ms and attributes in 0.188–0.249 ms while the cold read took 1,004–1,017 ms. These were isolated synthetic trials. See the [two-clip trace](mac-editor-cut.md) and [private R2 seek measurements](../PLAYBACK.md) for other access patterns.
@@ -57,6 +70,8 @@ Use a trusted native build of `drift`, Python with boto3 and Moto, and the Mac c
 export DRIFT_BIN="$PWD/drift"
 python3 -IB mac/Local/bench_working_folder.py --desktop-stall --pairs 32 --files 512
 python3 -IB mac/Local/bench_working_folder.py --pairs 8 --files 512 --size 1024
+python3 -IB tests/bench_sync_upload_order.py
+python3 -IB tests/test_sync_upload_priority.py
 python3 -IB mac/Local/test_offline.py Offline.test_desktop_ready_pause_resume_and_branch_switch
 DRIFT_TEST_MOTO=1 python3 -IB mac/Local/test_r2_desktop.py
 python3 -IB tests/test_boat_working.py
