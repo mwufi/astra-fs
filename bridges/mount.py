@@ -158,10 +158,15 @@ class _Stream:
             except ProcessLookupError:
                 pass
             except PermissionError as exc:
-                # Darwin can report EPERM for a group containing only a zombie.
-                # Signal before reaping so any surviving SDK worker is included.
-                if exc.errno != errno.EPERM or child.poll() is None:
+                # On Darwin the group may already be unsignalable while
+                # waitpid(WNOHANG) still sees an exiting reader. Keep stdin
+                # open here so a genuinely live reader stays distinguishable.
+                if exc.errno != errno.EPERM:
                     raise
+                try:
+                    child.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    raise exc from None
             finally:
                 child.stdin.close()
                 child.stdout.close()

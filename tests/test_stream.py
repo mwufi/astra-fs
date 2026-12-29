@@ -290,11 +290,15 @@ class StreamTests(unittest.TestCase):
         child = view.reader.process
         child.kill()
         child.wait(timeout=5)
-        # Reproduce the macOS group signal result on Linux as well.
+        # Darwin can reject the group signal before a nonblocking poll
+        # observes the exit. Reproduce that ordering on Linux as well.
         denied = PermissionError(errno.EPERM, "reader group already exited")
-        with patch.object(os, "killpg", side_effect=denied):
-            with self.assertRaises(OSError) as error:
-                view.read("file", 0, 3)
+        with (
+            patch.object(os, "killpg", side_effect=denied),
+            patch.object(child, "poll", return_value=None),
+            self.assertRaises(OSError) as error,
+        ):
+            view.read("file", 0, 3)
         self.assertEqual(error.exception.errno, errno.EIO)
         self.assertIsInstance(error.exception.__cause__, BrokenPipeError)
         self.assertTrue(child.stdin.closed and child.stdout.closed)
