@@ -121,6 +121,9 @@ class Gateway(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server: Gateway
     protocol_version = "HTTP/1.1"
+    # Headers and body are separate writes. Don't hold small replies waiting
+    # for a delayed ACK of the headers on persistent connections.
+    disable_nagle_algorithm = True
     server_version = "Astra"
     sys_version = ""
     timeout = 15
