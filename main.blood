@@ -251,7 +251,7 @@ priv fn dispatch(mut s:Session, a:Args)
     }
 }
 
-priv fn close_session(move s: Session) needs {std.sys.Process} {
+priv fn close_session(move s: Session) needs {std.sys.Process,std.sys.Fs} {
     let Session {client, ..} = move s
     store.close(move client)
 }
