@@ -53,3 +53,57 @@ DRIFT_BIN="$PWD/drift" python3 -IB tests/bench_linux_metadata.py --fuse --packag
 ```
 
 Four pairs ran in both orders, twice per order, on a shared x86-64 Linux guest with Blood 0.0.25, Python 3.12.3, libfuse 3.14 and SQLite 3.45.1. SQLite used WAL with full synchronization. FUSE used direct I/O and zero entry, attribute and negative timeouts. Local columns pool all eight control runs. The generated `node_modules` tree has 200 scoped packages of 50 distinct 4 KiB files each plus 200 relative `.bin` links. The harness verifies names, file sizes and types, and link targets. It makes no registry requests.
+
+## Follow-up on full-path stat latency
+
+Rechecking a path through every ancestor dominates a package-tree scan. On the same guest, 10,000 full-path file stats generated 128,800 FUSE attribute callbacks. The updated adapter reuses up to 64 packed directory stat structures per mount. Each hit still resolves the exact path under the drive lock and checks the current inode, path, mode, size, time, grant and ownership. Files, open handles and hidden-name routing continue through the ordinary attribute path. Entry, attribute and negative timeouts remain zero. Default permissions and full journal synchronization stay enabled.
+
+### Request counts
+
+A separate profiling pass counted callbacks on the writable mount. Both versions produced the same counts. The fixtures include 20 or 200 relative links. This probe times regular files only, unlike the earlier pass that also checked links.
+
+| Work on 10,000 files | LOOKUP | GETATTR | Total attribute callbacks |
+| --- | ---: | ---: | ---: |
+| Full paths | 59,400 | 69,400 | 128,800 |
+| Names relative to 400 directory descriptors | 11,800 | 22,200 | 34,000 |
+| One file opened once, then 10,000 descriptor stats | 5 | 10,007 | 10,012 |
+
+Sampling every 32nd attribute callback by opcode gave 8.76 → 4.24 µs of thread CPU per LOOKUP and 8.28 → 3.79 µs per GETATTR on the full-path pass. Extrapolating these samples accounts for about 515 ms of the updated daemon's 1,565 ms of profiled CPU. Dispatch, request I/O, instrumentation and background work remain outside that estimate.
+
+An independent control at 1,000 files measured 144 ms of median daemon CPU on a writable mount and 93 ms on a read-only viewer over four mounts and three passes each. The viewer uses libfuse's ordinary I/O. Both modes produced 128,800 attribute callbacks in the 10,000-file profile. The different grants and mount flags also affect this comparison. Writable mounts retain the request handling that protects open files across unlink and replacement.
+
+### Timings
+
+The table gives median milliseconds without callback profiling. Each size used four fresh mounts per version in counterbalanced order, two passes per mount. Root filesystem-stat calls marked phase boundaries for daemon process CPU measurements. Directory-relative scans include opening and closing each directory. A descriptor keeps its original directory across a rename, so callers that need fresh resolution of every ancestor should continue using full paths.
+
+| Files | Workload | Wall before → after | Daemon CPU before → after | Client CPU before → after |
+| ---: | --- | ---: | ---: | ---: |
+| 1,000 | Full paths | 331 → 182 | 184 → 125 | 25 → 22 |
+| 1,000 | Directory-relative | 86 → 75 | 49 → 46 | 7.7 → 8.0 |
+| 1,000 | Repeated `fstat` | 22 → 29 | 13 → 16 | 2.3 → 2.6 |
+| 1,000 | Expected errors | 9.3 → 7.2 | 6.4 → 4.6 | 0.8 → 0.9 |
+| 10,000 | Full paths | 3,979 → 2,996 | 1,992 → 1,263 | 277 → 231 |
+| 10,000 | Directory-relative | 1,048 → 1,107 | 569 → 474 | 90 → 86 |
+| 10,000 | Repeated `fstat` | 267 → 220 | 149 → 147 | 27 → 24 |
+| 10,000 | Expected errors | 112 → 61 | 62 → 42 | 8.2 → 7.1 |
+
+At 10,000 files the median full-path pass used 37% less daemon CPU and took 25% less wall time. Wall times varied from 3.14–6.66 seconds before and 1.88–4.73 seconds after on the shared guest. The directory-relative pass at 10,000 files and repeated `fstat` at 1,000 files had worse median wall times.
+
+All 7,040 expected `ENOENT` and `ENOTDIR` results matched. Each of the 16 mounts also ran a reader during a peer mode change, two local renames, a permission change and an append with a dirty-size check and `fsync`. Every final pin had the expected name, mode and size. Separate profile runs also verified published bytes. Median mixed wall time was 1,061 → 792 ms at 1,000 files and 3,608 → 2,701 ms at 10,000. Daemon CPU was 331 → 289 ms and 855 → 896 ms respectively. This phase includes remote polling and a variable number of concurrent reads.
+
+### Run the dispatch probe
+
+Use the probe commit `a0bbdd9` on top of `eb8a21f` for the baseline and `c7071a1` for the updated adapter. Each invocation creates a private fixture and loopback gateway.
+
+```sh
+blood build --release -o drift
+export DRIFT_BIN="$PWD/drift"
+for files in 1000 10000
+do
+    python3 -IB tests/bench_linux_dispatch.py --files "$files" --repeat 2 --mixed
+    python3 -IB tests/bench_linux_dispatch.py --files "$files" --profile --mixed
+done
+python3 -IB tests/bench_linux_dispatch.py --files 10000 --profile --read-only
+python3 -IB tests/bench_linux_dispatch.py --files 1000 --repeat 3
+python3 -IB tests/bench_linux_dispatch.py --files 1000 --repeat 3 --read-only
+```
