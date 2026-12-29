@@ -12,6 +12,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import hashlib
 import itertools
 import json
 import os
@@ -25,6 +26,7 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
+from types import MappingProxyType
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "mac/Drive"), str(ROOT / "bridges")]
@@ -36,10 +38,93 @@ from astra_live import FileSystem
 from drive import Sync, journal_folder
 from filesystem import ROOT as ROOT_INO
 from filesystem import fail, local_name
-from journal import PAGE, private_folder
+from journal import PAGE, Pages, private_folder
 from linux_handles import FuseRequests, Unlinked
 
 FILE_TYPES = {"dir": stat.S_IFDIR, "file": stat.S_IFREG, "link": stat.S_IFLNK}
+
+
+@dataclass(frozen=True)
+class PreloadedPages:
+    """Keep one verified batch outside the ordinary range cache."""
+    pages: Pages
+    pin: str
+    files: MappingProxyType
+    batch_bytes: int
+
+    @property
+    def received(self):
+        return self.batch_bytes + self.pages.received
+
+    def part(self, pin, path, size, start, end):
+        data = self.files.get(path) if pin == self.pin else None
+        if data is None:
+            return self.pages.part(pin, path, size, start, end)
+        if len(data) != size:
+            fail(errno.EIO)
+        if not 0 <= start <= end <= size:
+            fail(errno.EINVAL)
+        return data[start:end]
+
+
+class PreloadGateway(astra.Gateway):
+    """Negotiate the opt-in extension in the filesystem's existing access request."""
+
+    batch_small = False
+
+    def json(self, target, *args, **kwargs):
+        result = super().json(target, *args, **kwargs)
+        if target == "access":
+            self.batch_small = result.get("batch_small") is True
+        return result
+
+    def preload(self, fs):
+        astra.require(fs.pinned and not fs.writable and fs.pin == fs.ref,
+                      "small-file preload requires a read-only commit")
+        astra.require(self.batch_small, "gateway must enable --batch-small for --preload-small")
+        pin = astra.commit(fs.pin)
+        if isinstance(fs.pages, PreloadedPages):
+            return
+        paths, total = [], 0
+        # Take a sorted prefix. Count escaped JSON path bytes and separators
+        # incrementally to avoid encoding the growing array for each file.
+        length = len(astra.encode({"commit": pin, "paths": []}))
+        for path in sorted(fs.entries):
+            entry = fs.entries[path]
+            if entry["kind"] != "file" or not 0 < entry["size"] <= 16 << 10:
+                continue
+            length += len(astra.encode(path)) + (1 if paths else 0)
+            if len(paths) >= 2048 or length > 256 << 10 or total + entry["size"] > 1 << 20:
+                break
+            paths.append(path)
+            total += entry["size"]
+        if not paths:
+            return
+
+        response, body = self.request(
+            "POST", "small", body=astra.encode({"commit": pin, "paths": paths}),
+            headers={"Content-Type": "application/json"}, limit=total,
+        )
+        astra.require(
+            response.status == 200 and response.getheader("Content-Type") == "application/octet-stream"
+            and response.getheader("X-Astra-Commit") == pin and isinstance(body, bytes) and len(body) == total
+            and response.getheader("X-Astra-SHA256") == hashlib.sha256(body).hexdigest(),
+            "invalid small-file response",
+        )
+        # The tree omits locators. Reconstruct the single-chunk content_id
+        # for every file before exposing any of the batch to readers.
+        verified = {}
+        offset = 0
+        for path in paths:
+            entry = fs.entries[path]
+            size = entry["size"]
+            data = body[offset:offset + size]
+            digest = hashlib.sha256(b"astra-content-v1\0" + hashlib.sha256(data).digest()
+                                    + size.to_bytes(8, "big")).hexdigest()
+            astra.require(digest == entry["content_id"], "small-file content mismatch")
+            verified[path] = data
+            offset += size
+        fs.pages = PreloadedPages(fs.pages, pin, MappingProxyType(verified), total)
 
 
 @dataclass
@@ -564,6 +649,8 @@ def run(args):
     if not Path("/dev/fuse").is_char_device() or not shutil.which("fusermount3"):
         raise astra.Error("need /dev/fuse and fusermount3")
     pin = getattr(args, "pin", None)
+    preload = getattr(args, "preload_small", False)
+    gateway = PreloadGateway if preload else astra.Gateway
     ref = astra.commit(pin) if pin is not None else astra.branch(args.branch)
     point, state = (Path(os.path.abspath(p)) for p in (args.mountpoint, args.state_dir))
     token = os.getenv("ASTRA_TOKEN_FILE")
@@ -577,7 +664,7 @@ def run(args):
     with (
         mountpoint(point) as validate,
         private(state, parents=True),
-        contextlib.closing(astra.Gateway(os.getenv("ASTRA_URL"), token)) as api,
+        contextlib.closing(gateway(os.getenv("ASTRA_URL"), token)) as api,
     ):
         astra.require(
             api.token_stat.st_nlink == 1 and stat.S_IMODE(api.token_stat.st_mode) in (0o400, 0o600),
@@ -596,6 +683,8 @@ def run(args):
 
         try:
             astra.require(fs.writable or args.read_only, "no write grant, use --read-only")
+            if preload:
+                api.preload(fs)
             validate()
             with contextlib.closing(Operations(fs, ready)) as ops:
                 serve(ops, point)
@@ -627,7 +716,11 @@ def main(argv=None):
         help="private journal directory outside the mountpoint",
     )
     parser.add_argument("--read-only", action="store_true", help="disable writes and follow updates unless pinned")
+    parser.add_argument("--preload-small", action="store_true",
+                        help="preload up to 1 MiB from a batch-enabled gateway (requires --read-only --pin)")
     args = parser.parse_args(argv)
+    if args.preload_small and not (args.read_only and astra.COMMIT.fullmatch(args.pin or "")):
+        parser.error("--preload-small requires --read-only and --pin with a full commit ID")
     if args.pin is not None and not args.read_only:
         parser.error("--pin requires --read-only")
     prior = os.umask(0o077)
