@@ -104,6 +104,33 @@ class MountedWorkspace(unittest.TestCase):
         with path.open("rb", buffering=0) as stream:
             return os.pread(stream.fileno(), length, offset)
 
+    def test_identical_recreation_preserves_the_mounted_draft(self):
+        # A slow editor can miss the entire lifetime of the missing name.
+        name = "Waterfall.blend"
+        a, b = self.left / name, self.right / name
+        original, updated = b"original scene", b"edited locally"
+        a.write_bytes(original)
+        self.publish(self.a, self.b)
+        self.eventually(lambda: b.read_bytes() == original)
+        with b.open("r+b", buffering=0) as saved:
+            self.assertEqual(saved.write(updated), len(updated))
+            os.fsync(saved.fileno())
+        self.assertEqual(self.b.status()["pending"], 1)
+        # macOS can publish a separate SETATTR before the first dirty write.
+        self.a.refresh()
+        a.unlink()
+        a.write_bytes(original)
+        self.publish(self.a, self.b)
+        self.assertEqual(self.b.status()["conflicts"], 1)
+        names = [p for p in self.b.paths if p.startswith("Waterfall (conflict ")]
+        self.assertEqual(len(names), 1)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(self.b.synchronize(force=True))
+        self.a.refresh()
+        self.eventually(lambda: (self.left / names[0]).read_bytes() == updated)
+        self.eventually(lambda: a.read_bytes() == original and b.read_bytes() == original)
+        self.assertEqual(self.b.status()["pending"], 0)
+
     def test_node_modules_refresh_edit_and_restore(self):
         # Start both kernel clients before publishing, as when a remote agent
         # adds a package to an already-open Finder workspace.

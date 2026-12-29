@@ -65,6 +65,9 @@ class Edit:
     # Generation of the last explicit timestamp. Data writes restore the
     # default storage time, while a later chmod keeps the original request.
     mtime_version: int = 0
+    # The binding checked on restart can be newer than the pinned source of
+    # clean bytes, e.g. after a local rename over another draft.
+    expected_pin: str | None = None
 
 
 @dataclass(frozen=True)

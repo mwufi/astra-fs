@@ -159,6 +159,7 @@ class FileSystem:
         self.scope = access["subtree"]
         self.limit = int(access["max_upload"])
         self.patch_max = min(4 << 20, int(access.get("patch_max", 0)))
+        self.remote.track_parents = access.get("head_parents") is True
         self.patch_metadata = access.get("patch_metadata") is True
         self.upload_metadata = access.get("upload_metadata") is True
         self.lock = threading.RLock()
@@ -285,7 +286,7 @@ class FileSystem:
                 self.journal.clear_attempt(key)
             for current, edit, pin, row in receipts:
                 active = entries.get(edit.path)
-                if active and active.get("content_id") == row["content_id"]:
+                if edit.path not in retired and active and active.get("content_id") == row["content_id"]:
                     accepted.add(edit.key)
                 mode_pending = (edit.key in accepted and row["mode"] != edit.mode
                                 and active["mode"] == row["mode"])
@@ -301,7 +302,7 @@ class FileSystem:
             self.journal.clear_renames(tree["commit"])
             for edit in edits:
                 if moved and edit.path == moved[0]:
-                    edit = replace(edit, path=moved[1])
+                    edit = replace(edit, path=moved[1], expected_pin=tree["commit"])
                     self.journal.save(edit)
                 self._check(edit.path)
                 target = entries.get(edit.path)
@@ -732,7 +733,7 @@ class FileSystem:
                 self.journal.forget(target.edit)
                 self.last_change.pop(target.edit.key, None)
             for item in edits:
-                self.journal.save(item)
+                self.journal.save(replace(item, expected_pin=tree["commit"]))
                 if item.key in self.retained and item.path == dest:
                     # Only a deliberate rename of this file releases a hold.
                     # Moving an ancestor or resolving a conflict must not.
@@ -1060,10 +1061,76 @@ class FileSystem:
             receipts.append((current, edit, pin, row))
         return receipts, rejected
 
-    def _restore(self, tree):
+    @staticmethod
+    def _identity(row):
+        # chmod and utime on the same object can coexist with content edits.
+        return row["kind"], row.get("content_id"), row.get("target")
+
+    def _interrupted_names(self, tree, base=None, *, anchors=None):
+        """Check intermediate pins once, including on multi-draft recovery.
+
+        V1 has content identities but no durable inode numbers. Equal endpoints
+        do not prove that an open handle survived a remove and recreate. Stop
+        checking a path at its own observation, since _load already compares
+        the endpoints. A missing or distant base means continuity is unknown.
+        """
+        tip = tree["commit"]
+        if base == tip:
+            return set()
+        if base is not None:
+            astra.commit(base)
+        pending = {r["path"]: self._identity(r) for r in tree["entries"]
+                   if anchors is None or (r["path"] in anchors and anchors[r["path"]] != tip)}
+        retired = set()
+        seen = set()
+        # No file contents, at most 32 parent steps regardless of draft count.
+        for _ in range(32):
+            if not pending:
+                return retired
+            astra.require(tip not in seen, "Cyclic drive history")
+            seen.add(tip)
+            history = self.remote.json(f"log?ref={tip}&limit=1")["commits"]
+            astra.require(isinstance(history, list) and len(history) == 1, "Incomplete drive history")
+            child = history[0]
+            parents = child["parents"]
+            astra.require(child["id"] == tip and isinstance(parents, list), "Inconsistent drive history")
+            if not parents:
+                break
+            tip = astra.commit(parents[0])
+            if tip == base:
+                return retired
+            if anchors is not None:
+                pending = {p: key for p, key in pending.items() if anchors[p] != tip}
+                if not pending:
+                    return retired
+            intermediate = self.remote.tree(tip)
+            rows = {r["path"]: self._identity(r) for r in intermediate["entries"]}
+            changed = [p for p, key in pending.items() if rows.get(p) != key]
+            for path in changed:
+                del pending[path]
+                retired.add(path)
+        return retired.union(pending)
+
+    def _restore(self, tree, interrupted=()):
         receipts, rejected = self._recover(tree)
         attempts = self.journal.renames(tree["commit"])
         moved, retired = self._confirmed_rename(tree, attempts) if attempts else (None, ())
+        retired = set(retired)
+        # The original source of an acknowledged draft can precede our own
+        # write. Check its binding only from that receipt onwards. A proven
+        # local move has already checked both endpoints through to the tip.
+        anchors = {edit.path: pin for _, edit, pin, _ in receipts}
+        if self.pin is None:
+            for edit in self.journal.edits():
+                if edit.expected and edit.path not in anchors:
+                    anchors[edit.path] = edit.expected_pin or edit.pin
+        retired.update(p for p in interrupted if p in self.entries and p not in anchors)
+        if moved:
+            for path in moved:
+                retired.discard(path)
+                anchors.pop(path, None)
+        if anchors:
+            retired.update(self._interrupted_names(tree, anchors=anchors))
         self._load(tree, moved, retired=retired, receipts=receipts, rejected=rejected)
         if moved:
             self.publications += 1
@@ -1149,7 +1216,7 @@ class FileSystem:
             updated = replace(current, expected=content, original=edit.size,
                               mode_changed=mode_pending or newer_mode,
                               keep=min(current.keep, edit.size),
-                              pin=pin, source=edit.path, source_content=content)
+                              pin=pin, source=edit.path, source_content=content, expected_pin=pin)
             self.journal.rebase(current, edit, updated)
 
     def _acknowledge(self, tree, edit):
@@ -1177,10 +1244,14 @@ class FileSystem:
             before = self.pin
         pin = self.remote.head(self.ref)
         if pin != before:
+            # A capable gateway already opens the commit to resolve the
+            # head. An adjacent update costs no extra request or tree.
+            adjacent = getattr(self.remote, "last_transition", None) == (before, pin)
             tree = self.remote.tree(pin)
+            interrupted = () if adjacent else self._interrupted_names(tree, before)
             with self.lock:
                 if self.pin == before and self.writing is None:
-                    self._restore(tree)
+                    self._restore(tree, interrupted)
 
     def synchronize(self, *, force=False):
         """Refresh the branch and publish one stable local generation, if any."""

@@ -36,6 +36,7 @@ class Metadata(unittest.TestCase):
         fs = self.ops.fs
         fs.remote.head.return_value = tree["commit"]
         fs.remote.tree.return_value = tree
+        fs.remote.json.return_value = {"commits": [{"id": tree["commit"], "parents": [fs.pin]}]}
         fs.refresh()
 
     def error(self, number, fn, *args):

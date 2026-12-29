@@ -307,6 +307,7 @@ class Handler(BaseHTTPRequestHandler):
                         "patch_max": PATCH_MAX,
                         "patch_metadata": True,
                         "small_ranges": True,
+                        "head_parents": True,
                         "upload_metadata": True,
                     }
                 )
@@ -319,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
                     snapshot.update(self.server.storage_meter())
                 return self._json(snapshot)
             ref = params.pop("ref", "main")
+            if route == "/v1/head" and params == {"parents": "1"}:
+                return self._json(origin.head_info(ref))
             if route == "/v1/head" and not params:
                 return self._json({"commit": origin.resolve(ref)})
             if route == "/v1/tree" and not params:

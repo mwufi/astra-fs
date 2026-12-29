@@ -599,9 +599,13 @@ class Origin:
         return sorted(execute(store, "list", "refs", "", "", b"").decode().splitlines())
 
     def resolve(self, ref):
+        return self.head_info(ref)["commit"]
+
+    def head_info(self, ref):
         if not ID.fullmatch(ref):
             branch_name(ref)
-        return self.repo.snapshot(ref).id
+        snapshot = self.repo.snapshot(ref)
+        return {"commit": snapshot.id, "parents": snapshot.commit["parents"]}
 
     def log(self, ref, limit):
         tip = self.resolve(ref)

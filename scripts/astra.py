@@ -158,6 +158,8 @@ class Gateway:
         self.origin = f"{parts.scheme}://{parts.netloc}"
         self.token = token
         self.read_attempts = 4
+        self.track_parents = False
+        self.last_transition = None
         self.read_timeout = 90
         self.operation_timeout = None
         self.last_request = None
@@ -255,8 +257,18 @@ class Gateway:
         return decode(raw)
 
     def head(self, ref):
-        pin = commit(self.json("head?" + urlencode({"ref": ref}))["commit"])
+        query = {"ref": ref}
+        if self.track_parents:
+            query["parents"] = "1"
+        value = self.json("head?" + urlencode(query))
+        pin = commit(value["commit"])
         require(not COMMIT.fullmatch(ref) or ref == pin, "gateway changed the pinned commit")
+        self.last_transition = None
+        if self.track_parents:
+            parents = value["parents"]
+            require(isinstance(parents, list) and len(parents) <= 2, "invalid head parents")
+            if parents:
+                self.last_transition = commit(parents[0]), pin
         return pin
 
     def tree(self, ref):

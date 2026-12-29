@@ -142,6 +142,44 @@ class CollaborativeEdits(unittest.TestCase):
         self.b.refresh()
         self.check_conflict()
 
+    def test_adjacent_refresh_has_no_history_request(self):
+        self.a.create(self.folder, "second", 0o755, directory=True)
+        with patch.object(self.b.remote, "json", wraps=self.b.remote.json) as requests:
+            self.b.refresh()
+        self.assertEqual([call.args[0].split("?")[0] for call in requests.call_args_list], ["head", "tree"])
+        self.assertEqual(self.b.paths[PATH], self.old)
+
+    def test_lost_history_page_does_not_advance_the_draft(self):
+        self.draft()
+        base = self.b.pin
+        self.a.remove(self.folder, NAME)
+        self.put(BODY)
+        request = self.b.remote.json
+
+        def offline(route, *args, **kwargs):
+            if route.startswith("log?"):
+                raise astra.Interrupted("offline")
+            return request(route, *args, **kwargs)
+
+        with patch.object(self.b.remote, "json", offline), self.assertRaises(astra.Interrupted):
+            self.b.synchronize()
+        self.assertEqual(self.b.pin, base)
+        self.assertEqual(self.b.status()["pending"], 1)
+        self.assertTrue(self.b.read(self.old, 0, len(BODY)) == DRAFT)
+        self.b.refresh()
+        self.check_conflict()
+
+    def test_recovery_after_local_rename(self):
+        self.draft()
+        parent = self.b.paths["Shots"]
+        self.b.rename(parent, NAME, parent, "next.blend")
+        self.b.close()
+        self.b = self.connect("b")
+        self.assertEqual(self.b.status()["conflicts"], 0)
+        self.assertTrue(self.b.synchronize())
+        self.a.refresh()
+        self.assertTrue(self.a.read(self.a.paths["Shots/next.blend"], 0, len(BODY)) == DRAFT)
+
     def test_deleted_parent_and_recreated_subtree(self):
         old_folder = self.b.paths["Shots"]
         self.a.remove(self.folder, NAME)
