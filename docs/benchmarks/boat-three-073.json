@@ -166,6 +166,29 @@
   },
   "source_tree_sha1": "e628ebb9575331be16ccbcf4c43dbcac0b1fa673",
   "configuration": "Two disposable Linux Boat guests, one Mac loopback NFS mount, FUSE 3 and private tunnel to synthetic S3-compatible storage. Extended and live-mount checks enabled.",
+  "guest_checks_source": "Recorded per-guest console logs from this run",
+  "guest_checks": [
+    {
+      "role": "a",
+      "native_tests_executed": 68,
+      "native_tests_passed": 68,
+      "native_tests_failed": 0,
+      "fuse_differential_steps": [600]
+    },
+    {
+      "role": "b",
+      "native_tests_executed": 68,
+      "native_tests_passed": 68,
+      "native_tests_failed": 0,
+      "fuse_differential_steps": [600, 10000]
+    }
+  ],
+  "post_run_inventory": {
+    "controller_cleanup_completed": true,
+    "scope": "Boat list filtered by this run label, all states",
+    "matching_guests_all_states": 0,
+    "checked_at_utc": "2026-12-29T19:47:23Z"
+  },
   "cli": "python3 -IB scripts/boat-lab.py --new 2 --extended --live-mounts --revision b4013ba3243f9dc384cc42fc41ae9e6a3efd2865",
   "published_equivalent_revision": "9552b3b97343a14e116919c1630d120e9d27faf1",
   "replay_cli": "python3 -IB scripts/boat-lab.py --new 2 --extended --live-mounts --revision 9552b3b97343a14e116919c1630d120e9d27faf1"
