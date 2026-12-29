@@ -1,5 +1,6 @@
 """Exercise native guarded folder sync and its restart boundary with local files only."""
 
+import contextlib
 import errno
 import os
 import subprocess
@@ -10,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import test_astra_sync as peer
 from scripts import astra, astra_sync as sync
 
 
@@ -129,7 +131,7 @@ class GuardTests(unittest.TestCase):
             unlink = folder.unlink_idle
 
             def close_before_unlink(fd, name):
-                if name == "probe":
+                if name == "probe" and not writer.closed:
                     self.edit(writer)
                     writer.close()
                 unlink(fd, name)
@@ -142,12 +144,80 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(self.note.read_bytes(), b"mine")
             self.assertEqual(folder.ledger.rows("F"), self.base)
 
-    def interrupt_probe(self):
+    @darwin
+    def test_racing_save_during_preflight_is_never_replaced(self):
+        with self.workspace(guard_open_files=True) as folder:
+            unlink = folder.unlink_idle
+
+            def save(fd, name):
+                if name == "probe":
+                    tmp = self.note.with_name("save")
+                    tmp.write_bytes(b"mine")
+                    tmp.replace(self.note)
+                unlink(fd, name)
+
+            with patch.object(folder, "unlink_idle", save), self.assertRaises(astra.Conflict):
+                folder.install("note", self.local, self.peer, lambda out: self.fail("download"))
+            self.assertEqual(self.note.read_bytes(), b"mine")
+            self.assertEqual(folder.ledger.rows("F"), self.base)
+            self.assertIsNone(folder.ledger.get("local"))
+
+    @darwin
+    def test_editor_opened_during_transfer_still_blocks_displacement(self):
+        with self.workspace(guard_open_files=True) as folder, contextlib.ExitStack() as stack:
+            def download(out):
+                stack.enter_context(self.note.open("r+b"))
+                out.write(b"peer")
+
+            with self.assertRaises(astra.Interrupted):
+                folder.install("note", self.local, self.peer, download)
+            self.assertIsNone(folder.ledger.get("local"))
+            self.assertEqual(folder.ledger.rows("F"), self.base)
+            self.assertEqual(self.note.read_bytes(), b"base")
+
+    @darwin
+    def test_same_digest_shortcut_does_not_cache_edit_masked_by_probe(self):
+        with self.workspace(guard_open_files=True) as folder:
+            unlink = folder.unlink_idle
+
+            def edit_then_unlink(fd, name):
+                if name == "probe":
+                    with self.note.open("r+b") as writer:
+                        self.edit(writer)
+                unlink(fd, name)
+
+            with patch.object(folder, "unlink_idle", edit_then_unlink):
+                folder.install("note", self.local, self.peer, lambda out: out.write(b"base"))
+            base = folder.ledger.rows("F")
+            files, _ = folder.scan(base, None)
+            self.assertNotEqual(files["note"]["sha"], base["note"]["sha"])
+            self.assertEqual(self.note.read_bytes(), b"mine")
+
+    @darwin
+    def test_conflicting_edit_while_probing_forces_rescan(self):
+        self.note.write_bytes(b"edit")
+        with self.workspace(guard_open_files=True) as folder:
+            local = folder.scan(self.base, None)[0]["note"]
+            unlink = folder.unlink_idle
+
+            def save(fd, name):
+                if name == "probe" and self.note.exists():
+                    with self.note.open("r+b") as writer:
+                        self.edit(writer)
+                unlink(fd, name)
+
+            with patch.object(folder, "unlink_idle", save), self.assertRaises(astra.Conflict):
+                folder.install("note", local, self.peer, lambda out: out.write(b"peer"), "copy")
+            self.assertEqual(self.note.read_bytes(), b"mine")
+            self.assertEqual(list(self.note.parent.iterdir()), [self.note])
+            self.assertEqual(folder.ledger.rows("F"), self.base)
+
+    def interrupt_probe(self, *, preflight=False):
         code = """
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from scripts import astra_sync as sync
-args = sync.arguments(sys.argv[2:])
+args = sync.arguments(sys.argv[3:])
 with sync.workspace(args, "test", pipe_token=True, guard_open_files=True) as folder:
     original = folder.unlink_idle
     def stop(fd, name):
@@ -155,20 +225,25 @@ with sync.workspace(args, "test", pipe_token=True, guard_open_files=True) as fol
             os._exit(67)
         original(fd, name)
     folder.unlink_idle = stop
-    folder.install("note", folder.scan({}, None)[0]["note"])
+    local = folder.scan({}, None)[0]["note"]
+    if sys.argv[2] == "True":
+        folder.install("note", local, dict(size=4, id="b" * 64), lambda out: out.write(b"peer"))
+    else:
+        folder.install("note", local)
 """
-        result = subprocess.run([sys.executable, "-IB", "-c", code, ROOT, self.note.parent,
-                                 "--state-dir", self.args.state_dir], timeout=10)
+        result = subprocess.run(
+            [sys.executable, "-IB", "-c", code, ROOT, str(preflight), self.note.parent,
+             "--state-dir", self.args.state_dir], timeout=10,
+        )
         self.assertEqual(result.returncode, 67)
-        self.assertFalse(self.note.exists())
+        self.assertEqual(self.note.exists(), preflight)
         [stage] = self.note.parent.glob(".astra-sync-*")
-        self.assertTrue((stage / "old").samefile(stage / "probe"))
+        self.assertTrue((self.note if preflight else stage / "old").samefile(stage / "probe"))
         return stage
 
-    @darwin
-    def test_pause_after_restart_restores_interrupted_probe_and_edit(self):
+    def pause_after_interrupted_probe(self, *, preflight):
         with self.note.open("r+b") as writer:
-            self.interrupt_probe()
+            self.interrupt_probe(preflight=preflight)
             self.edit(writer)
             with self.workspace(guard_open_files=True, require_binding=True) as folder:
                 def stop():
@@ -181,6 +256,14 @@ with sync.workspace(args, "test", pipe_token=True, guard_open_files=True) as fol
             self.assertTrue(os.path.samestat(os.fstat(writer.fileno()), self.note.stat()))
         self.assertEqual(self.note.read_bytes(), b"mine")
         self.assertEqual(list(self.note.parent.iterdir()), [self.note])
+
+    @darwin
+    def test_pause_after_restart_restores_interrupted_probe_and_edit(self):
+        self.pause_after_interrupted_probe(preflight=False)
+
+    @darwin
+    def test_pending_pause_recovers_interrupted_preflight_and_edit(self):
+        self.pause_after_interrupted_probe(preflight=True)
 
     @darwin
     def test_recovery_keeps_unfamiliar_probe(self):
@@ -232,6 +315,144 @@ with sync.workspace(args, "test", pipe_token=True, guard_open_files=True) as fol
             self.assertIsNone(folder.ledger.get("local"))
             self.assertEqual(folder.ledger.get("Fnote")["id"], self.peer["id"])
         self.assertEqual(list(self.note.parent.iterdir()), [self.note])
+
+
+@darwin
+class GuardedPeers(unittest.TestCase):
+    def setUp(self):
+        self.lab = peer.SyncTest()
+        self.addCleanup(self.lab.doCleanups)
+        self.lab.setUp()
+        self.lab.seed()
+        self.local = self.lab.a / "note.txt"
+        self.remote = self.lab.b / "note.txt"
+
+    @contextlib.contextmanager
+    def session(self):
+        with patch.dict(os.environ, self.lab.env):
+            args = sync.arguments([str(self.lab.a), *self.lab.options])
+            with sync.workspace(args, self.lab.api.origin, guard_open_files=True) as folder:
+                yield sync.Sync(args, folder)
+
+    def test_large_replacement_waits_without_ranges_and_other_paths_sync(self):
+        data = bytes(astra.BLOCK + 4096)
+        self.remote.write_bytes(data)
+        (self.lab.b / "z-later").write_bytes(b"later")
+        self.lab.invoke(self.lab.b)
+        (self.lab.a / "upload").write_bytes(b"local")
+        with self.session() as worker:
+            before = self.lab.meter()
+            base = worker.ledger.get("Fnote.txt")
+            original = self.local.stat()
+            with self.local.open("rb"):
+                for index in range(3):
+                    result = worker.once(self.lab.api)
+                    self.assertEqual(result["skipped"], ["note.txt"])
+                    self.assertEqual(result["downloaded"], int(index == 0))
+                    self.assertEqual(result["uploaded"], int(index == 0))
+                    self.assertEqual(worker.ledger.get("Fnote.txt"), base)
+                    self.assertIsNone(worker.ledger.get("local"))
+                    self.assertEqual(self.local.read_bytes(), b"base")
+                    st = self.local.stat()
+                    self.assertEqual(sync.stamp(st)[:4], sync.stamp(original)[:4])
+                    self.assertEqual((st.st_mode, st.st_nlink), (original.st_mode, 1))
+                self.assertEqual((self.lab.a / "z-later").read_bytes(), b"later")
+                self.assertIn("work/upload", self.lab.paths())
+                busy = self.lab.meter()
+                self.assertEqual(busy["file_bytes"] - before["file_bytes"], 5)
+                self.assertEqual(busy["ranges"] - before["ranges"], 1)
+            result = worker.once(self.lab.api)
+            self.assertEqual(result["skipped"], [])
+            self.assertEqual(result["downloaded"], 1)
+            self.assertEqual(self.local.read_bytes(), data)
+            self.assertEqual(self.lab.meter()["file_bytes"] - busy["file_bytes"], len(data))
+
+    def test_dirty_writer_does_not_publish_partial_conflict(self):
+        self.remote.write_bytes(b"peer")
+        self.lab.invoke(self.lab.b)
+        with self.session() as worker:
+            with self.local.open("r+b") as writer:
+                os.pwrite(writer.fileno(), b"edit", 0)
+                before = self.lab.meter()
+                result = worker.once(self.lab.api)
+                self.assertEqual(result["skipped"], ["note.txt"])
+                self.assertEqual(result["deferred_conflicts"], ["note.txt"])
+                self.assertEqual(result["conflicts"], [])
+                self.assertEqual(self.lab.meter(), before)
+                GuardTests.edit(writer)
+            result = worker.once(self.lab.api)
+            [copy] = result["conflicts"]
+            self.assertEqual((self.lab.a / copy).read_bytes(), b"mine")
+            self.assertEqual(self.local.read_bytes(), b"peer")
+
+    def test_busy_delete_preserves_ancestors_and_allows_other_deletes(self):
+        path = self.lab.b / "folder" / "busy"
+        path.parent.mkdir()
+        path.write_bytes(b"held")
+        self.lab.invoke(self.lab.b)
+        self.lab.invoke(self.lab.a)
+        path.unlink()
+        path.parent.rmdir()
+        self.remote.unlink()
+        self.lab.invoke(self.lab.b)
+        held = self.lab.a / "folder" / "busy"
+        with self.session() as worker:
+            with held.open("rb"):
+                result = worker.once(self.lab.api)
+                self.assertEqual(result["skipped"], ["folder/busy"])
+                self.assertEqual(result["deleted_local"], 1)
+                self.assertFalse(self.local.exists())
+                self.assertEqual(held.read_bytes(), b"held")
+            self.assertEqual(worker.once(self.lab.api)["deleted_local"], 2)
+            self.assertFalse(held.parent.exists())
+
+    def test_deferred_move_cleanup_keeps_baseline_and_counts(self):
+        self.remote.rename(self.remote.with_name("moved"))
+        self.lab.invoke(self.lab.b)
+        with self.session() as worker:
+            with self.local.open("rb"):
+                result = worker.once(self.lab.api)
+                self.assertEqual(result["skipped"], ["note.txt"])
+                self.assertEqual((result["deleted_local"], result["renamed"]), (0, 1))
+                self.assertIsNotNone(worker.ledger.get("Fnote.txt"))
+                self.assertEqual((self.lab.a / "moved").read_bytes(), b"base")
+            worker.once(self.lab.api)
+            self.assertFalse(self.local.exists())
+            self.assertEqual((self.lab.a / "moved").read_bytes(), b"base")
+
+    def test_busy_final_cleanup_stops_before_claiming_another_journal(self):
+        self.remote.write_bytes(b"peer")
+        (self.lab.b / "z-later").write_bytes(b"later")
+        self.lab.invoke(self.lab.b)
+        with self.session() as worker:
+            unlink = worker.folder.unlink_idle
+
+            def hold_old(fd, name):
+                if name == "old":
+                    with astra.regular(name, directory=fd):
+                        return unlink(fd, name)
+                unlink(fd, name)
+
+            with (
+                patch.object(worker.folder, "unlink_idle", hold_old),
+                self.assertRaises(astra.Interrupted),
+            ):
+                worker.once(self.lab.api)
+            self.assertEqual(worker.ledger.get("local")["path"], "note.txt")
+            self.assertFalse((self.lab.a / "z-later").exists())
+            worker.once(self.lab.api)
+            self.assertIsNone(worker.ledger.get("local"))
+            self.assertEqual((self.lab.a / "z-later").read_bytes(), b"later")
+
+    def test_download_interruption_is_not_a_busy_skip(self):
+        self.remote.write_bytes(b"peer")
+        self.lab.invoke(self.lab.b)
+        with self.session() as worker:
+            with patch.object(self.lab.api, "read", side_effect=astra.Interrupted("network")):
+                with self.assertRaisesRegex(astra.Interrupted, "network"):
+                    worker.once(self.lab.api)
+            self.assertEqual(self.local.read_bytes(), b"base")
+            self.assertIsNone(worker.ledger.get("local"))
 
 
 if __name__ == "__main__":

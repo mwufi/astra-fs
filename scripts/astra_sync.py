@@ -359,6 +359,10 @@ def workspace(args, origin, *, pipe_token=False, local_wal=False, require_bindin
         )
 
 
+class _FileBusy(astra.Interrupted):
+    """A guarded local unlink found an open descriptor."""
+
+
 class Folder:
     def __init__(self, root, work, ledger, binding, allow_import, *, guard_open_files=False):
         self.root = root
@@ -384,9 +388,7 @@ class Folder:
             return
         code = ctypes.get_errno()
         if code == errno.EBUSY:
-            # Let the desktop back off. An immediate conflict replan would
-            # download the same incoming file up to four times.
-            raise astra.Interrupted("file still open, retrying")
+            raise _FileBusy("file still open, retrying")
         if code in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
             raise astra.Error("open-file guard unsupported on this volume")
         raise OSError(code, os.strerror(code))
@@ -406,7 +408,7 @@ class Folder:
                 )
                 try:
                     self.unlink_idle(self.root, alias)
-                except astra.Interrupted:
+                except _FileBusy:
                     return
                 raise astra.Error("open-file guard ignored on this volume")
             finally:
@@ -414,16 +416,25 @@ class Folder:
                     if same(st, info(self.root, item)):
                         os.unlink(item, dir_fd=self.root)
 
-    def probe_idle(self, tmp, old, previous):
-        # Hide the inode first, then check for open descriptors *before*
-        # hashing. An editor could save and close between a hash and unlink.
+    def probe_idle(self, tmp, old, previous, *, parent=None, name="old"):
+        # Before download the visible name stays in place. Probe again after
+        # displacement, since an editor may open it during the transfer.
+        fd = tmp if parent is None else parent
         if (not old or not stat.S_ISREG(old.st_mode) or old.st_nlink != 1
-                or identity(old) != previous[:2]):
+                or identity(old) != previous[:2] or parent is not None and stamp(old) != previous):
             raise astra.Conflict("local file changed during replacement")
-        os.link("old", "probe", src_dir_fd=tmp, dst_dir_fd=tmp, follow_symlinks=False)
+        try:
+            os.link(name, "probe", src_dir_fd=fd, dst_dir_fd=tmp, follow_symlinks=False)
+        except FileNotFoundError:
+            if parent is None:
+                raise
+            raise astra.Conflict("file moved before replacement") from None
         self.unlink_idle(tmp, "probe")
-        current = info(tmp, "old")
-        require(same(old, current), "displaced file changed, manual recovery required")
+        current = info(fd, name)
+        if parent is None:
+            require(same(old, current), "displaced file changed, manual recovery required")
+        elif not same(old, current) or current.st_nlink != 1 or stamp(current)[:4] != previous[:4]:
+            raise astra.Conflict("local file changed during replacement")
         return current
 
     def check_root(self):
@@ -513,15 +524,15 @@ class Folder:
                 raise
             os.fsync(fd)
 
-    def replicated(self, path, tmp, old, replacing):
-        """Only release a displaced, unlinked file if its bytes are safely replicated."""
-        previous = self.ledger.get("F" + path)
+    def replicated(self, path, tmp, old, replacing, *, conflict=None):
+        """Check displaced bytes against the baseline or the planned conflict copy."""
+        previous = conflict or self.ledger.get("F" + path)
         if previous is None or old.st_nlink != 1:
             return False
         with astra.regular("old", directory=tmp) as stream:
-            if sys.platform == "darwin":
+            if not conflict and sys.platform == "darwin":
                 finder_metadata(stream.fileno(), None, path, replacing=replacing)
-            if replacing:
+            if replacing and not conflict:
                 new = info(tmp, "new")
                 if new is None or new.st_mode & 0o600 != old.st_mode & 0o600:
                     return False
@@ -566,10 +577,11 @@ class Folder:
                     if probe is not None:
                         # A crash or EBUSY left the extra link. Never remove an
                         # unfamiliar file or mistake this alias for an editor save.
+                        owner = old if old is not None else target
                         require(
-                            not job.get("done") and same(old, probe) and old.st_nlink == 2
-                            and stat.S_ISREG(old.st_mode) and job["previous"]
-                            and identity(old) == job["previous"][:2],
+                            not job.get("done") and same(owner, probe) and probe.st_nlink == 2
+                            and stat.S_ISREG(probe.st_mode) and job["previous"]
+                            and identity(probe) == job["previous"][:2],
                             "unexpected sync probe, manual recovery required",
                         )
                         os.unlink("probe", dir_fd=tmp)
@@ -658,7 +670,7 @@ class Folder:
                 "path": path, "stage": stage, "identity": identity(info(fd, stage)),
                 "previous": local and local["stamp"], "copy": copy and copy.rpartition("/")[2],
             }
-            if self.guard_open_files and local and not copy:
+            if self.guard_open_files and local:
                 job["guard_open_files"] = True
             with self.ledger.db:
                 self.ledger.put("local", job)
@@ -668,6 +680,13 @@ class Folder:
                     if remote:
                         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
                         with os.fdopen(os.open("new", flags, 0o600, dir_fd=tmp), "wb") as stream:
+                            if local and self.guard_open_files:
+                                current = self.probe_idle(
+                                    tmp, info(fd, name), local["stamp"], parent=fd, name=name
+                                )
+                                # A link changes ctime. Use this stamp only to
+                                # detect further edits during this transfer.
+                                local = dict(local, stamp=stamp(current))
                             if local:
                                 retain(stream.fileno())
                             sink = Digest(stream)
@@ -686,7 +705,8 @@ class Folder:
                     self.unchanged(path, local)
                     if local and row and local["sha"] == row["sha"]:
                         with self.ledger.db:
-                            self.ledger.put("F" + path, dict(row, stamp=local["stamp"]))
+                            mark = local["stamp"][:2] if self.guard_open_files else local["stamp"]
+                            self.ledger.put("F" + path, dict(row, stamp=mark))
                         return False
                     if remote:
                         job["incoming"] = row
@@ -702,8 +722,11 @@ class Folder:
                             captured = self.probe_idle(tmp, captured, job["previous"])
                         # A rename changes ctime. Matching size and mtime alone
                         # cannot prove the displaced bytes are still the baseline.
-                        if (stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1
-                                or not copy and not self.replicated(path, tmp, captured, bool(remote))):
+                        if stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1:
+                            raise astra.Conflict("local file changed during replacement")
+                        if (not copy or self.guard_open_files) and not self.replicated(
+                            path, tmp, captured, bool(remote), conflict=local if copy else None
+                        ):
                             raise astra.Conflict("local file changed during replacement")
                         if not copy:
                             job["verified"] = stamp(captured)
@@ -1078,7 +1101,17 @@ class Sync:
             local[path] = self.folder.mkdir(path)
         for path in pulls:
             self.checkpoint()
-            self.fetch(path, local, remote, plan, batch=batch)
+            try:
+                self.fetch(path, local, remote, plan, batch=batch)
+            except _FileBusy:
+                # A busy final unlink can leave a live journal. It must be
+                # recovered before the next install can claim the same slot.
+                if self.ledger.get("local") is not None:
+                    raise
+                plan.pull.remove(path)
+                plan.skipped.add(path)
+                if path in plan.conflicts:
+                    plan.deferred_conflicts.add(path)
 
         # A metadata move is conditional on the same tree as our comparison.
         # Create all missing parents explicitly and delete empty folders last.
@@ -1114,7 +1147,15 @@ class Sync:
             raise astra.Conflict("branch advanced during synchronization")
         for path in sorted(plan.remove_here):
             self.checkpoint()
-            self.folder.install(path, local[path])
+            try:
+                self.folder.install(path, local[path])
+            except _FileBusy:
+                if self.ledger.get("local") is not None:
+                    raise
+                if path not in plan.reuse.values():  # a completed move already excludes its source
+                    plan.remove_here.remove(path)
+                plan.skipped.add(path)
+                empty_here.difference_update(ancestors(path))
         for path in sorted(empty_here, reverse=True):
             self.checkpoint()
             self.folder.rmdir(path, local[path])
