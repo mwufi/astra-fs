@@ -1,5 +1,47 @@
 namespace drift.store
 
+test "only bucket and prefix reach the S3 worker" {
+    for root in ["s3://bucket", "s3://bucket/", "s3://test-bucket/prefix/v1.0_test/"] {
+        assert valid_s3_root(root)
+    }
+    for bad in ["s3://", "s3:///bucket", "s3://user@bucket", "s3://bucket?key=secret",
+                "s3://bucket/p#fragment", "s3://bucket//p", "s3://bucket/../other",
+                "s3://bucket/path\nother", "s3://bucket/%2f"] {
+        assert !valid_s3_root(bad)
+    }
+}
+
+test "native S3 reader validates reply lengths before reading payloads" {
+    check_reply("get", "refs/main", "", 0, 64)?
+    check_reply("range", "packs/a", "8", 0, 8)?
+    check_reply("range", "packs/a", "0", 0, 0)?
+    check_reply("cas", "refs/main", "", 0, 0)?
+    assert (try check_reply("get", "refs/main", "", 0, 63)).is_err()
+    assert (try check_reply("get", "packs/a", "", 0, 134_217_729)).is_err()
+    assert (try check_reply("range", "packs/a", "8", 0, 7)).is_err()
+    assert (try check_reply("range", "packs/a", "8", 0, 9)).is_err()
+    assert (try check_reply("cas", "refs/main", "", 0, 1)).is_err()
+    assert (try check_reply("put", "packs/a", "", 0, 1)).is_err()
+}
+
+test "only a definitive S3 conditional rejection is a CAS conflict" {
+    let stale = try check_reply("cas", "refs/main", "", 3, 0)
+    assert stale is .Err(Problem { reason: "conflict" })
+    let missing = try check_reply("get", "refs/main", "", 4, 0)
+    assert missing is .Err(Problem { reason: "missing" })
+    let malformed = try check_reply("cas", "refs/main", "", 3, 1)
+    assert malformed is .Err(Problem { reason: "invalid S3 error frame" })
+    let wrong = try check_reply("get", "refs/main", "", 3, 0)
+    assert wrong is .Err(Problem { reason: "S3 request failed" })
+    for code in 1..256 {
+        if code == 3 { continue }
+        let result = try check_reply("cas", "refs/main", "", code.to_u8(), 0)
+        assert result.is_err()
+        assert !(result is .Err(Problem { reason: "conflict" }))
+        assert !(result is .Err(Problem { reason: "missing" }))
+    }
+}
+
 test "immutable object, exact ranges, root creation and reference CAS" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("drift")?

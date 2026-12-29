@@ -181,21 +181,36 @@ pub struct Client {
     priv worker: Option<std.sys.IoChild>
 }
 
+// The worker's only store argument is a bucket and optional prefix. Reject
+// userinfo, query strings and ambiguous paths before spawning any child.
+priv fn valid_s3_root(root: str) -> bool {
+    if !root.starts_with("s3://") { return false }
+    let parts = root.split("/")
+    if parts.len() < 3 || !valid_part(parts[2]) { return false }
+    for i in 3..parts.len() {
+        if i + 1 == parts.len() && parts[i].is_empty() { continue }
+        if !valid_part(parts[i]) { return false }
+    }
+    true
+}
+
 pub fn connect(root: str) -> Client
     needs { std.sys.Process, std.sys.Env } fails { Problem, std.sys.IoError } {
     if !root.starts_with("s3://") {
         return Client { root: root.clone(), worker: .None }
     }
-    validate(root, "refs")?
+    if !valid_s3_root(root) { fail Problem { reason: "expected s3://bucket/prefix" } }
     let bridge = std.sys.Env.var("DRIFT_S3_BRIDGE") ?? ""
     if !bridge.starts_with("/") {
         fail Problem { reason: "set DRIFT_S3_BRIDGE to the absolute path of store/s3_bridge.py" }
     }
     let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "-I")
+    std.sys.arg(mut cmd, "-B")
     std.sys.arg(mut cmd, bridge)
     std.sys.arg(mut cmd, root)
     let options = std.sys.SpawnOptions.piped()
-    options.stderr = .Inherit
+    options.stderr = .Null
     let worker = std.sys.spawn_io(cmd, options)?
     Client { root: root.clone(), worker: .Some(worker) }
 }
@@ -205,6 +220,30 @@ pub fn close(move client: Client) needs { std.sys.Process } {
     match move worker {
         .Some(child) => { let _ = try std.sys.IoChild.close_exit(move child) },
         .None => ()
+    }
+}
+
+// Accept only the worker's status byte. In particular, an unexpected status
+// must never tell a publisher to create a missing ref or report a conflict.
+priv fn check_reply(op: str, key: str, length: str, status: u8, n: u64) fails { Problem } {
+    if n > MAX_OBJECT_BYTES { fail Problem { reason: "S3 response too large" } }
+    if status != 0 && n != 0 { fail Problem { reason: "invalid S3 error frame" } }
+    match status {
+        0 => (),
+        3 if op == "cas" => fail Problem { reason: "conflict" },
+        4 if op == "get" || op == "range" => fail Problem { reason: "missing" },
+        5 => fail Problem { reason: "S3 throttled (HTTP 429)" },
+        6 => fail Problem { reason: "S3 access denied" },
+        7 => fail Problem { reason: "S3 server error (HTTP 5xx)" },
+        8 => fail Problem { reason: "S3 ReadTimeoutError" },
+        9 => fail Problem { reason: "S3 transport error" },
+        10 => fail Problem { reason: "S3 worker setup failed" },
+        _ => fail Problem { reason: "S3 request failed" }
+    }
+    if ((op == "cas" || op == "put") && n != 0) ||
+       (op == "get" && key.starts_with("refs/") && n != 64) ||
+       (op == "range" && length != "$n") {
+        fail Problem { reason: "invalid S3 response length" }
     }
 }
 
@@ -220,19 +259,13 @@ priv fn exchange(mut child: std.sys.IoChild, key: str, op: str, a: str, b: str, 
         if child.read_stdout_some(mut reply)? == 0 { fail Problem { reason: "S3 worker closed" } }
     }
     let n = std.bytes.load_u32_le(reply.view_of(), 1).to_u64()
-    if n > MAX_OBJECT_BYTES { fail Problem { reason: "S3 response too large" } }
+    if reply.len() > 5 + n { fail Problem { reason: "invalid S3 response" } }
+    check_reply(op, key, b, reply.byte(0), n)?
     while reply.len() < 5 + n {
         if child.read_stdout_some(mut reply)? == 0 { fail Problem { reason: "incomplete S3 response" } }
     }
-    if reply.len() != 5 + n || (n != 0 && (reply.byte(0) != 0 || op == "cas" || op == "put")) {
-        fail Problem { reason: "invalid S3 response" }
-    }
-    match reply.byte(0) {
-        0 => std.slice.to_vec(reply.view_range(5, 5 + n)),
-        3 => fail Problem { reason: "conflict" },
-        4 => fail Problem { reason: "missing" },
-        _ => fail Problem { reason: "S3 request failed" }
-    }
+    if reply.len() != 5 + n { fail Problem { reason: "invalid S3 response" } }
+    std.slice.to_vec(reply.view_range(5, 5 + n))
 }
 
 priv fn remote(mut c: Client, key: str, op: str, a: str, b: str, data: [u8]) -> Vec<u8>
@@ -249,7 +282,7 @@ priv fn remote(mut c: Client, key: str, op: str, a: str, b: str, data: [u8]) -> 
                 }
             }
             exchange(mut child, key, op, a, b, data) catch {
-                std.sys.IoError { kind, path } => fail Problem { reason: "S3 worker: $path: $kind" },
+                std.sys.IoError { .. } => fail Problem { reason: "S3 worker communication failed" },
                 _ => ?
             }
         },
