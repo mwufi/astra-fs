@@ -540,6 +540,8 @@ class Folder:
     def rmdir(self, path, row):
         self.unchanged(path, row)
         with self.parent(path) as fd:
+            if "review_stamp" in row and self.review_stamp(path, row, parent=fd) != row["review_stamp"]:
+                raise astra.Conflict("folder changed since deletion review")
             try:
                 os.rmdir(path.rpartition("/")[2], dir_fd=fd)
             except OSError as exc:
@@ -555,14 +557,24 @@ class Folder:
                 raise astra.Conflict("move metadata changed during sync")
             return digest
 
-    def review_stamp(self, path, row):
+    def review_stamp(self, path, row, *, parent=None):
         """Bind offline deletion approval to the exact file or directory."""
+        if row["sha"] == DIR:
+            # Staging a child changes directory size and timestamps. Compare
+            # the directory identity, permissions and actual Finder metadata.
+            root, parts = ((self.root, checked(path).split("/")) if parent is None
+                           else (parent, [path.rpartition("/")[2]]))
+            with directory(root, parts) as fd:
+                st = os.fstat(fd)
+                if identity(st) != row["stamp"]:
+                    raise astra.Conflict("folder changed during review")
+                meta = finder_metadata(fd, None, path, snapshot=True) if sys.platform == "darwin" else None
+                if stamp(os.fstat(fd)) != stamp(st):
+                    raise astra.Conflict("folder metadata changed during review")
+                return [*row["stamp"], getattr(st, "st_birthtime", None), st.st_uid, st.st_gid,
+                        stat.S_IMODE(st.st_mode), meta]
         with self.parent(path) as fd:
             current = info(fd, path.rpartition("/")[2])
-        if row["sha"] == DIR:
-            if not current or not stat.S_ISDIR(current.st_mode) or identity(current) != row["stamp"]:
-                raise astra.Conflict("folder changed during review")
-            return stamp(current)
         if not current or stamp(current) != row["stamp"]:
             raise astra.Conflict("file changed during review")
         if sys.platform != "darwin":
@@ -1304,7 +1316,7 @@ class Sync:
             # Byte reuse among duplicates does not make a deletion harmless.
             carried = {plan.reuse[path] for path in plan.carry}
             plan.deletes_here = sorted((plan.remove_here - carried) | empty_here)
-            plan.delete_rows = {p: local[p] for p in plan.deletes_here}
+            plan.delete_rows = {p: local[p] for p in plan.remove_here | empty_here}
             plan.deletes_there = sorted(plan.remove_there | empty_there)
             self.before_apply(self.pin, plan, remote, missing)
         pulls = sorted(plan.pull)

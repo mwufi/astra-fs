@@ -419,6 +419,14 @@ class DeleteReview(unittest.TestCase):
             self.assertEqual(self.after_work(proc)["phase"], "ready")
         self.assertFalse(folder.exists())
 
+    @unittest.skipUnless(sys.platform == "darwin", "guarded Mac deletion")
+    def test_busy_move_alone_does_not_invalidate_parent_removal(self):
+        with self.busy_subfolder(move=True) as (proc, reader, folder, _):
+            reader.close()
+            self.assertEqual(self.after_work(proc)["phase"], "ready")
+        self.assertFalse(folder.exists())
+        self.assertEqual((self.mac.folder / "final").read_bytes(), b"footage")
+
     @unittest.skipUnless(sys.platform == "darwin", "local Finder comments")
     def test_busy_move_preserves_review_for_parent_with_new_comment(self):
         # The one-to-one move carries the clip's metadata. Its source folder

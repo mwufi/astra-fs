@@ -110,7 +110,8 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             raise Paused("stopping")
 
     reviewed = False
-    approved_here = set()
+    approved_here = {}
+    pending = {}
     with sync.directory(None, (root / "state").parts[1:]) as storage:
         wal = sync._local_apfs(storage)
     with sync.workspace(args, identity, pipe_token=True, require_binding=resume, local_wal=wal,
@@ -126,6 +127,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 raise Paused("changed")
             # A disconnected machine may have lost a folder or a peer may
             # have recreated the selected root. Ask before replaying removals.
+            approved_here.clear()
             if check_deletions and (plan.deletes_here or plan.deletes_there):
                 # Confirm the exact scope, pinned branch and list. Equal counts
                 # on a different set of paths do not carry permission forward.
@@ -133,7 +135,12 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 marks = [folder.review_stamp(p, plan.delete_rows[p]) for p in here]
                 selection = [key, commit, limit, here, marks, there]
                 review = hashlib.sha256(json.dumps(selection).encode()).hexdigest()
-                if config.get("approvedDeletes") != review:
+                approved_here.update(zip(here, marks))
+                accepted = config.get("approvedDeletes") == review
+                if pending:
+                    # Even a successful upload by this worker changes the pin.
+                    accepted = commit == pin and not there and pending == approved_here
+                if not accepted:
                     def sample(paths):
                         # Keep the private status line small even for deeply
                         # nested paths. Preserve the filename in the sample.
@@ -142,7 +149,13 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     state.update(deletesHere=len(here), deletesThere=len(there), reviewKey=review,
                                  sampleHere=sample(here), sampleThere=sample(there), commit=commit)
                     raise Paused("review")
-                approved_here.update(here)
+                for path, row in plan.delete_rows.items():
+                    if row["sha"] == sync.DIR:
+                        row["review_stamp"] = approved_here[path]
+                    elif path not in approved_here and any(p in approved_here for p in sync.ancestors(path)):
+                        # A one-to-one move can install its successor yet
+                        # leave the busy source under a reviewed directory.
+                        approved_here[path] = folder.review_stamp(path, row)
             reviewed = True
             required = sum(remote[p]["size"] for p in plan.pull)
             space = os.fstatvfs(folder.root)
@@ -172,10 +185,10 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     # most three scans. Keep checking access and head each tick.
                     busy = set(result.get("busy", ()))
                     probes = 3 if watched and not busy and quiet(result) else 0
-                    # A busy removal may remain pending after other work
-                    # succeeds. Keep checking the original approval until then.
-                    approved_here.intersection_update(busy)
-                    check_deletions = bool(approved_here)
+                    # A busy child also postpones removal of its parents.
+                    held = busy | {p for child in busy for p in sync.ancestors(child)}
+                    pending = {p: mark for p, mark in approved_here.items() if p in held}
+                    check_deletions = bool(pending)
                     send(phase="retrying" if busy else "ready", commit=result["commit"],
                          skipped=len(result["skipped"]) - len(busy),
                          deferredConflicts=len(set(result["deferred_conflicts"]) - busy),
