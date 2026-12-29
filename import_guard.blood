@@ -1,0 +1,127 @@
+namespace drift
+
+// The desktop supplies the digest from its trusted folder plan, together with
+// the reviewed branch, base and path. That plan also checks private roots and
+// Unicode name aliases. Bind the exact path and bytewise-sorted source rows
+// here, using scripts/astra_folder.py's canonical ASCII JSON and no timestamps.
+priv fn manifest_string(mut out: std.bytes.Bytes, value: str) {
+    std.json.push_str_with(mut out,value,.{escape_del:true,escape_non_ascii:true})
+}
+
+priv fn import_manifest(path: str, rows: [format.Entry]) -> str {
+    let hash = std.crypto.Sha256.new()
+    let out = std.bytes.Bytes.new()
+    out.push_str("[\"astra-folder-v1\",")
+    manifest_string(mut out,path)
+    out.push_str("]")
+    hash.update(out.view_of())
+    for row in rows {
+        out.clear()
+        out.push_str("[")
+        manifest_string(mut out,row.path)
+        out.push_str(",")
+        manifest_string(mut out,row.kind)
+        out.push_str(",")
+        if row.kind == "file" {
+            out.push_str("[")
+            out.push_u64(row.mode)
+            out.push_str(",")
+            out.push_u64(row.size)
+            out.push_str(",[")
+            for i in 0..row.chunks.len() {
+                if i > 0 { out.push_str(",") }
+                out.push_str("[")
+                manifest_string(mut out,row.chunks[i].id)
+                out.push_str(",")
+                out.push_u64(row.chunks[i].size)
+                out.push_str("]")
+            }
+            out.push_str("]]")
+        } else if row.kind == "link" {
+            manifest_string(mut out,row.target)
+        } else {
+            out.push_u64(row.mode)
+        }
+        out.push_str("]")
+        hash.update(out.view_of())
+    }
+    std.enc.hex_32(hash.finish())
+}
+
+priv fn import_changed() -> format.Invalid {
+    bad("source changed, review the folder again")
+}
+
+priv struct ImportScan {
+    guarded: bool
+    stamps: Map<str,std.sys.Stat>
+    links: Map<str,str>
+}
+
+priv fn record_import_stat(mut scan: ImportScan, path: str, info: std.sys.Stat, device: u64, again: bool)
+    fails {format.Invalid} {
+    if again {
+        if scan.stamps.lookup(path) != .Some(info) { fail import_changed() }
+        return
+    }
+    if scan.guarded {
+        if info.dev != device { fail bad("nested filesystems are unsupported") }
+        if (info.mode.to_u64() & 3584) != 0 { fail bad("special permission bits are unsupported") }
+    }
+    if scan.stamps.contains(path) { fail import_changed() }
+    scan.stamps.insert(path.clone(),info)
+}
+
+// Reopen every component to detect a replaced ancestor or root. Compare the
+// entire namespace including links, empty directories and already-read files.
+priv fn recheck_import(mut scan: ImportScan, source: str, path: str)
+    needs {std.os.Libc} fails {format.Invalid} {
+    try {
+        let dir = import_source(source)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let _ = import_inventory(dir,path,mut scan,true)?
+        // A parent of the open root may itself have moved during the walk.
+        let current = import_source(source)?
+        defer std.os.DirFd.close_quiet(move current)
+        if scan.stamps.lookup("") != .Some(std.sys.stat_meta(current.borrow().fstat()?)) {
+            fail import_changed()
+        }
+    } catch {
+        std.os.Errno {..} | format.Invalid {..} => fail import_changed()
+    }
+}
+
+// Keep only logical chunk IDs and lengths until the complete manifest matches.
+// As in capture_fd, retain at least one v1 maximum chunk of lookahead unless
+// this window reaches EOF. No bytes from this pass can enter the packer.
+priv fn review_chunks(fd: std.os.Fd, mut row: format.Entry)
+    needs {std.sys.Fs} fails {std.sys.IoError,format.Invalid} {
+    let pos: u64 = 0
+    while pos < row.size {
+        let left = row.size - pos
+        let bytes = std.sys.Fs.read_exact_at(fd,pos,std.num.min(left,2*chunk.MAX_SIZE))?
+        let at: u64 = 0
+        while at < bytes.len() {
+            if bytes.len() < left && bytes.len()-at < chunk.MAX_SIZE { break }
+            let n = chunk.cut(bytes[at..bytes.len()])
+            if n == 0 || n > bytes.len()-at { fail bad("bad chunk boundary") }
+            row.chunks.push(format.Locator {id:digest(bytes[at..at+n]),size:n,pack:"",offset:0,total:0})
+            at += n
+        }
+        pos += at
+    }
+}
+
+priv fn upload_reviewed(mut packer: Packer, mut s: Session, fd: std.os.Fd, mut row: format.Entry)
+    needs {std.sys.Fs,std.sys.Process} fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let pos: u64 = 0
+    for loc in mut row.chunks {
+        let block = std.sys.Fs.read_exact_at(fd,pos,loc.size)?
+        // Packer.add may flush immediately. Check these exact bytes first,
+        // even on filesystems with coarse or cached modification timestamps.
+        if digest(block) != loc.id { fail import_changed() }
+        loc = packer.add(mut s,block)?
+        pos += loc.size
+    }
+    if pos != row.size { fail import_changed() }
+}

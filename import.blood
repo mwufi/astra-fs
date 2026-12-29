@@ -171,19 +171,23 @@ priv fn import_link(dir: std.os.DirFd, name: str) -> str
 
 // DirCursor exposes raw names, so invalid UTF-8 cannot be silently skipped.
 // Use fstatat/readlinkat against the same directory, never a synthesized path.
-priv fn import_inventory(root: std.os.DirFd, destination: str, mut files: Map<str,std.sys.Stat>) -> Vec<format.Entry>
+priv fn import_inventory(root: std.os.DirFd, destination: str, mut scan: ImportScan, again: bool) -> Vec<format.Entry>
     needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
     let todo: Vec<str> = [""]
-    files.insert("",std.sys.stat_meta(root.borrow().fstat()?))
+    let top = std.sys.stat_meta(root.borrow().fstat()?)
+    record_import_stat(mut scan,"",top,top.dev,again)?
+    let seen: Set<str> = Set.new()
     let rows: Vec<format.Entry> = []
     let buf = std.bytes.Bytes.new()
     while !todo.is_empty() {
         let path = todo.pop() ?? ""
         let dir = import_walk(root.open_dir_at_nofollow(".")?, path)?
         defer std.os.DirFd.close_quiet(move dir)
-        let .Some(info) = files.remove(path) else { fail bad("missing source directory") }
+        let .Some(info) = scan.stamps.lookup(path) else { fail bad("missing source directory") }
         if std.sys.stat_meta(dir.borrow().fstat()?) != info { fail bad("source directory changed") }
-        rows.push(format.Entry {path:path.clone(),kind:"dir",mode:info.mode.to_u64() & 511,mtime:info.modified.ns})
+        if !again {
+            rows.push(format.Entry {path:path.clone(),kind:"dir",mode:info.mode.to_u64() & 511,mtime:info.modified.ns})
+        }
         let cursor = std.os.DirCursor.new()
         while cursor.next(dir, mut buf, 32768)? is .Some(d) {
             let name = std.text.from_utf8_slice(buf.view_range(d.name_off,d.name_off+d.name_len)) catch {
@@ -194,19 +198,28 @@ priv fn import_inventory(root: std.os.DirFd, destination: str, mut files: Map<st
             let full = at_path(path, name)
             format.check_portable(at_path(destination, full))?
             let st = std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+            record_import_stat(mut scan,full,st,top.dev,again)?
+            // A repeated directory entry must never compensate for a missing
+            // one when a concurrent writer changes the enumeration order.
+            if again && !seen.insert(full.clone()) { fail import_changed() }
             if st.kind is .Dir {
-                files.insert(full.clone(),st)
                 todo.push(move full)
+                continue
+            }
+            if again {
+                if st.kind is .Symlink && scan.links.get_cloned(full) != .Some(import_link(dir,name)?) {
+                    fail import_changed()
+                }
                 continue
             }
             let row = format.Entry {path:full,kind:"file",mode:st.mode.to_u64() & 511,mtime:st.modified.ns}
             if st.kind is .File {
                 row.size = st.len
-                files.insert(row.path.clone(),st)
             } else if st.kind is .Symlink {
                 row.kind = "link"
                 row.target = import_link(dir,name)?
                 format.check_entry(row)?
+                if scan.guarded { scan.links.insert(row.path.clone(),row.target.clone()) }
             } else {
                 fail bad("unsupported special file: ${row.path}")
             }
@@ -214,6 +227,7 @@ priv fn import_inventory(root: std.os.DirFd, destination: str, mut files: Map<st
         }
         if std.sys.stat_meta(dir.borrow().fstat()?) != info { fail bad("source directory changed") }
     }
+    if again && seen.len()+1 != scan.stamps.len() { fail import_changed() }
     rows.sort_by { a,b => std.text.cmp(a.path,b.path) }
     rows
 }
@@ -225,7 +239,8 @@ priv fn import_file(parent: std.os.DirFd, path: str) -> std.os.Fd from {}
     parent.open_at_bytes(name,flags,0)?
 }
 
-priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut window: ImportWindow)
+priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut window: ImportWindow,
+    manifest: str, mut scan: ImportScan)
     needs {std.sys.Fs, std.sys.Process, std.os.Libc}
     fails {std.sys.IoError, std.os.Errno, format.Invalid, store.Problem} {
     let dir = import_source(source)?
@@ -241,16 +256,37 @@ priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut windo
 
     // Validate links while paths are still relative to the source. A deep
     // destination must never grant additional parent hops to a source link.
-    let files: Map<str,std.sys.Stat> = Map.new()
-    let incoming = import_inventory(dir, path, mut files)?
+    let incoming = import_inventory(dir,path,mut scan,false)?
     let packer = Packer.start(window.rows)
+    if scan.guarded {
+        s.import_files(dir,mut incoming,scan,mut packer,true)?
+        if import_manifest(path,incoming) != manifest { fail import_changed() }
+        recheck_import(mut scan,source,path)?
+    }
+    s.import_files(dir,mut incoming,scan,mut packer,false)?
+    if scan.guarded {
+        if import_manifest(path,incoming) != manifest { fail import_changed() }
+    } else {
+        // Ordinary imports need no further source checks while writing pages.
+        scan.stamps = Map.new()
+    }
+    packer.finish(mut s, mut incoming)?
+    validate_tree(incoming)?
+    for row in mut incoming { row.path = at_path(path, row.path) }
+    window.rows.append_move(move incoming)
+}
+
+priv fn Session.import_files(mut s: Session, dir: std.os.DirFd, mut incoming: Vec<format.Entry>,
+    scan: ImportScan, mut packer: Packer, review: bool)
+    needs {std.sys.Fs, std.sys.Process, std.os.Libc}
+    fails {std.sys.IoError, std.os.Errno, format.Invalid, store.Problem} {
     // Adjacent files in a package often share a parent. Pin it once per run.
     let parent = dir.open_dir_at_nofollow(".")?
     defer std.os.DirFd.close_quiet(move parent)
     let current = ""
     for row in mut incoming {
         if row.kind == "file" {
-            let .Some(expected) = files.lookup(row.path) else { fail bad("missing source metadata") }
+            let .Some(expected) = scan.stamps.lookup(row.path) else { fail bad("missing source metadata") }
             let folder = std.path.parent(row.path) ?? ""
             if folder != current {
                 let next = import_walk(dir.open_dir_at_nofollow(".")?, folder)?
@@ -259,16 +295,39 @@ priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut windo
             }
             let fd = import_file(parent, row.path)?
             defer std.sys.Fs.close_quiet(move fd)
-            packer.capture_fd(mut s, row.path.clone(), fd, mut row, expected)?
+            if !scan.guarded {
+                packer.capture_fd(mut s, row.path.clone(), fd, mut row, expected)?
+                continue
+            }
+            if std.sys.Fs.stat_fd(fd)? != expected { fail import_changed() }
+            if review { review_chunks(fd,mut row)? }
+            else { upload_reviewed(mut packer,mut s,fd,mut row)? }
+            let end = std.bytes.Bytes.new()
+            if std.sys.Fs.read_at(fd,row.size,1,mut end)? != 0 || std.sys.Fs.stat_fd(fd)? != expected {
+                fail import_changed()
+            }
         }
     }
-    packer.finish(mut s, mut incoming)?
-    validate_tree(incoming)?
-    for row in mut incoming { row.path = at_path(path, row.path) }
-    window.rows.append_move(move incoming)
 }
 
 pub fn Session.import_folder(mut s: Session, branch: str, base: str, source: str, path: str, message: str)
+    -> str needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
+    fails {std.sys.IoError, format.Invalid, store.Problem} {
+    s.import_into(branch,base,source,path,message,"")?
+}
+
+pub fn Session.import_reviewed(mut s: Session, branch: str, base: str, source: str, path: str, message: str, manifest: str)
+    -> str needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
+    fails {std.sys.IoError, format.Invalid, store.Problem} {
+    format.check_id(manifest)?
+    if !source.starts_with("/") || source.len() == 1 { fail bad("expected an absolute folder below root") }
+    format.check_path(source[1..source.len()])?
+    let first = path[0..(std.text.find(path,"/") ?? path.len())].clone()
+    if std.text.ascii_lower_str(first) == ".astra.json" { fail bad("reserved destination") }
+    s.import_into(branch,base,source,path,message,manifest)?
+}
+
+priv fn Session.import_into(mut s: Session, branch: str, base: str, source: str, path: str, message: str, manifest: str)
     -> str needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
     format.check_id(base)?
@@ -280,12 +339,16 @@ pub fn Session.import_folder(mut s: Session, branch: str, base: str, source: str
     if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
     let c = s.commit(base)?
     let window = s.import_window(c, path)?
-    s.capture_folder(source, path, mut window) catch {
+    let scan = ImportScan {guarded:!manifest.is_empty(),stamps:Map.new(),links:Map.new()}
+    s.capture_folder(source,path,mut window,manifest,mut scan) catch {
         std.os.Errno {code} => fail std.sys.io_of(code,source),
         _ => ?
     }
     let pages = s.import_pages(c, move window)?
-    s.publish(branch, base, "", message, move pages)?
+    let id = s.stage_commit(base,"",message,move pages)?
+    if scan.guarded { recheck_import(mut scan,source,path)? }
+    s.publish_candidate(branch,base,id)?
+    id
 }
 
 test "import pins the original directory and rejects aliases to the same source inodes" {

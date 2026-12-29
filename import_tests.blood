@@ -170,3 +170,118 @@ test "import never adopts an orphan from a corrupt page or the next page" {
         }
     }
 }
+
+priv fn reject_review(mut s: Session, base: str, source: str, path: str, manifest: str) -> bool
+    needs {std.sys.Host, std.os.Libc} fails {std.sys.IoError,store.Problem} {
+    try {
+        let _ = s.import_reviewed("main",base,source,path,"reject",manifest)?
+    } catch {
+        format.Invalid {..} => return true,
+        _ => ?
+    }
+    false
+}
+
+test "reviewed import accepts the desktop plan and rejects stale inputs before any puts" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-plan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let source = tmp.join("src")?
+        let base_dir = tmp.join("seed")?
+        let bin = at_path(source,".bin")
+        let exe = at_path(source,"foo")
+        for dir in [base_dir.clone(),source.clone(),bin.clone()] { std.sys.Fs.create_dir_mode(dir,448)? }
+        std.sys.Fs.write_atomic(exe,"command")?
+        permissions(exe,489)?
+        std.sys.Fs.symlink("../foo",at_path(bin,"app"))?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let base = s.push_tree("main","",base_dir,"initial")?
+        let puts = s.puts
+        // scripts.astra_folder._summary for two 0700 directories, one link
+        // and "foo" (0751, seven bytes), at destination "apps/pkg".
+        let plan = "881b6e199fd0ec14538a8a2460c6ea62c78a9093ec04568fdcc9fb4869b601d3"
+        assert reject_review(mut s,base,source,"apps/pkg","")?
+        assert reject_review(mut s,base,source,"apps/other",plan)?
+        permissions(exe,448)?
+        assert reject_review(mut s,base,source,"apps/pkg",plan)?
+        std.sys.Fs.write_atomic(exe,"changed")?
+        permissions(exe,489)?
+        assert reject_review(mut s,base,source,"apps/pkg",plan)?
+        assert s.puts == puts && s.head("main")? == base
+        std.sys.Fs.write_atomic(exe,"command")?
+        permissions(exe,489)?
+        let tip = s.import_reviewed("main",base,source,"apps/pkg","reviewed",plan)?
+        assert s.head("main")? == tip
+        let tree = s.read_tree(tip)?
+        assert tree.rows[file_index(tree.rows,"apps/pkg/.bin/app")?].target == "../foo"
+        assert s.transfer(tree.rows,"",[])? == 7
+    }
+}
+
+test "reviewed import checks bytes before the packer can flush even if stat metadata matches" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-chunks")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let file = tmp.join("file")?
+        let bytes = Vec.filled(PACK_BYTES,1u8)
+        std.sys.Fs.write_atomic(file,bytes)?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let packer = Packer.start([])
+        let fd = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let row = format.Entry {path:"file",kind:"file",mode:420,mtime:0,size:PACK_BYTES}
+        review_chunks(fd,mut row)?
+        assert row.chunks.len() == 1
+        row.chunks[0].id = digest("other input")
+        let blocked = false
+        try {
+            upload_reviewed(mut packer,mut s,fd,mut row)?
+        } catch {
+            format.Invalid {..} => { blocked = true },
+            _ => ?
+        }
+        assert blocked
+        assert s.puts == 0 && packer.data.is_empty() && packer.known.is_empty()
+    }
+}
+
+test "reviewed import reopens the root and detects late source changes before publication" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-rescan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        for change in ["file","mode","link","new","renamed","alias"] {
+            let source = tmp.join(change)?
+            std.sys.Fs.create_dir_mode(source,448)?
+            let file = at_path(source,"file")
+            let link = at_path(source,"link")
+            std.sys.Fs.write_atomic(file,"first")?
+            permissions(file,448)?
+            std.sys.Fs.symlink("file",link)?
+            let dir = import_source(source)?
+            defer std.os.DirFd.close_quiet(move dir)
+            let scan = ImportScan {guarded:true,stamps:Map.new(),links:Map.new()}
+            let _ = import_inventory(dir,"pkg",mut scan,false)?
+            recheck_import(mut scan,source,"pkg")?
+            if change == "file" { std.sys.Fs.write_atomic(file,"other")? }
+            if change == "mode" { permissions(file,493)? }
+            if change == "link" {
+                std.sys.Fs.rename(link,at_path(source,"old"))?
+                std.sys.Fs.symlink("other",link)?
+            }
+            if change == "new" { std.sys.Fs.create_dir_mode(at_path(source,"late"),448)? }
+            if change == "renamed" || change == "alias" {
+                let saved = "${source}-old"
+                std.sys.Fs.rename(source,saved)?
+                if change == "alias" { std.sys.Fs.symlink(saved,source)? }
+                else { std.sys.Fs.create_dir_mode(source,448)? }
+            }
+            assert (try recheck_import(mut scan,source,"pkg")).is_err()
+        }
+    }
+}
