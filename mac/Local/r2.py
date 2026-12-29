@@ -319,13 +319,23 @@ def folder(home, config, store, request, stopping):
     repo = Repo(store)
     check_workspace(repo, False, stopping)
     try:
-        return astra_folder.run(
-            repo,
-            request,
-            progress=lambda value: send({"progress": value}),
-            private_roots=tuple(private_roots(home)),
-            cancelled=stopping.is_set,
-        )
+        with contextlib.ExitStack() as helpers:
+            native = None
+            if request.get("action") in ("import", "verify"):
+                engine = local.engine_options()
+                if engine[0] == "--bin":
+                    import r2_native
+
+                    helpers.enter_context(r2_native.transport(repo.io.store))
+                    native = Path(engine[1])
+            return astra_folder.run(
+                repo,
+                request,
+                progress=lambda value: send({"progress": value}),
+                private_roots=tuple(private_roots(home)),
+                cancelled=stopping.is_set,
+                native=native,
+            )
     except astra_folder.FolderError as exc:
         raise UserError(str(exc)) from exc
 

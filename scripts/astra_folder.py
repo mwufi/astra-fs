@@ -392,9 +392,11 @@ def _native_command(binary, store, args, cancelled):
     if not isinstance(binary, Path) or not binary.is_absolute():
         raise FolderError(_FAILED)
     if isinstance(store, S3Store):
-        # r2_native.transport has already pinned the interpreter and relay.
-        # Never inherit fallback SDK configuration, provider secrets or a cache.
-        env = {k: os.environ[k] for k in ("PATH", "DRIFT_S3_BRIDGE", "ASTRA_R2_SOCKET")}
+        # The parent owns the SDK. Only the private socket reaches Blood.
+        # An absent socket must never activate a standalone S3 worker.
+        if not os.environ.get("ASTRA_R2_SOCKET"):
+            raise FolderError(_FAILED)
+        env = {k: os.environ[k] for k in ("PATH", "ASTRA_R2_SOCKET")}
         uri = f"s3://{store.bucket}/{store.prefix}"
     elif isinstance(store, LocalStore):
         env = {}

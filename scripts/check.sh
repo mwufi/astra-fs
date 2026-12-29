@@ -25,6 +25,7 @@ python3 -IB tests/test_native_package_links.py
 python3 -IB tests/test_explicit_mtime.py
 python3 -IB tests/test_guarded_import.py
 python3 -IB tests/test_verify_folder.py
+python3 -IB tests/test_desktop_native_folder.py
 python3 -IB tests/test_checkout_portable.py
 python3 -IB mac/Local/test_r2_native.py
 python3 -IB tests/test_r2_agent.py
@@ -37,6 +38,7 @@ python3 -IB tests/test_astra_sync.py
 python3 -IB tests/test_astra_live.py
 python3 -IB tests/test_astra_mount.py
 python3 -IB tests/test_linux_handles.py
+python3 -IB tests/test_linux_metadata.py
 python3 -IB mac/Drive/test_drive_journal.py
 python3 -IB tests/fs_conformance/nfs_retained.py
 python3 -IB tests/fs_conformance/nfs_links.py --bin "$DRIFT_BIN"
