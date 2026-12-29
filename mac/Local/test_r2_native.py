@@ -243,6 +243,39 @@ class Relay(unittest.TestCase):
         self.assertEqual(sdk.gets, 0)
 
     @unittest.skipUnless(BINARY, "requires a native Blood engine")
+    def test_native_ranges_batch_only_confirmed_frames_across_patch_locators(self):
+        from bench_r2_native import BUCKET, PREFIX, MemorySDK
+        from bench_reader import FRAME, fixture
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pin, values, start = fixture(Path(tmp))
+            sdk = MemorySDK(Path(tmp) / "store")
+
+        engine = Engine(BINARY, f"s3://{BUCKET}/{PREFIX}")
+        with native_transport(storage.S3Store(BUCKET, PREFIX, client=sdk)):
+            for path in ("original", "patched", "split"):
+                with self.subTest(path=path), contextlib.closing(Snapshot(engine, pin)) as view:
+                    sdk.gets = sdk.size = 0
+                    pos = start + 100 * FRAME
+                    size = 12 * FRAME
+                    for _ in range(2):  # Cold, then warm with no additional traffic.
+                        self.assertTrue(view.read(path, pos, size) == values[path][pos : pos + size])
+                        self.assertEqual((sdk.gets, sdk.size), (2, size))
+
+            with contextlib.closing(Snapshot(engine, pin)) as view:
+                sdk.gets = sdk.size = 0
+                pos = start + 11 * FRAME + 7
+                self.assertEqual(view.read("split", pos, 1), values["split"][pos : pos + 1])
+                self.assertEqual((sdk.gets, sdk.size), (1, FRAME))
+                # The hot frame and the patch pack at frames 12–13 leave
+                # three cold runs. Both layouts share the same verified bytes.
+                pos = start + 8 * FRAME + 3
+                size = 8 * FRAME - 4
+                for path in ("split", "patched"):
+                    self.assertTrue(view.read(path, pos, size) == values[path][pos : pos + size])
+                    self.assertEqual((sdk.gets, sdk.size), (4, 8 * FRAME))
+
+    @unittest.skipUnless(BINARY, "requires a native Blood engine")
     def test_native_reader_integrity_recovery_and_transport_failure(self):
         from bench_r2_native import BUCKET, PREFIX, fixture
 

@@ -258,6 +258,15 @@ class Snapshot:
         """Read adjacent missing frames in one bounded, verified native reply."""
         count = min(MAX_READ // FRAME, (end - start + FRAME - 1) // FRAME)
         stop = min(chunk_end, start + count * FRAME)
+        # A patch can split a run into individual frame-sized chunks. Keep
+        # that grid intact and let Blood split misses by physical pack offset.
+        if self.reader is not None and chunk_end - chunk_start == FRAME and count > 1:
+            bounds = self._bounds(path)
+            index = bisect_right(bounds, chunk_end)
+            for boundary in bounds[index : index + count - 1]:
+                if boundary - stop != FRAME:
+                    break
+                stop = boundary
         for pos in range(start + FRAME, stop, FRAME):
             if (path, pos) in self._frames:
                 stop = pos
