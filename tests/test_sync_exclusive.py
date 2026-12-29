@@ -3,6 +3,7 @@
 Run python3 -IB tests/test_sync_exclusive.py on local macOS APFS. No gateway.
 """
 
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -149,6 +150,30 @@ class ExclusiveInstall(unittest.TestCase):
                             plan = sync.Plan(files, {NAME: entry(OLD)}, base, None)
                             self.assertEqual(plan.pull, {NAME})
                             self.assertFalse(plan.conflicts or plan.put or plan.remove_there)
+
+    def test_missing_incoming_name_and_failed_restore_fsync_never_delete_peer(self):
+        for point in ("before", "after"):
+            with self.subTest(point=point):
+                self.interrupt(point, existing=True)
+                [stage] = self.target.parent.glob(".astra-sync-*")
+                (stage / "new" if point == "before" else self.target).unlink()
+                # Recovery relinks the displaced inode, then the parent sync fails.
+                # Retrying must accept our extra link despite the change in ctime.
+                with workspace(self.root) as folder:
+                    error = OSError(errno.EIO, "simulated directory sync failure")
+                    with patch.object(os, "fsync", side_effect=error), self.assertRaises(OSError):
+                        folder.recover()
+                    self.assertEqual(self.target.read_bytes(), OLD)
+                    self.assertIsNotNone(folder.ledger.get("local"))
+                with workspace(self.root) as folder:
+                    folder.recover()
+                    self.clean(folder, OLD)
+                    self.assert_baseline(folder, OLD)
+                    base = folder.ledger.rows("F")
+                    files, _ = folder.scan(base, None)
+                    plan = sync.Plan(files, {NAME: entry(PEER)}, base, None)
+                    self.assertEqual(plan.pull, {NAME})
+                    self.assertFalse(plan.remove_there or plan.put or plan.conflicts)
 
     def test_late_save_and_new_peer_version_are_a_conflict(self):
         for existing in (False, True):
