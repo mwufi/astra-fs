@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -15,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from drive_contention import FileSystem, astra, astra_gateway, service
 from boat_drives import check_desktop
-from bridges.cloud.origin import Error, Upload
+from bridges.cloud.origin import Error, Origin, Upload
+from reference.driftfs.store import Conflict
 
 MOTO = importlib.util.find_spec("moto") and importlib.util.find_spec("boto3")
 
@@ -121,6 +123,109 @@ class Publication(unittest.TestCase):
 
     def test_local_new_and_replaced_executable(self):
         self.full_uploads()
+
+    def test_legacy_gateway_only_accepts_implicit_metadata(self):
+        self.start()
+        fs = self.connect("older", legacy=True)
+        self.assertIs(fs.upload_metadata, False)
+        public = fs.create(1, "public", 0o644)
+        fs.write(public, 0, b"ok")
+        self.assertTrue(fs.synchronize())
+        base = fs.pin
+        private = fs.create(1, "private", 0o600)
+        fs.write(private, 0, b"secret")
+        for mode, stamp in [(0o600, None), (0o755, None), (0o644, 0)]:
+            fs.setattr(private, mode=mode, mtime=stamp)
+            with patch.object(astra, "transfer") as transfer, self.assertRaisesRegex(astra.Error, "update"):
+                fs.synchronize()
+            transfer.assert_not_called()
+            self.assertEqual(fs.status()["pending"], 1)
+            self.assertEqual(fs.api.head("main"), base)
+        fs.close()
+        upgraded = self.connect("older")
+        self.assertTrue(upgraded.synchronize())
+        self.assertEqual(upgraded.getattr(upgraded.lookup(1, "private"))["mtime"], 0)
+        self.assertEqual(upgraded.api.json("meter")["upload_bytes"], 8)
+
+    def test_metadata_part_of_upload_identity_and_strict_wire_shape(self):
+        self.start()
+        api = self.mac.api
+        fields = dict(branch="main", base=self.mac.pin, path="tool", size=0,
+                      sha256=hashlib.sha256(b"").hexdigest(), message="check")
+        requests = [fields, dict(fields, mode=0), dict(fields, mode=0, mtime=0),
+                    dict(fields, mode=0o755, mtime=0)]
+        states = [api.json("uploads", req) for req in requests]
+        self.assertEqual(len({state["id"] for state in states}), len(states))
+        for req, state in zip(requests, states):
+            self.assertEqual(api.json("uploads", req), state)
+            self.assertEqual(astra.position(state, 0, metadata=req), state)
+        for extra in (
+            {"mtime": 0}, {"mode": -1}, {"mode": 0o1000}, {"mode": False}, {"mode": None},
+            {"mode": 0, "mtime": True}, {"mode": 0, "mtime": None}, {"mode": 0, "mtime": 1 << 63},
+            {"mode": 0, "mtime": -(1 << 63) - 1}, {"mode": 0, "unknown": 4},
+        ):
+            with self.subTest(extra=extra), self.assertRaises(Error):
+                Upload.parse(fields | extra)
+        for changed in ({"mode": False}, {"mode": 0o644}, {"mtime": False}, {"mtime": -1},
+                        {"path": "other"}, {"commit": fields["base"]}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(astra.Error, "metadata"):
+                astra.position(states[2] | changed, 0, metadata=requests[2])
+
+    def test_missing_echo_stops_before_upload_and_mismatch_keeps_journal_on_replay(self):
+        self.start()
+        fs = self.mac
+        ino = fs.create(1, "tool", 0o755)
+        fs.write(ino, 0, b"private")
+        fs.setattr(ino, mtime=0)
+        send = fs.remote.json
+
+        def stripped(route, *args, **kwargs):
+            reply = send(route, *args, **kwargs)
+            if route == "uploads":
+                reply.pop("mode")
+            return reply
+
+        with patch.object(fs.remote, "json", stripped), self.assertRaisesRegex(astra.Error, "metadata"):
+            fs.synchronize()
+        self.assertEqual(fs.status()["pending"], 1)
+        self.assertEqual(fs.api.json("meter")["upload_bytes"], 0)
+        self.assertEqual(fs.api.head("main"), fs.pin)
+        tree = fs.remote.tree
+
+        def wrong(pin):
+            reply = tree(pin)
+            reply["entries"][0]["mode"] = 0o644
+            return reply
+
+        with patch.object(fs.remote, "tree", wrong):
+            for _ in range(2):  # Both the immediate ACK and recovery must fail closed.
+                with self.assertRaisesRegex(astra.Error, "metadata"):
+                    fs.synchronize()
+                self.assertEqual(fs.status()["pending"], 1)
+                attempt, = fs.journal.attempts()
+                self.assertTrue(attempt.atomic_metadata)
+        fs.close()
+        resumed = self.connect("mac")
+        self.assertEqual(resumed.status()["pending"], 0)
+        self.assertEqual(resumed.getattr(resumed.lookup(1, "tool"))["mode"], 0o755)
+        self.assertFalse(resumed.synchronize())
+        self.assertEqual(resumed.api.json("meter")["upload_bytes"], 7)
+
+    def test_lost_server_receipt_requires_exact_metadata_even_with_matching_bytes(self):
+        self.start()
+        api = self.mac.api
+        data = b"#!/bin/sh\n"
+        staged = self.home / "staged"
+        staged.write_bytes(data)
+        request = dict(branch="main", base=self.mac.pin, path="tool", size=len(data),
+                       sha256=hashlib.sha256(data).hexdigest(), message="check", mode=0o755, mtime=0)
+        key = api.json("uploads", request)["id"]
+        commit = astra.transfer(api, io.BytesIO(data), request, lambda: None)
+        with contextlib.closing(Origin(self.home / "objects")) as origin:
+            self.assertEqual(origin.recover(Upload.parse(request), key, staged), commit)
+            for change in ({"mode": 0o644}, {"mtime": -1}):
+                with self.subTest(change=change), self.assertRaises(Conflict):
+                    origin.recover(Upload.parse(request | change), key, staged)
 
     @unittest.skipUnless(MOTO, "optional in-process Moto and boto3")
     def test_s3_new_and_replaced_executable(self):
