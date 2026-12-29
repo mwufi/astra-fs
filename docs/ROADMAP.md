@@ -4,6 +4,23 @@ A trusted team can share one versioned workspace across Linux workers and Mac re
 
 The [design review](RESEARCH.md) separates reproducible workspaces, agent execution records and live collaboration. [Measured Blender workloads](ASSETS.md) make large binary projects part of the acceptance criteria.
 
+## 0.7.3 working-folder path
+
+The Mac app can keep an ordinary APFS working folder and publish changes in the background. An editor reads and saves local files at local filesystem speed. The separate Finder drive serves on-demand ranges when keeping the whole original locally would be wasteful. A local save and peer-visible publication are separate events; check a fresh peer before removing the source. The [paired Mac measurements](benchmarks/working-folder.md) and [2 GiB sparse seek matrix](benchmarks/working-seeks.md) report those paths separately.
+
+The default working-folder limit defers incoming files above 32 MiB without creating placeholders. The folder excludes dot paths and protected names, and visible links can block sync. It does not give Git metadata, pnpm trees, Keynote bundles or a video editor's live project database a complete project-wide atomic handoff. One selected folder syncs at a time and no automatic eviction is enabled. The [Finder guide](FINDER.md) explains the available choices.
+
+| Production task | Measured control or failure | Acceptance target |
+| --- | --- | --- |
+| Branch rollback and recovery | A restored older valid head could replace a newer Mac copy. The [strict drill](../tests/drill_sync_restore.py) reproduces it. | Prove first-parent continuity before local recovery, retain uncertain upload records, and stop on unprovable history. Repeat on native Blood and a second client. |
+| Large workspace publication | One 1 KiB edit in a synthetic 10,000-file workspace took 768 ms end to end, including about 497 ms in the first native Blood commit response. | Update only affected metadata pages. In the same 10,000-file benchmark, target four logical writes, median native publication below 100 ms and p95 below 150 ms. |
+| Active render and small save | Hashing a changing 2 GiB file can delay unrelated small edits. A separate [scan-deferral prototype](CONTENT-STAGING-V2.md) is under validation. | Publish a 4 KiB edit while the render changes, without hashing the render, and verify it on a fresh peer. |
+| Closed render and small save | The current upload binds 2 GiB content transfer to one branch head, so a new small save can wait behind it. | [Stage content independently](CONTENT-STAGING-V2.md), then use a short conditional metadata commit. Prove the small save reaches a peer before the render in five alternating trials, with p95 below one second on Boat loopback. |
+| 100,000-file projects | Warm recursive scans, ledger reads and whole-tree metadata loading scale with total entries; a 32 MiB metadata response can reject a deep tree before sync starts. | Introduce indexed changes, lazy metadata pages and bounded reconciliation. Report initial hydrate, single edit, p50/p95 local operations, CPU, RSS and store bytes at 1k, 10k and 100k entries. |
+| User-owned storage and onboarding | Private R2 and an invite-only identity service are separate. A signed-in Mac still needs a device-local bucket credential. | Test passkey registration, revocation and recovery in a real Cloudflare Worker, then install a notarized Mac app. Keep bucket keys out of the identity service. |
+
+The [production gates below](#production-rollout-gates) still apply to power loss, backups, real editors, notarization and provider durability. Local loopback measurements do not predict WAN latency or R2 cost.
+
 ## 0.7 and the storage experiment
 
 **0.7.2 ships the [v1 drive](ARCHITECTURE.md).** For a linked regular file, `fsync` confirms that pending writes reached the local journal. The background publisher advances a branch conditionally, one file at a time. Each successful publication still creates a snapshot. For a reproducible build or review, verify the published commit on a fresh reader and give everyone that ID. A read-only [live branch](LIVE-MOUNT.md) keeps following changes.
