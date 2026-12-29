@@ -270,5 +270,9 @@ def exercise(lab, guests, boat, stop_process):
         lab.shell(a, f"env -i ./drift --store live-objects verify {pin} --history",
                   timeout=90, log="drives-restart.log")
         print("Verified the complete asset and history after a 40-byte cold save", flush=True)
-        return {"linux": results, "mac": status, "meter": meter,
+        from boat_working import exercise as exchange_folder
+
+        working = exchange_folder(lab, guests, url, desktop, private)
+        print("Verified a Mac working folder, offline edit and relaunch with both Linux agents", flush=True)
+        return {"linux": results, "mac": status, "meter": meter, "working_folder": working,
                 "history_verified": True, "asset_bytes": 16 << 20, "restart": restart}
