@@ -129,7 +129,8 @@ class Operations:
         ino = self._lookup(path, fh)
         row = self._backend(ino).getattr(ino)
         directory = row["kind"] == "dir"
-        mode = row["mode"] | (stat.S_IFDIR if directory else stat.S_IFREG)
+        kind = {"dir": stat.S_IFDIR, "file": stat.S_IFREG, "link": stat.S_IFLNK}[row["kind"]]
+        mode = row["mode"] | kind
         # Permit mkdir for the exact grant root. Every mutation still
         # checks its full path against the grant.
         if (directory and self.fs.writable and self.fs.scope
@@ -163,10 +164,24 @@ class Operations:
         return [".", "..", *(name for name, _ in self.fs.readdir(self._lookup(path, fh)))]
 
     @locked
+    def readlink(self, path):
+        return self.fs.readlink(self._lookup(path))
+
+    @locked
+    def symlink(self, target, source):
+        # mfusepy calls symlink(new_path, link_text). Only the new path is
+        # resolved here. The shared engine validates the literal target.
+        parent, name = self._parent(target)
+        self.fs.drain()
+        self.fs.symlink(parent, name, source)
+        return 0
+
+    @locked
     def open(self, path, flags):
         ino = self._lookup(path)
-        if self.fs.getattr(ino)["kind"] != "file":
-            fail(errno.EISDIR)
+        kind = self.fs.getattr(ino)["kind"]
+        if kind != "file":
+            fail(errno.ELOOP if kind == "link" else errno.EISDIR)
         if flags & os.O_ACCMODE:
             self.fs._check(self.fs.nodes[ino].path)
         elif flags & os.O_TRUNC:

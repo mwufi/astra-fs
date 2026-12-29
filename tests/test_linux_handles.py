@@ -2,6 +2,7 @@
 
 import errno
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -161,6 +162,19 @@ class Handles(unittest.TestCase):
         ops.write(None, b"e!", 4, h)
         self.assertEqual(ops.read(None, 10, 0, h), b"legae!")
 
+    def test_mfusepy_link_argument_order_and_namespace_barrier(self):
+        ops = self.ops
+        h = ops.create("/note", 0o600)
+        ops.write(None, b"x", 0, h)
+        root = ops.getattr("/")["st_ino"]
+        with patch.object(ops.fs, "symlink", create=True, return_value=100) as create:
+            self.assertEqual(ops.symlink("/alias", "sub/é"), 0)
+            create.assert_called_once_with(root, "alias", "sub/é")
+            self.assertEqual(ops.fs.journal.edits()[0].size, 1)
+        with patch.object(ops.fs, "readlink", create=True, return_value="sub/é") as read:
+            self.assertEqual(ops.readlink("/note"), "sub/é")
+            read.assert_called_once_with(ops.getattr("/note")["st_ino"])
+
 
 class Published(unittest.TestCase):
     def setUp(self):
@@ -168,6 +182,60 @@ class Published(unittest.TestCase):
         self.addCleanup(self.mount.doCleanups)
         self.mount.setUp()
         self.peer = self.mount.lab
+
+    def test_relative_link_rename_scope_and_read_only_refresh(self):
+        self.peer.seed()
+        ops = self.mount.connect()
+        viewer = self.mount.connect("viewer", viewer=True)
+        ops.mkdir("/work/bin", 0o755)
+        link = "/work/bin/tool"
+        ops.symlink(link, "../note.txt")
+        self.assertTrue(stat.S_ISLNK(ops.getattr(link)["st_mode"]))
+        self.assertEqual(ops.getattr(link)["st_size"], len(b"../note.txt"))
+        self.mount.denied(errno.ELOOP, ops.open, link, os.O_RDWR | os.O_TRUNC)
+        self.mount.denied(errno.EINVAL, ops.readlink, "/work/note.txt")
+        self.mount.denied(errno.EACCES, ops.rename, link, "/work/tool")
+        self.mount.denied(errno.EINVAL, ops.symlink, "/work/absolute", "/etc/hosts")
+        self.mount.denied(errno.EACCES, ops.symlink, "/work/out", "../other")
+        viewer.fs.refresh()
+        self.assertEqual(viewer.readlink(link), "../note.txt")
+        self.mount.denied(errno.EROFS, viewer.symlink, "/work/fail", "note.txt")
+        ops.rename(link, "/work/bin/moved")
+        ops.unlink("/work/bin/moved")
+        viewer.fs.refresh()
+        self.mount.denied(errno.ENOENT, viewer.getattr, link)
+        self.assertEqual(self.peer.paths(), {"work", "work/bin", "work/note.txt"})
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
+    def test_kernel_symbolic_link_read_write_and_containment(self):
+        self.peer.seed()
+        with self.mount.kernel() as point:
+            self.mount.client(point, """
+import stat
+check = unittest.TestCase()
+folder = path.parent / "bin"
+folder.mkdir()
+alias = folder / "tool"
+alias.symlink_to("../note.txt")
+check.assertTrue(stat.S_ISLNK(alias.lstat().st_mode))
+check.assertEqual(os.readlink(alias), "../note.txt")
+check.assertEqual(alias.read_bytes(), b"base")
+with alias.open("r+b", buffering=0) as handle:
+    handle.write(b"edit")
+    os.fsync(handle.fileno())
+check.assertEqual((path.parent / "note.txt").read_bytes(), b"edit")
+with check.assertRaises(OSError):
+    (folder / "absolute").symlink_to("/etc/hosts")
+with check.assertRaises(OSError):
+    (folder / "escape").symlink_to("../../outside")
+with check.assertRaises(OSError):
+    alias.rename(path)
+alias.unlink()
+folder.rmdir()
+""")
+        self.peer.invoke(self.peer.b)
+        self.assertEqual((self.peer.b / "note.txt").read_bytes(), b"edit")
+        self.assertEqual(self.peer.paths(), {"work", "work/note.txt"})
 
     def test_large_replaced_file_keeps_pinned_bytes_and_private_extents(self):
         size = (9 << 20) + 4
