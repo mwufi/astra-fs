@@ -14,7 +14,7 @@
 
 Clone `main` for current development. The [verification record](docs/RESULTS.md) identifies the exact revision for each tested build. Start with the app’s **Open local workspace** to try a 24-second sample. For direct storage, use the **Cloudflare R2** tab in the full build. For centrally enforced branch and path write grants, [operate a gateway](docs/GATEWAY-OPS.md). Your provider sets capacity and prices. This build targets trusted teams and requires [independent backups](docs/BACKUPS.md). The lab VMs are temporary. Check the [desktop limitations](docs/RESULTS.md#desktop-and-production-limits) before mounting a live branch.
 
-Astra FS 0.7.0 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
+Astra FS 0.7.1 uses the `drift` CLI and DriftFS v1 storage format. The native client can read and write snapshots shared with the original Python implementation, subject to the UTF-8 and file type limits below. This is an independent MIT-licensed experiment. SpaceFS has its own protocol and storage format.
 
 [Research](docs/RESEARCH.md) · [Run a sparse task](docs/TASKS.md) · [Agent workflow](docs/WORKFLOWS.md) · [Combined review](docs/REVIEW.md) · [Blender and large assets](docs/ASSETS.md) · [Atomic edits](docs/APPLY.md) · [MCP tools](docs/MCP.md) · [Mount recovery](docs/RECOVERY.md) · [Boat lab](docs/TEST-LAB.md) · [Verified results](docs/RESULTS.md) · [Roadmap](docs/ROADMAP.md)
 
@@ -52,7 +52,7 @@ Open the resulting link in Astra FS with **⌘L**. The Mac must have its own acc
 For Apple Silicon, use the [Mac build and checks](docs/BLOOD-MAC.md). The tested Linux configuration is x86-64 with glibc, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Ubuntu Clang 18.1.3. Check the compiler archive against its release checksums. The project pins the toolchain in `package.blood`.
 
 ```sh
-# From the root of the 0.7.0 source checkout
+# From the root of the 0.7.1 source checkout
 blood --version
 blood check
 blood test --release --engine native

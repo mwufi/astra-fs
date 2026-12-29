@@ -11,8 +11,8 @@ git clone --branch main --single-branch https://github.com/mwufi/astra-fs.git
 cd astra-fs
 out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
 mac/build.sh --output "$out" --with-blood --with-finder --with-r2
-(cd "$out" && shasum -a 256 -c Astra-FS-0.7.0-arm64.dmg.sha256)
-open "$out/Astra-FS-0.7.0-arm64.dmg"
+(cd "$out" && shasum -a 256 -c Astra-FS-0.7.1-arm64.dmg.sha256)
+open "$out/Astra-FS-0.7.1-arm64.dmg"
 ```
 
 1. Drag **Astra FS** to Applications, then eject the disk image. For a single user, copy it to `~/Applications`. The local build is ad hoc signed. Follow [distribution requirements](MAC-BUILD.md) before delivering downloads to other Macs.
