@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -32,7 +33,7 @@ class VerifyFolder(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.store = self.root / "store"
         self.cache = self.root / "unused-cache"
         self.source = self.root / "local copy"
@@ -152,6 +153,9 @@ class VerifyFolder(unittest.TestCase):
         self.link.symlink_to("./../@scope/tool/run.js")
         reject()
         self.link.unlink()
+        self.link.symlink_to("../@scope/tool/run.js.extra")
+        reject()
+        self.link.unlink()
         self.link.symlink_to("../@scope/tool/run.js")
         self.cli(revision, WORKSPACE, self.source)
         unexpected = self.source / "unexpected"
@@ -171,9 +175,46 @@ class VerifyFolder(unittest.TestCase):
         self.copy.unlink()
         self.copy.write_bytes(self.script.read_bytes())
         raw = os.fsencode(self.source) + b"/invalid-\xff"
-        with open(raw, "xb"):
-            pass
-        reject()
+        try:
+            with open(raw, "xb"):
+                pass
+        except OSError as exc:
+            # APFS rejects invalid UTF-8 at creation, before any scan can observe it.
+            self.assertEqual(exc.errno, errno.EILSEQ)
+        else:
+            reject()
+
+    def test_case_only_rename_and_wide_directories(self):
+        for i in range(240):
+            (self.source / (f"tool-{i:04d}-" + "x" * 155)).touch()
+        revision = self.imported()
+        report, _ = self.cli(revision, WORKSPACE, self.source)
+        self.assertEqual(report["files"], 243)
+        temporary = self.copy.rename(self.source / "moved")
+        temporary.rename(self.source / "DUPLICATE")
+        self.cli(revision, WORKSPACE, self.source, success=False)
+
+    def test_deep_names_through_directory_descriptors(self):
+        # The full local name exceeds Darwin PATH_MAX. Every component fits.
+        parent = os.open(self.source, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for i in range(12):
+                name = str(i) + "n" * 115
+                os.mkdir(name, dir_fd=parent)
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            fd = os.open("leaf", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640, dir_fd=parent)
+            with os.fdopen(fd, "wb") as out:
+                out.write(b"deep")
+            os.symlink("leaf", "link", dir_fd=parent)
+            revision = self.imported()
+            report, _ = self.cli(revision, WORKSPACE, self.source)
+            self.assertEqual((report["files"], report["directories"], report["links"]), (4, 17, 2))
+            os.unlink("leaf", dir_fd=parent)
+            self.cli(revision, WORKSPACE, self.source, success=False)
+        finally:
+            os.close(parent)
 
     def test_no_symlink_parent_or_cross_selection_link(self):
         revision = self.imported()

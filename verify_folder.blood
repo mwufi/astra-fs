@@ -31,24 +31,29 @@ priv fn folder_projection(move rows:Vec<format.Entry>, path:str) -> Tree fails {
     Tree {rows:move projected, positions}
 }
 
-// The source path is an argument, never a resolved path through a symlink.
-// Start with a trusted descriptor and pin every component without following.
-priv fn folder_root(path:str) -> std.os.Fd from {}
-    needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
-    if path.is_empty() { fail bad("expected a local directory") }
-    let parts:Vec<str> = []
+// Consume one directory descriptor per step. No open gets more than one
+// component, so O_NOFOLLOW covers every ancestor and DIR can exceed PATH_MAX.
+priv fn folder_walk(move dir:std.os.DirFd, path:str) -> std.os.DirFd from {}
+    needs {std.os.Libc} fails {std.os.Errno} {
+    errdefer std.os.DirFd.close_quiet(move dir)
     for part in path.split("/") {
-        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+        if part.is_empty() || part == "." { continue }
+        let child = dir.open_dir_at_nofollow(part)?
+        std.os.DirFd.close_quiet(move dir)
+        dir = move child
     }
-    let anchor = checkout_parent(if path.starts_with("/") { "/" } else { "." })?
-    if parts.is_empty() { return move anchor }
-    defer std.sys.Fs.close_quiet(move anchor)
-    open_source(anchor,parts)?
+    move dir
 }
 
-priv fn verify_local_file(path:str, row:format.Entry, before:std.sys.Stat)
-    needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
-    let file = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+priv fn folder_stat(dir:std.os.DirFd) -> std.sys.Stat
+    needs {std.os.Libc} fails {std.os.Errno} {
+    std.sys.stat_meta(dir.borrow().fstat()?)
+}
+
+priv fn verify_local_file(dir:std.os.DirFd, name:str, row:format.Entry, before:std.sys.Stat)
+    needs {std.sys.Fs,std.os.Libc} fails {format.Invalid,std.sys.IoError,std.os.Errno} {
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let file = dir.open_at_bytes(name, flags, 0u32)?
     defer std.sys.Fs.close_quiet(move file)
     if std.sys.Fs.stat_fd(file)? != before { fail bad("file changed before verification") }
     let position:u64 = 0
@@ -63,10 +68,12 @@ priv fn verify_local_file(path:str, row:format.Entry, before:std.sys.Stat)
 // First pass checks every local byte. A second pass repeats the exact namespace
 // comparison and detects replacements, permission changes and concurrent edits.
 priv fn check_folder_disk(tree:Tree, local:str, mut stamps:Map<str,std.sys.Stat>, again:bool)
-    needs {std.sys.Fs} fails {format.Invalid,std.sys.IoError} {
-    let root = folder_root(local)?
-    defer std.sys.Fs.close_quiet(move root)
-    let top = std.sys.Fs.stat_fd(root)?
+    needs {std.sys.Fs,std.os.Libc} fails {format.Invalid,std.sys.IoError,std.os.Errno} {
+    if local.is_empty() { fail bad("expected a local directory") }
+    let anchor = std.os.DirFd.open_dir_nofollow(if local.starts_with("/") { "/" } else { "." })?
+    let root = folder_walk(move anchor,local)?
+    defer std.os.DirFd.close_quiet(move root)
+    let top = folder_stat(root)?
     if !(top.kind is .Dir) || (top.mode.to_u64() & 4095) != tree.rows[0].mode {
         fail bad("local root is not a directory with the expected permissions")
     }
@@ -74,32 +81,36 @@ priv fn check_folder_disk(tree:Tree, local:str, mut stamps:Map<str,std.sys.Stat>
     let count:u64 = 1
     for row in tree.rows {
         if row.kind != "dir" { continue }
-        let dir = if row.path.is_empty() {
-            checkout_parent("/proc/self/fd/${root.borrow().raw_fd()}/.")?
-        } else { open_source(root,row.path.split("/"))? }
-        defer std.sys.Fs.close_quiet(move dir)
-        let start = std.sys.Fs.stat_fd(dir)?
+        let dir = folder_walk(root.open_dir_at_nofollow(".")?,row.path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let start = folder_stat(dir)?
         if !(start.kind is .Dir) || stamps.lookup(row.path) != .Some(start) {
             fail bad("local directory changed: ${std.json.encode(row.path)}")
         }
-        let parent = "/proc/self/fd/${dir.borrow().raw_fd()}"
-        let listing = std.sys.Fs.list_lossless("$parent/.")?
-        if !listing.invalid.is_empty() { fail bad("non-UTF-8 file name in local directory") }
-        for child in listing.entries {
-            let relative = if row.path.is_empty() { child.name.clone() } else { "${row.path}/${child.name}" }
+        let cursor = std.os.DirCursor.new()
+        let scratch = std.bytes.Bytes.new()
+        while cursor.next(dir,mut scratch,32768)? is .Some(child) {
+            let raw = scratch.view_range(child.name_off,child.name_off+child.name_len)
+            let name = std.text.from_utf8_slice(raw) catch {
+                std.Malformed {..} => fail bad("non-UTF-8 file name in local directory")
+            }
+            let relative = if row.path.is_empty() { name.clone() } else { "${row.path}/$name" }
             let .Some(i) = tree.positions.lookup(relative) else {
                 fail bad("extra local entry: ${std.json.encode(relative)}")
             }
             let wanted = tree.rows[i]
-            let file = "$parent/${child.name}"
-            let st = std.sys.Fs.lstat(file)?
+            let st = std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
             let kind = if st.kind is .File { "file" } else if st.kind is .Dir { "dir" }
                        else if st.kind is .Symlink { "link" } else { "special" }
             if kind != wanted.kind || st.dev != top.dev {
                 fail bad("local type or filesystem differs: ${std.json.encode(relative)}")
             }
             if kind == "link" {
-                if std.sys.Fs.read_link(file)? != wanted.target {
+                format.check_link_size(wanted.target)?
+                // An extra byte distinguishes a longer target with the same prefix.
+                let target = Vec.filled(wanted.target.len()+1,0u8)
+                let n = std.os.readlinkat(dir,name,mut target)?
+                if !std.slice.eq(target[0..n],wanted.target) {
                     fail bad("local link differs: ${std.json.encode(relative)}")
                 }
             } else if (st.mode.to_u64() & 4095) != wanted.mode {
@@ -112,14 +123,14 @@ priv fn check_folder_disk(tree:Tree, local:str, mut stamps:Map<str,std.sys.Stat>
             } else {
                 if kind == "file" {
                     if st.len != wanted.size { fail bad("local size differs: ${std.json.encode(relative)}") }
-                    verify_local_file(file,wanted,st)?
+                    verify_local_file(dir,name,wanted,st)?
                 }
                 if stamps.contains(relative) { fail bad("duplicate local entry") }
                 stamps.insert(relative.clone(),st)
             }
             count += 1
         }
-        if std.sys.Fs.stat_fd(dir)? != start { fail bad("local directory changed during verification") }
+        if folder_stat(dir)? != start { fail bad("local directory changed during verification") }
     }
     if count != tree.rows.len() { fail bad("missing local entries") }
 }
@@ -174,7 +185,7 @@ priv fn Session.check_folder_packs(mut s:Session, rows:[format.Entry], mut resul
 }
 
 pub fn Session.verify_folder(mut s:Session, id:str, path:str, local:str) -> str
-    needs {std.sys.Fs,std.sys.Process} fails {format.Invalid,store.Problem,std.sys.IoError} {
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {format.Invalid,store.Problem,std.sys.IoError} {
     if path.is_empty() { fail bad("expected a nonempty workspace folder path") }
     if !s.cache.is_empty() { fail bad("verify-folder requires a cold reader") }
     format.check_path(path)?
@@ -188,9 +199,14 @@ pub fn Session.verify_folder(mut s:Session, id:str, path:str, local:str) -> str
         else { result.files += 1; result.bytes += row.size }
     }
     let stamps:Map<str,std.sys.Stat> = Map.new()
-    check_folder_disk(tree,local,mut stamps,false)?
-    s.check_folder_packs(tree.rows,mut result)?
-    check_folder_disk(tree,local,mut stamps,true)?
+    try {
+        check_folder_disk(tree,local,mut stamps,false)?
+        s.check_folder_packs(tree.rows,mut result)?
+        check_folder_disk(tree,local,mut stamps,true)?
+    } catch {
+        std.os.Errno {code} => fail std.sys.io(.Other {code}, "local directory (no symlinked parents)"),
+        _ => ?
+    }
     std.json.encode(result)
 }
 
