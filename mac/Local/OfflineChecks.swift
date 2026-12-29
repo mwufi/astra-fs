@@ -54,7 +54,7 @@ struct OfflineChecks {
             throw AstraError("Initial offline sync was incomplete.")
         }
         try Data("offline".utf8).write(to: note, options: .atomic)
-        await workspace.startOffline(selection)
+        await workspace.startOffline(selection, resume: true)
         let second = try await ready(workspace)
         var stale = false
         let resolved = try URL(resolvingBookmarkData: bookmark, options: [.withoutMounting, .withoutUI],
@@ -90,6 +90,32 @@ struct OfflineChecks {
         guard workspace.offline == nil, workspace.branch == "main", !workspace.canSyncFolder,
               try Data(contentsOf: note) == Data("offline".utf8), await workspace.disconnect() else {
             throw AstraError("Branch switch did not leave a private working copy.")
+        }
+        func reconnect() async throws {
+            workspace.address = args[1]
+            workspace.token = try Credentials.read(URL(fileURLWithPath: "tokens/worker.token"))
+            workspace.branch = "shots"
+            await workspace.connect()
+            if let error = workspace.error { throw AstraError(error) }
+        }
+        let delayed = nested.appendingPathComponent("during-quit.txt")
+        try Data("resume me".utf8).write(to: delayed, options: .atomic)
+        guard SavedWorkingFolder.read(args[1])?.key == first.status.key else {
+            throw AstraError("Missing saved folder preference.")
+        }
+        try await reconnect()
+        let reopened = try await ready(workspace)
+        guard reopened.status.directory == directory, reopened.status.commit != pin,
+              reopened.selection.subtree == "work", reopened.resume,
+              await workspace.pauseOffline(), SavedWorkingFolder.read(args[1]) == nil,
+              await workspace.disconnect() else {
+            throw AstraError("The chosen folder did not follow reconnect and pause.")
+        }
+        try Data("paused edit".utf8).write(to: delayed, options: .atomic)
+        try await reconnect()
+        guard workspace.offline == nil, workspace.tree?.commit == reopened.status.commit,
+              await workspace.disconnect() else {
+            throw AstraError("Explicitly paused folder restarted.")
         }
         print(#"{"resumed":true,"save_to_commit_ms":\#(samples)}"#)
     }

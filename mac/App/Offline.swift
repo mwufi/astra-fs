@@ -1,5 +1,6 @@
 import Foundation
 import CoreServices
+import CryptoKit
 
 // An explicitly chosen, bounded working copy. The workspace remains live even
 // without a mount. No file protocol, stub or kernel extension is involved.
@@ -31,22 +32,28 @@ struct OfflineSelection: Sendable, Equatable {
 
 struct OfflineStatus: Decodable, Sendable, Equatable {
     enum Phase: String, Decodable, Sendable {
-        case starting, syncing, ready, retrying, stopping, changed, moved, blocked, space
+        case starting, syncing, ready, retrying, stopping, changed, moved, blocked, space, review
     }
     let key: String
     let commit: String
     var phase: Phase
     let skipped: Int
     let conflicts: Int
+    var deletesHere: Int?
+    var deletesThere: Int?
 
     static func parse(_ data: Data, key: String? = nil) throws -> Self {
         let state = try JSONDecoder().decode(Self.self, from: data)
         guard validID(state.key), key == nil || key == state.key, validID(state.commit),
               state.skipped >= 0, state.conflicts >= 0 else { throw AstraError("Invalid folder status.") }
+        if state.phase == .review {
+            guard let here = state.deletesHere, here >= 0, let there = state.deletesThere, there >= 0,
+                  here > 0 || there > 0 else { throw AstraError("Invalid folder review.") }
+        }
         return state
     }
 
-    var paused: Bool { [.changed, .moved, .blocked, .space].contains(phase) }
+    var paused: Bool { [.changed, .moved, .blocked, .space, .review].contains(phase) }
 
     var directory: URL {
         let home = NSHomeDirectory()
@@ -57,17 +64,19 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
 
     var title: String {
         switch phase {
-        case .starting: return "Checking offline files…"
-        case .syncing: return "Syncing offline files…"
-        case .ready: return conflicts > 0 ? "Check conflict copies" : "Offline folder"
+        case .starting: return "Checking files…"
+        case .syncing: return "Syncing changes…"
+        case .ready: return conflicts > 0 ? "Check conflict copies" : (skipped > 0 ? "Synced with limits" : "Up to date")
         case .retrying: return "Reconnecting folder…"
         case .stopping: return "Pausing folder…"
-        default: return "Offline sync paused"
+        case .review: return "Review deletions"
+        default: return "Sync paused"
         }
     }
 
     var reason: String {
         switch phase {
+        case .review: return "While sync was paused, changes would remove \(deletesHere ?? 0) items on this Mac and \(deletesThere ?? 0) in the workspace. Check both folders before resuming."
         case .changed: return "The branch changed before sync started. Refresh and review the folder again."
         case .moved: return "The remote folder moved or was removed. Your local files are still on this Mac."
         case .space: return "Free up space on this Mac or choose a smaller folder."
@@ -76,7 +85,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         case .starting: return "Checking for changes on both sides."
         case .stopping: return "Finishing the current sync pass."
         case .syncing: return "Applying changes on both sides."
-        case .ready: return "Last checked at revision \(commit.prefix(10))."
+        case .ready: return "Last synced at revision \(commit.prefix(10))."
         }
     }
 }
@@ -84,27 +93,62 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
 struct OfflineCopy: Sendable, Equatable {
     let selection: OfflineSelection
     var status: OfflineStatus
+    var resume = false
+}
+
+// The immutable helper key binds a specific credential, branch and folder.
+// Preferences may request a resume, but never authorize adopting a new copy.
+struct SavedWorkingFolder: Codable {
+    let key: String
+    let branch: String
+    let subtree: String
+    let fileLimit: Int64
+
+    static func slot(_ workspace: String) -> String {
+        "working-folder.v1." + digestString(SHA256.hash(data: Data(workspace.utf8)))
+    }
+
+    static func read(_ workspace: String) -> Self? {
+        guard let data = UserDefaults.standard.data(forKey: slot(workspace)), data.count < 32768,
+              let choice = try? JSONDecoder().decode(Self.self, from: data),
+              validID(choice.key), validBranch(choice.branch),
+              choice.subtree.isEmpty || validPath(choice.subtree),
+              [0, 32 << 20, 256 << 20, 1 << 30].contains(choice.fileLimit) else { return nil }
+        return choice
+    }
+
+    static func clear(_ workspace: String) {
+        UserDefaults.standard.removeObject(forKey: slot(workspace))
+    }
+
+    func save(_ workspace: String) {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.slot(workspace))
+        }
+    }
 }
 
 extension Companion {
-    func startOffline(_ selection: OfflineSelection, origin: SessionOrigin, personal: Bool) async throws -> OfflineStatus {
+    func startOffline(_ selection: OfflineSelection, origin: SessionOrigin, personal: Bool,
+                      resumeKey: String? = nil) async throws -> OfflineStatus {
         guard validBranch(selection.branch), validID(selection.commit),
               selection.subtree.isEmpty || validPath(selection.subtree),
               let script = Bundle.main.url(forResource: "offline", withExtension: "py", subdirectory: "Workspace"),
               let python = await Self.supportedPython() else {
             throw AstraError("Offline folders require the full app and Python 3.10+ with SQLite.")
         }
-        let config: [String: Any] = [
+        var config: [String: Any] = [
             "origin": origin.url.absoluteString, "token": origin.token, "personal": personal,
             "branch": selection.branch, "subtree": selection.subtree, "fileLimit": selection.fileLimit,
             "commit": selection.commit, "notifyChanges": true
         ]
+        if let resumeKey { config["resumeKey"] = resumeKey }
         let message = try JSONSerialization.data(withJSONObject: config)
         guard message.count < 32768 else { throw AstraError("Choose a shorter folder name.") }
         let first = try await start(python, ["-IB", script.path],
                                     failure: "Could not open the offline folder. Check its location and permissions, then close any other copy of Astra FS using it.",
                                     configuration: message + Data([10]))
-        let state = try OfflineStatus.parse(first)
+        let state = try OfflineStatus.parse(first, key: resumeKey)
         guard state.phase == .starting, state.commit == selection.commit else {
             throw AstraError("Unexpected offline folder selection.")
         }

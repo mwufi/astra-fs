@@ -214,7 +214,7 @@ class Ledger:
 
 
 @contextlib.contextmanager
-def workspace(args, origin, *, pipe_token=False):
+def workspace(args, origin, *, pipe_token=False, require_binding=False):
     work = physical(args.directory)
     state = physical(args.state_dir)
     token = None if pipe_token else os.getenv("ASTRA_TOKEN_FILE")
@@ -227,14 +227,16 @@ def workspace(args, origin, *, pipe_token=False):
     )
     key = hashlib.sha256(os.fsencode(work)).hexdigest() + ".sqlite3"
     with contextlib.ExitStack() as stack:
-        private = stack.enter_context(directory(None, state.parts[1:], create=True))
+        private = stack.enter_context(directory(None, state.parts[1:], create=not require_binding))
         st = os.fstat(private)
         require(
             st.st_uid == os.geteuid() and not st.st_mode & 0o077, "use a private state directory"
         )
         # On macOS flock on the database itself conflicts with SQLite's locks.
         for item in (key, key + ".lock"):
-            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+            if not require_binding:
+                flags |= os.O_CREAT
             fd = os.open(item, flags, 0o600, dir_fd=private)
             stack.callback(os.close, fd)
             st = os.fstat(fd)
@@ -249,6 +251,7 @@ def workspace(args, origin, *, pipe_token=False):
         db = stack.enter_context(contextlib.closing(sqlite3.connect(state / key)))
         ledger = Ledger(db)
         binding = ledger.get("binding")
+        require(not require_binding or binding is not None, "missing sync folder binding")
         parent = stack.enter_context(directory(None, work.parts[1:-1]))
         if binding is None:
             with contextlib.suppress(FileExistsError):
@@ -807,7 +810,16 @@ class Sync:
         base = self.ledger.rows("F")
         local, guarded_local = self.folder.scan(base, self.api.token_stat)
         plan = Plan(local, remote, base, self.args.max_file_bytes)
+        # Never interpret the absence of an unhydrated file as a deletion.
+        local_dirs = {p for p, row in local.items() if row["sha"] == DIR}
+        remote_dirs = {p for p, row in remote.items() if row["id"] == DIR}
+        make_here = plan.dirs - local_dirs
+        make_there = plan.dirs - remote_dirs
+        empty_here = local_dirs - plan.dirs - guarded_local
+        empty_there = remote_dirs - plan.dirs - guarded_remote
         if self.before_apply:
+            plan.deletes_here = len(plan.remove_here) + len(empty_here)
+            plan.deletes_there = len(plan.remove_there) + len(empty_there)
             self.before_apply(self.pin, plan, remote, missing)
         if self.ledger.get("binding") is None:
             require(
@@ -816,13 +828,6 @@ class Sync:
             with self.ledger.db:
                 self.ledger.put("binding", self.folder.binding)
 
-        # Never interpret the absence of an unhydrated file as a deletion.
-        local_dirs = {p for p, row in local.items() if row["sha"] == DIR}
-        remote_dirs = {p for p, row in remote.items() if row["id"] == DIR}
-        make_here = plan.dirs - local_dirs
-        make_there = plan.dirs - remote_dirs
-        empty_here = local_dirs - plan.dirs - guarded_local
-        empty_there = remote_dirs - plan.dirs - guarded_remote
         with self.ledger.db:
             for path in base.keys() - local.keys() - remote.keys():
                 self.ledger.put("F" + path, None)

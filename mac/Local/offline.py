@@ -27,9 +27,10 @@ class Paused(Exception):
     pass
 
 
-def private(parent, name):
-    with contextlib.suppress(FileExistsError):
-        os.mkdir(name, 0o700, dir_fd=parent)
+def private(parent, name, existing=False):
+    if not existing:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(name, 0o700, dir_fd=parent)
     with sync.directory(parent, [name]) as child:
         st = os.fstat(child)
         if (st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700
@@ -37,7 +38,7 @@ def private(parent, name):
             raise PermissionError("Unsafe offline directory")
 
 
-def location(home, key):
+def location(home, key, *, existing=False):
     """Never adopt a pre-existing work tree, follow links or overwrite a user folder."""
     root = sync.physical(home)
     with sync.directory(None, root.parts[1:]) as fd:
@@ -46,13 +47,13 @@ def location(home, key):
             raise PermissionError("Unsafe home")
     for name in (".astra-fs", "Offline", key):
         with sync.directory(None, root.parts[1:]) as fd:
-            private(fd, name)
+            private(fd, name, existing)
         root = root / name
     with sync.directory(None, root.parts[1:]) as fd:
-        private(fd, "state")
+        private(fd, "state", existing)
         # The ledger deliberately refuses to recreate a missing work tree.
-        if sync.info(fd, NAME) is not None:
-            private(fd, NAME)
+        if existing or sync.info(fd, NAME) is not None:
+            private(fd, NAME, existing)
     return root
 
 
@@ -73,7 +74,10 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             # The personal server's port can change each time the app opens.
             identity = "personal-v1"
     key = hashlib.sha256(json.dumps([identity, branch, subtree, token]).encode()).hexdigest()
-    root = location(home, key)
+    resume = "resumeKey" in config
+    if resume and key != config["resumeKey"]:
+        raise PermissionError("Working folder identity changed")
+    root = location(home, key, existing=resume)
     args = sync.arguments([str(root / NAME), "--branch", branch, "--subtree", subtree,
                            "--state-dir", str(root / "state")])
     args.max_file_bytes = limit or None
@@ -91,7 +95,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
         return stop.is_set() or os.getppid() != parent
 
     reviewed = False
-    with sync.workspace(args, identity, pipe_token=True) as folder:
+    with sync.workspace(args, identity, pipe_token=True, require_binding=resume) as folder:
         def check_plan(commit, plan, remote, missing):
             nonlocal reviewed
             if stopped():
@@ -102,6 +106,11 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 raise Paused("moved")
             if not reviewed and commit != pin:
                 raise Paused("changed")
+            # A disconnected machine may have lost a folder or a peer may
+            # have recreated the selected root. Ask before replaying removals.
+            if resume and (plan.deletes_here or plan.deletes_there):
+                state.update(deletesHere=plan.deletes_here, deletesThere=plan.deletes_there)
+                raise Paused("review")
             reviewed = True
             required = sum(remote[p]["size"] for p in plan.pull)
             space = os.fstatvfs(folder.root)
@@ -119,6 +128,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     api.read_attempts = 1
                     api.read_timeout = 12
                     result = worker.once(api)
+                resume = False
                 send(phase="ready", commit=result["commit"], skipped=len(result["skipped"]),
                      conflicts=state["conflicts"] + len(result["conflicts"]))
                 failures = 0
