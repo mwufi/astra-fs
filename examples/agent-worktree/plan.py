@@ -105,7 +105,10 @@ def plan(args, temp):
 
     # A lookup per Git file could miss extra Astra files in a package or its ancestors.
     version, _ = run([binary, "--version"], "drift version failed")
-    require(version.strip() == b"Astra FS 0.7.1 (drift, storage v1)", "expected drift 0.7.1")
+    require(version.strip() in (
+        b"Astra FS 0.7.1 (drift, storage v1)",
+        b"Astra FS 0.7.2 (drift, storage v1)",
+    ), "expected drift 0.7.1 or 0.7.2")
     raw, scan = drift("index")
     rows = json.loads(raw, object_pairs_hook=costs.unique)
     parents = {d.as_posix() for path in args.include for d in Path(path).parents}

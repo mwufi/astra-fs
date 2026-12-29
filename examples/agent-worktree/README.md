@@ -82,7 +82,7 @@ Repeat `--include DIR` for more cones and `--require-root FILE` for more require
 - Exit 3 returns `rejected` with the inclusive limits exceeded. Exit 4 returns `partial` for a regular-file subset. Inspect `skipped` for excluded Git symlinks and submodules. A budget rejection takes precedence. Invalid pins, staged changes, unmatched files or an unexpected Astra link fail with exit 1 or 2.
 - `logical_bytes` counts output. `cold_total` estimates GETs and bytes for one uncached checkout using one `--only` per exact path. The [checkout planner](../../scripts/checkout_plan.py) supplies the pack calculation. `planning` counts separate metadata reads, including a complete Astra index scan to detect extra files. These reads also occur on budget rejection.
 
-Use drift 0.7.1 and Git with `sparse-checkout check-rules` (tested on 2.54.0). The command accepts up to 128 directories and 128 KiB of exact checkout arguments. It rejects Git indexes over 64 MiB combined or a metadata report over 64 MiB. Run `python3 -IB tests/test_worktree_plan.py "$DRIFT_BIN"` for the offline checks.
+Use drift 0.7.1 or 0.7.2 and Git with `sparse-checkout check-rules` (tested on 2.54.0). The command accepts up to 128 directories and 128 KiB of exact checkout arguments. It rejects Git indexes over 64 MiB combined or a metadata report over 64 MiB. Run `python3 -IB tests/test_worktree_plan.py "$DRIFT_BIN"` for the offline checks.
 
 ## Use a private session for an existing package
 
