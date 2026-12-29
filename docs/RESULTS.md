@@ -1,5 +1,24 @@
 # Astra FS verification
 
+## 0.7.2 release checks
+
+The [Boat run](benchmarks/boat-three-3c91fcc.json) used `3c91fcc` (build 14), two Linux FUSE guests and a Mac NFS volume. The guests produced identical executables. Each passed 68 native tests and completed 600 randomized filesystem steps. One ran another 10,000 steps. Exactly one concurrent writer advanced the branch. Both peers agreed on the winning, recovered and integrated commits.
+
+| Exercise | Verified result |
+| --- | --- |
+| [Three mounted clients](TEST-LAB.md#three-live-mounts) | The clients exchanged edits, a rename and a deletion. They read 262,240 file bytes in 13 ranges, with no whole-file reads, and uploaded 27 bytes beyond the 16 MiB seed. The Mac finished with no pending edits or conflicts. A ten-byte patch cost the gateway a 128 KiB read and a 128 KiB write. |
+| Journal restart | The reopened client published 40 one-byte edits in one patch without reading file data. The gateway read 5 MiB and wrote 128 KiB. Linux verified the complete asset digest and history. |
+
+The separate [experimental layer suite](benchmarks/layer-boat-3c91fcc.json) passed 179 Python tests and five native tests with FUSE, Moto and fault injection. Its grouped sync checks covered correctness only. Mounted performance and remote durability remain unmeasured here.
+
+### Mac diagnostics
+
+The [loopback checks](TEST-LAB.md#mac-playback-and-drive-diagnostics) used generated files and injected delay. They do not predict live network or editor performance.
+
+With the 0.7.2 loader and 80 ms added per GET, the [first traced H.264/AAC run](benchmarks/av-startup-072.md) produced a picture 176 ms after Play. The playhead first advanced at 4.167 s. AAC reads triggered 46 range fetches before movement. With the audio index hidden in a control run, movement began at 0.709 s.
+
+Across [three mounted 0.7.2 trials](benchmarks/mac-editor-072.json), repeating the jumps and scan added zero pack GETs. In [eight alternating pairs](benchmarks/mac-editor-pairs.json) with the same release binary and 80 ms added per pack GET, the later `0e27486` adapter cut a cold 4 MiB scan from 32 GETs to six. Median scan time fell from 2.972 s to 0.571 s. Both adapters still fetched 2 MiB in 16 GETs for 16 scattered 4 KiB reads.
+
 ## 0.6.0 review build
 
 The fixtures used disposable data on 28–29 December 2026 UTC. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests. Neither retained an active service.

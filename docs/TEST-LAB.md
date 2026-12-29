@@ -15,6 +15,28 @@ sh scripts/check-drive.sh "$pin"
 
 It checks rename recovery, eject handling, journal restarts, filesystem operations, gateway behavior, two-way folder sync and the lab controller. The local gateway uses the Python store. The Boat lab adds the native Blood executable, real mounts and cross-machine traffic. Reuse the same `"$pin"` for the guest command so later commits do not change the revision under test.
 
+## Mac playback and drive diagnostics
+
+Run from the root of a checkout containing the diagnostics (`7affd72` or later). These tests use generated data. For playback, use macOS 14+, Python 3.10+, Xcode command-line tools, FFmpeg with libx264 and AAC, and FFprobe. The [startup trace](benchmarks/av-startup-072.md) needs Git commit `ae12dee` locally for the 0.7.2 loader. The other tests exercise the current checkout.
+
+```sh
+python3 -IB docs/benchmarks/av-startup-072.py
+python3 -IB mac/Tests/test_playback_latency.py --baseline
+ASTRA_PAUSED_DELAY_MS=80 python3 -IB mac/Playback/Tests/test_paused_seeks.py
+```
+
+For a strict latency check, omit `--baseline`. The test then fails if the first advance takes over two seconds, a freeze exceeds one second or the loader receives over 80% of the movie by five seconds of playback. Baseline mode reports violations and still checks range requests, byte accounting and five seconds of playback.
+
+The last two drive checks need `DRIFT_BIN` set to a trusted native [Mac executable](BLOOD-MAC.md). The last command mounts a temporary NFS volume backed by Moto 5 and boto3. Only pack GETs incur the simulated delay.
+
+```sh
+python3 -IB tests/bench_read_contention.py
+python3 -IB tests/bench_reuse_frames.py --bin "$DRIFT_BIN"
+python3 -IB mac/Drive/bench_media_reads.py --mount --delay-ms 80 --trials 3
+```
+
+The first probe checks whether a cold miss blocks a warm read. The second checks [frame reuse across revisions](benchmarks/workspace-reuse.json). The third measures jumps and scans with fresh workspaces. To compare adapters as in the [recorded pairs](RESULTS.md#mac-diagnostics), hold the binary and harness fixed and alternate adapter order.
+
 ## Run a trusted commit from the controller
 
 Use Python 3.10+, Git and an authenticated [Boat CLI](https://docs.boat.dev/cli-reference) on the controller. Commit changes first and record the full Git revision you intend to test. The controller sends only the Git archive of the specified revision. The guest receives neither the controller's checkout nor its Boat credentials.
@@ -31,7 +53,9 @@ The [self-host exercise](../scripts/boat-selfhost.sh) uses its own prefix on the
 
 ### Three live mounts
 
-On a Mac controller, add `--live-mounts` to the two-guest command. The controller uses an isolated native volume and gives each of the two Linux FUSE clients a separate short-lived token scoped to `Shared`. The first agent writes a request, the second edits the tail of a 16 MiB asset and the Mac responds via a temporary file and rename. The agents then rename the original request and remove the response. The lab requires convergence, a verified final history, constrained range traffic and a sparse patch. The mount uses its own private temporary directory. It leaves the desktop workspace and Finder Favorite alone.
+On a Mac controller, add `--live-mounts` to the two-guest command. To replay the [0.7.2 run](benchmarks/boat-three-3c91fcc.json), use a checkout at `3c91fccc4de5ca954febebf3d761caf1af77cb7f`.
+
+The controller uses an isolated native volume and gives each of the two Linux FUSE clients a separate short-lived token scoped to `Shared`. The first agent writes a request, the second edits the tail of a 16 MiB asset and the Mac responds via a temporary file and rename. The agents then rename the original request and remove the response. The lab requires convergence, a verified final history, constrained range traffic and a sparse patch. The mount uses its own private temporary directory. It leaves the desktop workspace and Finder Favorite alone.
 
 After that exchange the Mac controller uses the same drive backend without a mount. It edits one byte in each of 40 pages and closes the writer before publication. The second instance must open the journal with an empty cache, send exactly 40 bytes of patch data and make zero file reads on the gateway. The first writer’s page reads are counted separately. The Linux guest hashes the entire result and verifies the new history. The controller independently calculates the expected digest from the fixture recipe. See `live_mounts.restart`, `drives-verify.log` and `drives-restart.log` in the lab result.
 
