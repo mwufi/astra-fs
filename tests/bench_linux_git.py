@@ -2,11 +2,16 @@
 
 DRIFT_BIN="$PWD/drift" python3 -IB tests/bench_linux_git.py --trials 3 [--profile]
 Add --modes snapshot preload to compare the same pin with and without warmup.
+By default modes in a trial share one gateway. --fresh-gateway starts a separate
+process before each mount, resetting native readers and frames. Host caches stay
+intact. The gateway starts outside the timer. Repeats keep the same mount.
 First rows include mount_ms (launch to ready) and first_total_ms (mount + status).
 mount_* traffic ends at readiness. Unprefixed counters cover only Git status.
 requests counts payload requests, including each small-file batch once. With
 --profile, http_requests includes metadata too. Index setup, profile markers
-and final checksum verification are outside both timings.
+and final checksum verification are outside both timings. Fresh runs also
+report first_total_* counts for mount + first status and index_* counters for
+the intervening read-tree step. Checksum reads are excluded.
 """
 
 import argparse
@@ -14,8 +19,10 @@ import contextlib
 import hashlib
 import json
 import os
+import select
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -135,11 +142,53 @@ def instrumented(gateway, mode, output, trace, pin):
         yield point, mount_ns
 
 
-def profile(gateway, env, meta, mode, trace, pin, files):
+@contextlib.contextmanager
+def isolated_gateway(gateway, batch_small):
+    """Reuse the fixture store and pin, but give both daemon and meter a cold gateway."""
+    root = gateway.root
+    with tempfile.TemporaryDirectory(dir=root) as state:
+        command = [
+            sys.executable, "-IB", ROOT / "scripts/astra_gateway.py",
+            "--bin", Path(os.environ["DRIFT_BIN"]).resolve(strict=True),
+            "--store", root / "objects", "--auth-file", root / "clients.json",
+            "--state", state, "--port", "0",
+        ]
+        if batch_small:
+            command.append("--batch-small")
+        with subprocess.Popen(command, cwd=root, env=lab.environment(root),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as child:
+            try:
+                lab.check(select.select([child.stdout], [], [], 30)[0], "gateway startup timed out")
+                line = child.stdout.readline()
+                lab.check(line, "gateway exited before startup")
+                ready = json.loads(line)
+                lab.check(ready["listen"] == "127.0.0.1" and ready["engine"] == "blood",
+                          "expected local native gateway")
+                url = f"http://127.0.0.1:{ready['port']}"
+                with (
+                    contextlib.closing(lab.live.astra.Gateway(url, root / "tokens/agent.token")) as api,
+                    patch.dict(gateway.env, ASTRA_URL=url),
+                    patch.object(gateway.lab, "api", api),
+                ):
+                    yield
+            finally:
+                child.terminate()
+                try:
+                    child.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    raise
+            lab.check(child.returncode == 0, "gateway shutdown failed")
+
+
+def profile(gateway, env, meta, mode, trace, pin, files, *, fresh_gateway=False):
     output = gateway.root / (mode + ".jsonl")
     before_mount = gateway.lab.meter()
+    if fresh_gateway:
+        lab.check(not any(traffic({}, before_mount).values()), "gateway meter already warm")
     with instrumented(gateway, mode, output, trace, pin) as (point, mount_ns):
-        startup = traffic(before_mount, gateway.lab.meter())
+        ready = gateway.lab.meter()
+        startup = traffic(before_mount, ready)
         if mode == "preload":
             lab.check(startup["small_batches"] == 1 and startup["small_files"] == len(files)
                       and startup["file_bytes"] == sum(map(len, files.values()))
@@ -166,24 +215,35 @@ def profile(gateway, env, meta, mode, trace, pin, files):
             counts = traffic(before, after)
             row = dict(mode=mode, step=step, ms=round(elapsed / 1e6, 2),
                        daemon_cpu_ms=round((current["cpu"] - previous["cpu"]) / 1e6, 2), **counts)
+            if trace:
+                row.update(http_profile(current, counts), callbacks=current["calls"],
+                           opcodes=current["opcodes"])
+            if fresh_gateway:
+                row["fresh_gateway"] = True
             if step == "first":
                 row.update({"mount_" + k: v for k, v in startup.items()})
                 row.update(mount_ms=round(mount_ns / 1e6, 2),
                            first_total_ms=round((mount_ns + elapsed) / 1e6, 2))
-            if trace:
-                row.update(http_profile(current, counts), callbacks=current["calls"],
-                           opcodes=current["opcodes"])
+                if fresh_gateway:
+                    index = traffic(ready, before)
+                    if trace:
+                        index.update(http_profile(previous, index))
+                    row.update({"index_" + k: v for k, v in index.items()})
+                    for key in ("file_bytes", "requests", "http_requests"):
+                        if key in row:
+                            row["first_total_" + key] = startup[key] + row[key]
             rows.append(row)
             previous = current
         verify(work, files)
-        yield from rows
+        return rows
 
 
-def trial(modes, trace):
+def trial(modes, trace, fresh_gateway=False):
     with contextlib.ExitStack() as stack:
         gateway = lab.Mount()
         stack.callback(gateway.doCleanups)
-        gateway.setUp(batch_small="preload" in modes)
+        batch_small = "preload" in modes
+        gateway.setUp(batch_small=batch_small)
         root = gateway.root
         env = lab.environment(root)
         source, meta = root / "source", root / "seed.git"
@@ -200,7 +260,10 @@ def trial(modes, trace):
         pin = gateway.lab.api.head("shots")
         for mode in modes:
             (meta / "index").unlink()
-            yield from profile(gateway, env, meta, mode, trace, pin, files)
+            with isolated_gateway(gateway, batch_small) if fresh_gateway else contextlib.nullcontext():
+                rows = profile(gateway, env, meta, mode, trace, pin, files,
+                               fresh_gateway=fresh_gateway)
+            yield from rows
 
 
 if __name__ == "__main__":
@@ -211,7 +274,9 @@ if __name__ == "__main__":
                         default=DEFAULT_MODES)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--profile", action="store_true", help="trace FUSE and HTTP calls")
+    parser.add_argument("--fresh-gateway", action="store_true",
+                        help="start a cold native gateway process for each mount")
     args = parser.parse_args()
     for i in range(args.trials):
-        for row in trial(args.modes[::-1] if i % 2 else args.modes, args.profile):
+        for row in trial(args.modes[::-1] if i % 2 else args.modes, args.profile, args.fresh_gateway):
             print(json.dumps(dict(trial=i + 1, **row)), flush=True)
