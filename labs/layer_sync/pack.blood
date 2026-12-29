@@ -121,10 +121,12 @@ priv fn pack_header(parent: str, seq: u64, capacity: u64) -> std.bytes.Bytes fai
 // snapshot, and a boundary inside an otherwise valid record is never a cut.
 priv fn export_log(raw: [u8], base: Base, first: u64, end: u64, parent: str, seq: u64)
     -> std.bytes.Bytes fails {std.sys.IoError} {
-    if first < 8 || first >= end || end > raw.len() || raw.len() > MAX_BYTES ||
-       !std.bytes.eq(raw[0..8],"ALOG/01\n") { fail invalid() }
+    if raw.len() < 8 || raw.len() > MAX_BYTES { fail invalid() }
+    let anchored = std.bytes.eq(raw[0..8],"ALOG/02\n")
+    if !anchored && !std.bytes.eq(raw[0..8],"ALOG/01\n") { fail invalid() }
+    let at: u64 = if anchored { 40 } else { 8 }
+    if first < at || first >= end || end > raw.len() { fail invalid() }
     let out = pack_header(parent,seq,end-first)?
-    let at: u64 = 8
     let prior = [0u8;32]
     let total: u64 = 0
     let selected: u64 = 0
@@ -168,7 +170,8 @@ priv fn export_log(raw: [u8], base: Base, first: u64, end: u64, parent: str, seq
         total += count
         at = next
     }
-    if selected == 0 { fail invalid() }
+    // V2 pins the expected tip. An otherwise valid prefix can be a torn WAL.
+    if selected == 0 || (anchored && !std.bytes.eq(prior,raw[8..40])) { fail invalid() }
     let bytes = std.bytes.Bytes.with_capacity(8)
     bytes.push_u64_le(selected)
     out.copy_from_slice(80,bytes,0,8)

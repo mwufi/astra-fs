@@ -16,6 +16,7 @@ from pathlib import Path
 
 ZERO = bytes(32)
 LOG = b"ALOG/01\n"
+ANCHORED = b"ALOG/02\n"
 MIB = 1 << 20
 
 
@@ -141,6 +142,27 @@ def check(root):
         path.unlink()
 
 
+def anchored(root):
+    files = {1: b"abcde"}
+    wal = seed(root, files)
+    a, b = [(1, 2, b"A")], [(1, 0, b"BC")]
+    first = batch(root, 40, a)
+    cut = 40 + len(first)
+    second = batch(root, cut, b, first[-32:])
+    raw = ANCHORED + second[-32:] + first + second
+    wal.write_bytes(raw)
+    prefix = portable(fingerprint(files), a)
+    assert run(command(root, 40, cut)) == prefix
+    assert run(command(root, cut, len(raw), sha(prefix), 2)) == portable(
+        fingerprint(files), b, sha(prefix), 2)
+    run(command(root, 8, cut), True)
+    # Even an intact prefix fails when the expected tip no longer matches.
+    for damaged in (raw[:39], raw[:cut], ANCHORED + ZERO + raw[40:],
+                    ANCHORED + first[-32:] + raw[40:]):
+        wal.write_bytes(damaged)
+        run(command(root, 40, cut), True)
+
+
 def bounds(root):
     files = {1: b"!" * (4*MIB+1)}
     wal = seed(root, files)
@@ -202,7 +224,8 @@ def session(root):
             layer.sync()
             cut = wal.stat().st_size
             layer.write(*b[0])
-            prefix = run(command(host, 8, cut))
+            start = {LOG: 8, ANCHORED: 40}[wal.read_bytes()[:8]]
+            prefix = run(command(host, start, cut))
             assert prefix == portable(fingerprint(files), a)
             layer.sync()
             suffix = run(command(host, cut, wal.stat().st_size, sha(prefix), 2))
@@ -250,6 +273,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="apack-") as tmp:
         root = Path(tmp).resolve()
         check(root / "oracle")
+        anchored(root / "anchored")
         bounds(root / "bounds")
         locking(root / "lock")
         if args.layer:
