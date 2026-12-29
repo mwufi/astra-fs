@@ -23,7 +23,7 @@ def build(root):
     lab.mkdir()
     store.mkdir(parents=True)
     shutil.copyfile(LAB.parents[1] / "store/store.blood", store / "store.blood")
-    for name in ("log.blood", "recovery.blood", "input.blood"):
+    for name in ("log.blood", "checkpoint.blood", "recovery.blood", "input.blood"):
         shutil.copyfile(LAB / name, lab / name)
     shutil.copyfile(LAB / "bench.blood.in", lab / "main.blood")
     (root / "workspace.blood").write_text(

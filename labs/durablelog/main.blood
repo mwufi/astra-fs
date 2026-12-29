@@ -9,8 +9,16 @@ priv struct Status {
     objects: u64
 }
 
-priv fn run(args: [str]) needs { std.sys.Host } fails { Problem, std.sys.IoError } {
-    let usage = "init DIR | inspect DIR [RECEIPT] | repair DIR RECEIPT | append DIR RECEIPT BASE|- SOURCE KEY... | get DIR KEY"
+priv fn run(argv: [str]) needs { std.sys.Host } fails { Problem, std.sys.IoError } {
+    if argv.len() == 3 && argv[0] == "seal" {
+        let pin = seal_log(argv[1], argv[2])?
+        std.sys.Stdio.write_out("{\"pin\":\"$pin\"}\n")?
+        return
+    }
+    let pinned = argv.len() >= 2 && argv[0] == "--pin"
+    let start: u64 = if pinned { 2 } else { 0 }
+    let args = argv[start..argv.len()]
+    let usage = "seal DIR RECEIPT | init DIR | [--pin PIN] inspect DIR [RECEIPT] | repair DIR RECEIPT | append DIR RECEIPT BASE|- SOURCE KEY... | get DIR KEY"
     if args.len() < 2 { fail bad(usage) }
     let op = args[0]
     let required = match op {
@@ -21,7 +29,10 @@ priv fn run(args: [str]) needs { std.sys.Host } fails { Problem, std.sys.IoError
         "get" if args.len() == 3 => "",
         _ => fail bad(usage)
     }
-    let log = open_log(args[1], op == "init", required)?
+    let log = if pinned {
+        if op == "init" { fail bad(usage) }
+        open_checkpoint(args[1], argv[1], required)?
+    } else { open_log(args[1], op == "init", required)? }
     defer close_log(move log)
     if op == "get" {
         std.sys.Stdio.write_out(log.get(args[2])?)?

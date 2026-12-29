@@ -1,0 +1,161 @@
+namespace durablelog
+
+priv fn seed(root: str) -> (str, str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let log = open_log(root, true, "")?
+    defer close_log(move log)
+    log.publish("", batch("A"))?
+    let first = log.index.receipt()
+    log.publish(digest("A"), batch("B"))?
+    (first, log.index.receipt())
+}
+
+priv fn inspect_pin(root: str, pin: str, required: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let log = open_checkpoint(root, pin, required) catch { Problem {reason} => return reason, _ => ? }
+    defer close_log(move log)
+    log.index.receipt()
+}
+
+test "sealed and ordinary replay produce identical receipts, CAS and historical reads" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("sealed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let (first, last) = seed(root)?
+        assert (try { let _ = seal_log(root, first)?; false } catch { Problem {..} => true, _ => ? })
+        assert !has_tail(root)?
+        let pin = seal_log(root, last)?
+        assert inspect_pin(root, pin, first)? == last
+        let wrong = "8192/${digest("another history")}"
+        assert inspect_pin(root, pin, wrong)? == "missing acknowledged batch"
+        assert (try { probe(root, "")?; false } catch { Problem {reason:"sealed log requires pin"} => true, _ => ? })
+        let saved = {
+            let log = open_checkpoint(root, pin, last)?
+            defer close_log(move log)
+            assert (try inspect_pin(root, pin, last)) is .Err(std.sys.IoError {kind:.WouldBlock,..})
+            assert rejection(mut log, digest("A"), batch("C"))? == "conflict"
+            // Reuse immutable bytes in the sealed prefix, then append new objects.
+            log.publish(digest("B"), batch("A"))?
+            log.publish(digest("A"), batch("C"))?
+            log.index.receipt()
+        }
+        assert seal_log(root, last)? == pin
+        let full = std.r#test.TempDir.with_prefix("ordinary")?
+        defer std.r#test.TempDir.close_quiet(move full)
+        let _ = seed(full.path())?
+        let plain = open_log(full.path(), false, first)?
+        defer close_log(move plain)
+        plain.publish(digest("B"), batch("A"))?
+        plain.publish(digest("A"), batch("C"))?
+        assert plain.index.receipt() == saved
+        let log = open_checkpoint(root, pin, saved)?
+        defer close_log(move log)
+        assert log.index.objects.len() == 9 && log.index.head == digest("C")
+        for key in plain.index.objects.keys_view() {
+            assert std.bytes.eq(log.get(key)?, plain.get(key)?)
+        }
+    }
+}
+
+test "a pinned checkpoint rejects substituted proofs, head, spans, padding and a changed segment" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("sealed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let (_, last) = seed(root)?
+        let pin = seal_log(root, last)?
+        let path = tmp.join("active/tail.wal")?
+        let bytes = std.sys.Fs.read(path)?
+        assert inspect_pin(root, digest("other"), last)? == "wrong checkpoint pin"
+        let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let positions: Vec<u64> = [16, 24, 32, 48, 64, FIXED+8, FIXED+2*PROOF+65, BLOCK-1]
+        for i in positions {
+            let changed = bytes.clone()
+            changed[i] = changed[i] ^ 1
+            let _ = std.sys.Fs.write_at(fd, 0, changed)?
+            assert inspect_pin(root, pin, last)? == "wrong checkpoint pin"
+            assert (try { let _ = seal_log(root, last)?; false } catch { Problem {..} => true, _ => ? })
+        }
+        std.sys.Fs.truncate(fd, BLOCK-1)?
+        assert inspect_pin(root, pin, last)? == "invalid checkpoint or tail length"
+        let _ = std.sys.Fs.write_at(fd, 0, bytes)?
+        let base = std.sys.Fs.open(tmp.join("main.wal")?, .ReadWriteNoFollow)?
+        defer std.sys.Fs.close_quiet(move base)
+        let _ = std.sys.Fs.write_at(base, BLOCK+HEADER+RECORD, "X")?
+        assert inspect_pin(root, pin, last)? == "sealed segment changed"
+        assert (try { let _ = seal_log(root, last)?; false } catch { Problem {reason:"corrupt batch"} => true, _ => ? })
+    }
+}
+
+test "tail corruption fails closed, torn suffix needs repair, and rollback violates a newer receipt" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("sealed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let (first, last) = seed(root)?
+        let pin = seal_log(root, last)?
+        let next = {
+            let log = open_checkpoint(root, pin, last)?
+            defer close_log(move log)
+            log.publish(digest("B"), batch("C"))?
+            log.index.receipt()
+        }
+        let path = tmp.join("active/tail.wal")?
+        let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.write_at(fd, BLOCK+HEADER+RECORD, "X")?
+        assert inspect_pin(root, pin, first)? == "corrupt batch"
+        // A well-checksummed but impossible length is not a torn append.
+        let header = std.sys.Fs.read_exact_at(fd, BLOCK, HEADER)?
+        let changed = header.clone()
+        let length = std.bytes.Bytes.new()
+        length.push_u64_le(TAIL_LIMIT + BLOCK)
+        changed.copy_from_slice(8, length, 0, 8)
+        let checksum = std.crypto.sha256(changed[0..128])
+        changed.copy_from_slice(128, checksum, 0, 32)
+        std.sys.Fs.truncate(fd, BLOCK + HEADER)?
+        let _ = std.sys.Fs.write_at(fd, BLOCK, changed)?
+        assert inspect_pin(root, pin, last)? == "tail limit reached"
+        let _ = std.sys.Fs.write_at(fd, BLOCK, header)?
+        assert inspect_pin(root, pin, next)? == "missing acknowledged batch"
+        let saved = {
+            let log = open_checkpoint(root, pin, first)?
+            defer close_log(move log)
+            assert log.torn == HEADER && log.index.receipt() == last
+            assert rejection(mut log, digest("B"), batch("D"))? == "repair required"
+            log.repair(last)?
+            assert std.sys.Fs.stat_fd(fd)?.len == BLOCK
+            log.publish(digest("B"), batch("D"))?
+            log.index.receipt()
+        }
+        assert inspect_pin(root, pin, saved)? == saved
+        assert inspect_pin(root, pin, next)? == "missing acknowledged batch"
+        std.sys.Fs.truncate(fd, BLOCK)?
+        assert inspect_pin(root, pin, saved)? == "missing acknowledged batch"
+        std.sys.Fs.truncate(fd, BLOCK + TAIL_LIMIT + 1)?
+        assert inspect_pin(root, pin, last)? == "invalid checkpoint or tail length"
+        std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
+        assert inspect_pin(root, pin, last)? == "missing tail"
+        assert (try { probe(root, last)?; false } catch { Problem {reason:"missing tail"} => true, _ => ? })
+        assert (try { let _ = seal_log(root, last)?; false } catch { Problem {reason:"missing tail"} => true, _ => ? })
+    }
+}
+
+test "a full tail can restart but cannot acknowledge a write beyond its replay budget" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("sealed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let (_, last) = seed(tmp.path())?
+        let pin = seal_log(tmp.path(), last)?
+        let saved = {
+            let log = open_checkpoint(tmp.path(), pin, last)?
+            defer close_log(move log)
+            let pack = std.bytes.Bytes.zeroed(TAIL_LIMIT - BLOCK)
+            log.publish(digest("B"), [object("packs", pack), object("commits", "C")])?
+            assert std.sys.Fs.stat_fd(log.fd)?.len == BLOCK + TAIL_LIMIT
+            assert rejection(mut log, digest("C"), batch("D"))? == "tail limit reached"
+            log.index.receipt()
+        }
+        assert inspect_pin(tmp.path(), pin, saved)? == saved
+    }
+}

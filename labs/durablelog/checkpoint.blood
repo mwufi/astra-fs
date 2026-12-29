@@ -1,0 +1,191 @@
+namespace durablelog
+
+priv const CHECKPOINT_LIMIT: u64 = 4_194_304
+priv const TAIL_LIMIT: u64 = 16_777_216
+
+// The directory rename publishes the seal and checkpoint together. A missing
+// file inside an installed directory must never reopen the old writable log.
+priv fn private_dir(info: std.sys.Stat) fails { Problem } {
+    if !(info.kind is .Dir) || info.mode.to_u64() & 63 != 0 { fail bad("expected private directory") }
+}
+
+priv fn has_tail(root: str) -> bool needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let dir = std.sys.Fs.lstat(std.path.join(root, "active")) catch {
+        std.sys.IoError {kind:.NotFound,..} => return false,
+        _ => ?
+    }
+    private_dir(dir)?
+    let info = std.sys.Fs.lstat(std.path.join(root, "active/tail.wal")) catch {
+        std.sys.IoError {kind:.NotFound,..} => fail bad("missing tail"),
+        _ => ?
+    }
+    check_file(info)?
+    true
+}
+
+// The pin covers the entire padded checkpoint. It is retained by the caller,
+// never obtained from the bytes it is meant to verify.
+priv const CHECK_MAGIC: str = "ADCHK/1\n"
+priv const FIXED: u64 = 128
+priv const PROOF: u64 = 40
+priv const ENTRY: u64 = 81
+
+priv fn checkpoint(index: Index, history: std.bytes.Bytes, info: std.sys.Stat) -> std.bytes.Bytes
+    fails { Problem } {
+    if info.file_id().is_none() || info.inode_hi != 0 || info.changed.ns <= 0 {
+        fail bad("missing local file identity")
+    }
+    let needed = FIXED + history.len() + ENTRY * index.objects.len()
+    let size = needed + (BLOCK - needed % BLOCK) % BLOCK
+    if size > CHECKPOINT_LIMIT || size > info.len { fail bad("checkpoint limit reached") }
+    let raw = std.bytes.Bytes.with_capacity(size)
+    raw.push_str(CHECK_MAGIC)
+    raw.push_u64_le(size)
+    raw.push_u64_le(index.end)
+    raw.push_u64_le(history.len() / PROOF)
+    raw.push_u64_le(index.objects.len())
+    raw.push_u64_le(info.dev)
+    raw.push_u64_le(info.inode)
+    raw.push_u64_le(info.changed.ns.to_u64())
+    raw.push_str(index.head)
+    raw.push_bytes(history)
+    for key in index.objects.keys_view() {
+        let .Some(span) = index.objects.lookup(key) else { fail bad("missing index entry") }
+        raw.push_byte(tag(key)?)
+        raw.push_str(key[key.len()-64..key.len()])
+        raw.push_u64_le(span.offset)
+        raw.push_u64_le(span.size)
+    }
+    raw.push_bytes(std.bytes.Bytes.zeroed(size - needed))
+    raw
+}
+
+// Seal only after strict replay under the original lock. Install the active
+// file and its initial checkpoint as a single durable rename. Retrying after
+// a lost response verifies the existing checkpoint without replacing a tail.
+priv fn seal_log(root: str, required: str) -> str
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let log = Log {fd:lock_log(root, .ReadWriteNoFollow)?}
+    defer close_log(move log)
+    let info = std.sys.Fs.stat_fd(log.fd)?
+    let history = scan(mut log, info.len, required, true)?
+    if log.torn != 0 || log.index.head.is_empty() || log.index.receipt() != required {
+        fail bad("need exact untorn segment receipt")
+    }
+    stabilize(log, root)?
+    if std.sys.Fs.stat_fd(log.fd)? != info { fail bad("sealed segment changed") }
+    let raw = checkpoint(log.index, history, info)?
+    let path = std.path.join(root, "active/tail.wal")
+    if has_tail(root)? {
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if !std.bytes.eq(std.sys.Fs.read_exact_at(fd, 0, raw.len())?, raw) {
+            fail bad("existing checkpoint differs")
+        }
+    } else {
+        let pending = std.path.join(root, ".sealing")
+        std.sys.Fs.create_dir_mode(pending, 448) catch {
+            std.sys.IoError {kind:.Exists,..} => private_dir(std.sys.Fs.lstat(pending)?)?,
+            _ => ?
+        }
+        let staged = std.sys.AtomicFile.create(std.path.join(pending, "tail.wal"), 384)?
+        staged.write_all(raw) catch {
+            e => {
+                std.sys.AtomicFile.abort(move staged)
+                fail e
+            }
+        }
+        std.sys.AtomicFile.commit_durable(move staged, .Stable)?
+        std.sys.Fs.rename(pending, std.path.join(root, "active"))?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
+    }
+    digest(raw)
+}
+
+priv fn hex_id(raw: [u8]) -> str fails { Problem } {
+    let id = std.text.from_utf8_slice(raw) catch { _ => fail bad("invalid checkpoint ID") }
+    if !std.enc.is_lower_hex(id) { fail bad("invalid checkpoint ID") }
+    id
+}
+
+// Return whether an earlier receipt is present in the pinned history.
+// Anything unmatched must still be proved by scanning the active tail.
+priv fn restore(mut index: Index, raw: [u8], info: std.sys.Stat, required: str) -> bool fails { Problem } {
+    let proofs = std.bytes.load_u64_le(raw, 24)
+    let count = std.bytes.load_u64_le(raw, 32)
+    if proofs == 0 || proofs > raw.len() / PROOF || count > raw.len() / ENTRY ||
+       FIXED + proofs * PROOF + count * ENTRY > raw.len() { fail bad("invalid checkpoint counts") }
+    if info.file_id().is_none() || info.inode_hi != 0 ||
+       info.len < raw.len() || info.len != std.bytes.load_u64_le(raw, 16) ||
+       info.dev != std.bytes.load_u64_le(raw, 40) || info.inode != std.bytes.load_u64_le(raw, 48) ||
+       info.changed.ns <= 0 || info.changed.ns.to_u64() != std.bytes.load_u64_le(raw, 56) {
+        fail bad("sealed segment changed")
+    }
+    let pos = FIXED
+    let found = required.is_empty() || index.receipt() == required
+    for _ in 0..proofs {
+        let end = std.bytes.load_u64_le(raw, pos)
+        if end <= index.end || end % BLOCK != 0 || end - index.end > MAX_BATCH || end > info.len {
+            fail bad("invalid checkpoint boundary")
+        }
+        index.end = end
+        for j in 0..32 { index.seal[j] = raw[pos+8+j] }
+        if !found && index.receipt() == required { found = true }
+        pos += PROOF
+    }
+    if index.end != info.len { fail bad("short checkpoint history") }
+    index.head = hex_id(raw[64..128])?
+    let previous = BLOCK
+    for _ in 0..count {
+        let kind = object_kind(raw[pos])?
+        let id = hex_id(raw[pos+1..pos+65])?
+        let key = "$kind/${id[0..2]}/$id"
+        let offset = std.bytes.load_u64_le(raw, pos+65)
+        let size = std.bytes.load_u64_le(raw, pos+73)
+        if offset < previous + RECORD || offset > info.len || size > info.len - offset ||
+           size > MAX_BATCH || index.objects.contains(key) { fail bad("invalid checkpoint span") }
+        index.objects.insert(move key, Span {offset, size})
+        previous = offset + size
+        pos += ENTRY
+    }
+    if !index.objects.contains("commits/${index.head[0..2]}/${index.head}") ||
+       raw.len() - pos >= BLOCK || !std.bytes.eq(raw[pos..raw.len()], std.bytes.Bytes.zeroed(raw.len()-pos)) {
+        fail bad("invalid checkpoint index")
+    }
+    found
+}
+
+priv fn open_checkpoint(root: str, pin: str, required: str) -> Log from {}
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let log = {
+        let original = lock_log(root, .ReadNonBlockNoFollow)?
+        errdefer std.sys.Fs.close_quiet(move original)
+        let info = std.sys.Fs.stat_fd(original)?
+        if !has_tail(root)? { fail bad("missing tail") }
+        let fd = std.sys.Fs.open(std.path.join(root, "active/tail.wal"), .ReadWriteNoFollow)?
+        Log {fd, prefix:.Some(Segment {fd:original, info})}
+    }
+    errdefer close_log(move log)
+    let st = std.sys.Fs.stat_fd(log.fd)?
+    check_file(st)?
+    let header = std.sys.Fs.read_exact_at(log.fd, 0, 16)?
+    let size = std.bytes.load_u64_le(header, 8)
+    if !std.bytes.eq(header[0..8], CHECK_MAGIC) || size < BLOCK || size > CHECKPOINT_LIMIT ||
+       size % BLOCK != 0 || st.len < size || st.len - size > TAIL_LIMIT {
+        fail bad("invalid checkpoint or tail length")
+    }
+    let raw = std.sys.Fs.read_exact_at(log.fd, 0, size)?
+    if digest(raw) != pin { fail bad("wrong checkpoint pin") }
+    let .Some(old) = log.prefix else { fail bad("missing segment") }
+    let found = restore(mut log.index, raw, old.info, required)?
+    if !std.bytes.eq(std.sys.Fs.read_exact_at(old.fd, 0, BLOCK)?, signature()) ||
+       !std.bytes.eq(std.sys.Fs.read_exact_at(old.fd, old.info.len-FOOTER, FOOTER)?, log.index.seal) {
+        fail bad("wrong segment boundary")
+    }
+    log.shift = old.info.len - size
+    let length = log.shift + st.len
+    replay(mut log, length, if found { "" } else { required.clone() })?
+    check_length(log)?
+    stabilize(log, root)?
+    log
+}

@@ -1,6 +1,6 @@
 namespace durablelog
 
-// One file, one long-lived writer, one branch (main). See docs/PERFORMANCE-LOG.md.
+// One long-lived writer, one branch (main). Optional sealed prefix and bounded tail.
 priv const FILE_MAGIC: str = "ADLOG/1\n"
 priv const BATCH_MAGIC: str = "BATCH/1\n"
 // Avoid modifying the last acknowledged 4 KiB block on the next append.
@@ -36,8 +36,16 @@ pub struct Index {
     objects: Map<str, Span> = Map.new()
 }
 
+priv struct Segment {
+    fd: std.os.Fd
+    info: std.sys.Stat
+}
+
 pub struct Log {
     priv fd: std.os.Fd
+    priv prefix: Option<Segment> = .None
+    // Logical offsets stay continuous. The tail starts with its own checkpoint.
+    priv shift: u64 = 0
     index: Index = Index {}
     torn: u64 = 0
     poisoned: bool = false
@@ -127,6 +135,22 @@ priv struct Delta {
     objects: Map<str, Span> = Map.new()
 }
 
+priv fn read_span(log: Log, span: Span) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if log.prefix is .Some(old) && span.offset < old.info.len {
+        return std.sys.Fs.read_exact_at(old.fd, span.offset, span.size)?
+    }
+    std.sys.Fs.read_exact_at(log.fd, span.offset - log.shift, span.size)?
+}
+
+priv fn object_kind(code: u8) -> str fails { Problem } {
+    match code {
+        1 => "packs",
+        2 => "pages",
+        3 => "commits",
+        _ => fail bad("invalid record type")
+    }
+}
+
 priv fn validate(log: Log, raw: [u8]) -> Delta
     needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let count = std.bytes.load_u64_le(raw, 16)
@@ -134,12 +158,7 @@ priv fn validate(log: Log, raw: [u8]) -> Delta
     let pos = HEADER
     for i in 0..count {
         if raw.len() - pos < RECORD { fail bad("short record") }
-        let kind = match raw[pos] {
-            1 => "packs",
-            2 => "pages",
-            3 => "commits",
-            _ => fail bad("invalid record type")
-        }
+        let kind = object_kind(raw[pos])?
         if (kind == "commits") != (i + 1 == count) { fail bad("expected one final commit") }
         let n = std.bytes.load_u64_le(raw, pos + 1)
         let stored = raw[pos + 9..pos + RECORD]
@@ -150,7 +169,8 @@ priv fn validate(log: Log, raw: [u8]) -> Delta
         if !std.bytes.eq(stored, id) { fail bad("wrong object digest") }
         let key = "$kind/${id[0..2]}/$id"
         if log.index.objects.lookup(key) is .Some(old) {
-            let prior = std.sys.Fs.read_exact_at(log.fd, old.offset, old.size)?
+            if old.size != n { fail bad("immutable object mismatch") }
+            let prior = read_span(log, old)?
             if !std.bytes.eq(prior, data) { fail bad("immutable object mismatch") }
         } else if delta.objects.lookup(key) is .Some(old) {
             let at = old.offset - log.index.end
@@ -180,14 +200,23 @@ priv fn apply(mut index: Index, move delta: Delta, size: u64, seal: [u8; 32]) {
 pub fn Log.get(log: Log, key: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if log.poisoned { fail bad("reopen log") }
     let .Some(span) = log.index.objects.lookup(key) else { fail bad("missing") }
-    let data = std.sys.Fs.read_exact_at(log.fd, span.offset, span.size)?
+    let data = read_span(log, span)?
     if !key.ends_with(digest(data)) { fail bad("corrupt object") }
     data
 }
 
 priv fn check_length(log: Log) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    if log.poisoned || std.sys.Fs.stat_fd(log.fd)?.len != log.index.end + log.torn {
+    if log.poisoned || std.sys.Fs.stat_fd(log.fd)?.len != log.index.end - log.shift + log.torn {
         fail bad("reopen log")
+    }
+    if log.prefix is .Some(old) && std.sys.Fs.stat_fd(old.fd)? != old.info {
+        fail bad("sealed segment changed")
+    }
+}
+
+priv fn check_tail_limit(log: Log, size: u64) fails { Problem } {
+    if log.prefix is .Some(old) && log.index.end - old.info.len + size > TAIL_LIMIT {
+        fail bad("tail limit reached")
     }
 }
 
@@ -196,13 +225,14 @@ pub fn Log.publish(mut log: Log, expected: str, items: [Item])
     check_length(log)?
     if log.torn != 0 { fail bad("repair required") }
     let raw = encode(log.index, expected, items)?
+    check_tail_limit(log, raw.len() + FOOTER)?
     let delta = validate(log, raw.view_of())?
     let seal = std.crypto.sha256(raw.view_of())
     raw.push_bytes(seal)
     // An error from either call leaves the outcome uncertain. Never retry
     // at this offset on the same descriptor, even if the size looks right.
     log.poisoned = true
-    if std.sys.Fs.write_at(log.fd, log.index.end, raw.view_of())? != raw.len() {
+    if std.sys.Fs.write_at(log.fd, log.index.end - log.shift, raw.view_of())? != raw.len() {
         fail bad("short write")
     }
     std.sys.Fs.sync(log.fd, .Stable)?

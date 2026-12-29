@@ -82,6 +82,37 @@ def check(binary, root, inject):
     print("Reopen, historical reads and stale receipt refusal passed")
 
 
+def checkpoint_faults(binary, root):
+    empty = json.loads(subprocess.check_output([binary, "init", root]))
+    commit = put(root, "commits", b"prefix")
+    state = json.loads(subprocess.check_output(
+        [binary, "append", root, empty["receipt"], "-", root, commit]
+    ))
+    seal = [binary, "seal", root, state["receipt"]]
+    # Two syncs stabilize the prefix. Flush the checkpoint and staging
+    # directory before the final rename, then sync the parent.
+    for call in (3, 4, 5):
+        failure = subprocess.run(
+            ["strace", "-e", "trace=fsync", "-e", f"inject=fsync:error=EIO:when={call}",
+             "-o", root / "trace", *seal], capture_output=True,
+        )
+        require(failure.returncode and not failure.stdout and "INJECTED" in (root / "trace").read_text(),
+                "checkpoint sync error acknowledged")
+        require((root / "active/tail.wal").exists() == (call == 5), "wrong checkpoint visibility")
+        ordinary = subprocess.run([binary, "inspect", root], capture_output=True)
+        require(bool(ordinary.returncode) == (call == 5), "unsealed writer exposed")
+    pin = json.loads(subprocess.check_output(seal))["pin"]
+    pinned = [binary, "--pin", pin]
+    next_key = put(root, "commits", b"tail")
+    saved = json.loads(subprocess.check_output(
+        [*pinned, "append", root, state["receipt"], state["head"], root, next_key]
+    ))
+    require(json.loads(subprocess.check_output(seal))["pin"] == pin, "pin changed on retry")
+    require(json.loads(subprocess.check_output([*pinned, "inspect", root, saved["receipt"]])) == saved,
+            "seal retry lost tail")
+    print("Pre-rename and post-rename checkpoint sync failures and idempotent retry passed")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -90,3 +121,6 @@ if __name__ == "__main__":
     for case in ([None, "sync", "reply"] if options.inject else [None]):
         with tempfile.TemporaryDirectory(prefix="log-fault-") as temp:
             check(options.binary.resolve(strict=True), Path(temp), case)
+    if options.inject:
+        with tempfile.TemporaryDirectory(prefix="seal-fault-") as temp:
+            checkpoint_faults(options.binary.resolve(strict=True), Path(temp))
