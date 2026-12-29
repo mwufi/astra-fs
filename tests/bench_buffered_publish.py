@@ -8,7 +8,7 @@ Each trial uses a new journal and a disposable loopback reference gateway.
 Use --bin /path/to/drift for the native engine. Timings are per-trial medians.
 Only fixture setup, instrumentation and independent verification are untimed.
 Total covers file open through shutdown. Cold also includes filesystem startup.
-Publication includes HTTP, both receipt commits, retirement and checkpoint.
+Publication includes HTTP, intent, receipt handling, retirement and checkpoint.
 Client times exclude HTTP. CPU times measure only the calling thread.
 For a single O_SYNC write and subsequent explicit fsync:
 
@@ -103,7 +103,7 @@ def trial(drive, binary, original, writes, expected, *, sync=False):
         elapsed = {}
         instrument(stack, fs.remote, "request", elapsed)
         instrument(stack, fs, "_record", elapsed,
-                   label=lambda attempt: "receipt" if attempt.commit else "intent")
+                   label=lambda attempt, **_: "receipt" if attempt.commit else "intent")
         instrument(stack, fs, "_acknowledge", elapsed)
         instrument(stack, fs.journal, "reclaim", elapsed)
         changes = db.total_changes

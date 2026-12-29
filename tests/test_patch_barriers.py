@@ -35,10 +35,10 @@ def crash(home, url, stage):
     ops.fsync(None, 0, fd)
     record, settle, ack = fs._record, fs._settle, fs._acknowledge
 
-    def save(attempt):
+    def save(attempt, **kwargs):
         if stage == "lost" and attempt.commit:
             os._exit(42)
-        record(attempt)
+        record(attempt, **kwargs)
         if stage == "intent" and not attempt.commit:
             os._exit(42)
         if attempt.commit and stage == "reply":
@@ -161,11 +161,14 @@ class PatchBarriers(unittest.TestCase):
                 send = fs._record
                 phases = []
 
-                def capture(attempt):
+                def capture(attempt, **kwargs):
                     if kind == "missing" and attempt.commit:
                         with fs.journal.db:
                             fs.journal.clear_attempt(attempt.edit.key)
-                    send(attempt)
+                    before = fs.journal.db.total_changes
+                    send(attempt, **kwargs)
+                    if kind == "plain" and attempt.commit:
+                        self.assertEqual(fs.journal.db.total_changes, before)
                     saved, = fs.journal.attempts()
                     phases.append(saved.commit)
                     self.assertFalse(fs.journal.db.in_transaction)

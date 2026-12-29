@@ -129,6 +129,85 @@ class PatchReceipt(unittest.TestCase):
         self.assertEqual(self.repo.snapshot(fs.pin).read("folder/file"), b"minenext")
         self.assert_pinned(fs)
 
+    def test_lost_legacy_tree_fetch_keeps_the_acknowledged_pin_for_recovery(self):
+        fs, _, ino = self.connect()
+        send = fs.remote.json
+
+        def legacy(route, *args, **kwargs):
+            if route == "patch":
+                kwargs.pop("headers", None)
+            return send(route, *args, **kwargs)
+
+        fs.write(ino, 0, b"mine")
+        with (
+            patch.object(fs.remote, "json", legacy),
+            patch.object(fs.remote, "tree", side_effect=astra.Interrupted("offline")),
+            self.assertRaises(astra.Interrupted),
+        ):
+            fs.synchronize()
+        pin = self.repo.head("main")[0]
+        attempt, = fs.journal.attempts()
+        self.assertEqual(attempt.commit, pin)
+        fs.close()
+        fs, _, ino = self.connect()
+        self.assertEqual(fs.pin, pin)
+        self.assertEqual(fs.read(ino, 0, 8), b"mineefgh")
+        self.assertFalse(fs.synchronize())
+        self.assertEqual(fs.api.json("meter")["patches"], 1)
+        self.assert_pinned(fs)
+
+    def test_commit_only_reply_echoing_base_cannot_retire_dirty_bytes(self):
+        fs, _, ino = self.connect()
+        send = fs.remote.json
+
+        def stale(route, *args, **kwargs):
+            if route == "patch":
+                return {"commit": self.base}
+            return send(route, *args, **kwargs)
+
+        fs.write(ino, 0, b"mine")
+        with patch.object(fs.remote, "json", stale), self.assertRaises(astra.Error):
+            fs.synchronize()
+        self.assertEqual(fs.pin, self.base)
+        self.assertEqual(fs.status()["pending"], 1)
+        fs.close()
+        fs, _, ino = self.connect()
+        self.assertEqual(fs.read(ino, 0, 8), b"mineefgh")
+        self.assertTrue(fs.synchronize())
+        self.assertEqual(self.repo.snapshot(fs.pin).read("folder/file"), b"mineefgh")
+        self.assert_pinned(fs)
+
+    def test_metadata_reload_interrupted_after_apply_recovers_both_fields(self):
+        fs, folder, ino = self.connect()
+        fs.setattr(folder, mtime=-42)
+        fs.write(ino, 0, b"mine")
+        fs.setattr(ino, mode=0o640, mtime=-7)
+        fetch = fs.remote.tree
+        pins = []
+
+        def interrupt(pin):
+            pins.append(pin)
+            if len(pins) == 2:
+                raise astra.Interrupted("lost final metadata tree")
+            return fetch(pin)
+
+        with patch.object(fs.remote, "tree", interrupt), self.assertRaises(astra.Interrupted):
+            fs.synchronize()
+        content_pin, metadata_pin = pins
+        attempt, = fs.journal.attempts()
+        self.assertEqual(attempt.commit, content_pin)
+        self.assertEqual(self.repo.snapshot(metadata_pin).commit["parents"], [content_pin])
+        fs.close()
+        fs, folder, ino = self.connect()
+        self.assertFalse(fs.synchronize())
+        self.assertEqual(fs.pin, metadata_pin)
+        self.assertEqual(fs.read(ino, 0, 8), b"mineefgh")
+        self.assertEqual(fs.getattr(ino)["mode"], 0o640)
+        self.assertEqual(fs.getattr(ino)["mtime"], -7)
+        self.assertEqual(fs.getattr(folder)["mtime"], -42)
+        self.assertEqual(fs.api.json("meter")["patches"], 1)
+        self.assert_pinned(fs)
+
     def test_reply_stays_pinned_if_peer_replaces_file_before_receipt(self):
         fs, _, ino = self.connect()
         read_receipt = Origin.patch_receipt

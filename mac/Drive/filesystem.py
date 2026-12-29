@@ -749,20 +749,20 @@ class FileSystem:
         self._load(tree, moved=(source, dest))
         return node.ino
 
-    def _record(self, attempt):
+    def _record(self, attempt, *, verified_patch=False):
         with self.lock, self.journal.db:
             edit = attempt.edit
-            if (attempt.commit is not None and attempt.commit != attempt.base
+            if (verified_patch and attempt.commit is not None and attempt.commit != attempt.base
                     and attempt.sha256 is None and attempt.checks
                     and self.writing == edit.key and self.pin == attempt.base == edit.pin
                     and edit.source == edit.path and edit.size == edit.keep == edit.original
                     and not edit.mode_changed and not edit.mtime_version
                     and self.journal.recorded(replace(attempt, commit=None))):
-                # A same-size patch on this pin has exactly one possible CAS
+                # A checked patch on this pin has exactly one possible CAS
                 # winner. The FULL intent already binds its direct parent,
                 # private marker, size and hashes of all changed ranges.
                 # Until settlement, recover it exactly like a lost patch reply.
-                # Uploads also depend on a separately retained server receipt.
+                # Commit-only replies still need their pin before fetching the tree.
                 return
             self.journal.record(attempt)
 
@@ -823,14 +823,16 @@ class FileSystem:
             if not str(error).startswith("gateway returned HTTP 413"):
                 raise
             return None
-        attempt = replace(attempt, commit=astra.commit(reply["commit"]))
+        commit = astra.commit(reply.get("commit"))
+        astra.require(commit != base, "Patch returned the unchanged base")
+        attempt = replace(attempt, commit=commit)
         if not overwrite or "receipt" not in reply:
             return attempt
         # A malformed ACK is uncertain. Keep the pre-CAS evidence for _recover.
         receipt = reply["receipt"]
         astra.require(
             isinstance(receipt, dict) and type(receipt.get("v")) is int and receipt["v"] == 1
-            and attempt.commit != base and type(receipt.get("mtime")) is int
+            and type(receipt.get("mtime")) is int
             and -(1 << 63) <= receipt["mtime"] < 1 << 63, "Invalid patch receipt",
         )
         content = astra.commit(receipt.get("content_id"))
@@ -879,7 +881,7 @@ class FileSystem:
         else:
             patch = self._patch(frozen, base, message) if same_source else None
             if isinstance(patch, self._PatchReceipt):
-                self._record(patch.attempt)
+                self._record(patch.attempt, verified_patch=True)
                 return patch
             attempt = patch
             if attempt is None:
