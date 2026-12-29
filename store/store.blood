@@ -228,16 +228,17 @@ priv fn local_cas(root: str, key: str, expected: str, next: str)
     std.sys.AtomicFile.commit_durable(move staged, .Stable)?
 }
 
-// An S3 client owns one Python worker for the lifetime of this invocation.
+// An S3 client owns either a Python worker or the helper's private socket.
 // A local client may retain the exact names from its last branch listing.
 pub struct Client {
     priv root: str
     priv worker: Option<std.sys.IoChild>
     priv local_refs: Option<RefNames> = .None
+    priv direct: Option<std.os.Fd> = .None
 }
 
-// The worker's only store argument is a bucket and optional prefix. Reject
-// userinfo, query strings and ambiguous paths before spawning any child.
+// Only send a bucket and optional prefix to the selected transport. Reject
+// userinfo, query strings and ambiguous paths before opening any connection.
 priv fn valid_s3_root(root: str) -> bool {
     if !root.starts_with("s3://") { return false }
     let parts = root.split("/")
@@ -250,11 +251,20 @@ priv fn valid_s3_root(root: str) -> bool {
 }
 
 pub fn connect(root: str) -> Client
-    needs { std.sys.Process, std.sys.Env } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Fs } fails { Problem, std.sys.IoError } {
     if !root.starts_with("s3://") {
         return Client { root: root.clone(), worker: .None }
     }
     if !valid_s3_root(root) { fail Problem { reason: "expected s3://bucket/prefix" } }
+    // A scoped helper owns this session. Never fall through to an ambient
+    // SDK worker if its socket is invalid, unreachable or rejects this URI.
+    if std.sys.Env.var("ASTRA_R2_SOCKET") is .Some(path) {
+        if !path.starts_with("/") { fail Problem { reason: "invalid S3 socket path" } }
+        return connect_socket(root, path) catch {
+            std.sys.IoError { .. } => fail Problem { reason: "S3 transport error" },
+            _ => ?
+        }
+    }
     let bridge = std.sys.Env.var("DRIFT_S3_BRIDGE") ?? ""
     if !bridge.starts_with("/") {
         fail Problem { reason: "set DRIFT_S3_BRIDGE to the absolute path of store/s3_bridge.py" }
@@ -270,15 +280,19 @@ pub fn connect(root: str) -> Client
     Client { root: root.clone(), worker: .Some(worker) }
 }
 
-pub fn close(move client: Client) needs { std.sys.Process } {
-    let Client { worker, .. } = move client
+pub fn close(move client: Client) needs { std.sys.Process, std.sys.Fs } {
+    let Client { worker, direct, .. } = move client
+    match move direct {
+        .Some(fd) => std.sys.Fs.close_quiet(move fd),
+        .None => ()
+    }
     match move worker {
         .Some(child) => { let _ = try std.sys.IoChild.close_exit(move child) },
         .None => ()
     }
 }
 
-// Accept only the worker's status byte. In particular, an unexpected status
+// Accept only a defined status byte. In particular, an unexpected status
 // must never tell a publisher to create a missing ref or report a conflict.
 priv fn check_reply(op: str, key: str, length: str, status: u8, n: u64) fails { Problem } {
     if n > MAX_OBJECT_BYTES { fail Problem { reason: "S3 response too large" } }
@@ -324,7 +338,13 @@ priv fn exchange(mut child: std.sys.IoChild, key: str, op: str, a: str, b: str, 
 }
 
 priv fn remote(mut c: Client, key: str, op: str, a: str, b: str, data: [u8]) -> Vec<u8>
-    needs { std.sys.Process } fails { Problem } {
+    needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    if c.direct is .Some(fd) {
+        return socket_exchange(fd, key, op, a, b, data) catch {
+            std.sys.IoError { .. } => fail Problem { reason: "S3 transport error" },
+            _ => ?
+        }
+    }
     // Blood requires the linear child to be consumed exactly once. Borrow
     // it for this exchange and restore it even when a key is missing.
     match move c.worker.take() {

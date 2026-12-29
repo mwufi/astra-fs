@@ -1,0 +1,34 @@
+namespace drift.store
+
+// Read only the current frame. Validate lengths before allocating the body.
+priv fn receive_exact(fd: std.os.Fd, n: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let reply = std.bytes.Bytes.with_capacity(n)
+    while reply.len() < n {
+        let left = n - reply.len()
+        if std.sys.Fs.read_some_max(fd, mut reply, left)? == 0 {
+            fail Problem { reason: "incomplete S3 response" }
+        }
+    }
+    reply
+}
+
+priv fn connect_socket(root: str, path: str) -> Client
+    needs { std.sys.Unix, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fd = std.sys.Unix.connect(path)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "$root\n")?
+    if receive_exact(fd, 1)?.byte(0) != '+' { fail Problem { reason: "S3 workspace rejected" } }
+    Client { root: root.clone(), worker: .None, direct: .Some(move fd) }
+}
+
+priv fn socket_exchange(fd: std.os.Fd, key: str, op: str, a: str, b: str, data: [u8]) -> Vec<u8>
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.write_all(fd, "$op\t$key\t$a\t$b\t${data.len()}\n")?
+    if !data.is_empty() { std.sys.Fs.write_all(fd, data)? }
+    let header = receive_exact(fd, 5)?
+    let n = std.bytes.load_u32_le(header.view_of(), 1).to_u64()
+    check_reply(op, key, b, header.byte(0), n)?
+    let data_out = receive_exact(fd, n)?
+    std.bytes.Bytes.into_vec(move data_out)
+}

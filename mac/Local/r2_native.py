@@ -5,18 +5,14 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-import shlex
 import socket
 import socketserver
-import sys
 import tempfile
 import threading
-from pathlib import Path
 
 from reference.driftfs.store import S3Store
 from store import s3_bridge
 
-WORKER = Path(__file__).resolve().with_name("r2_worker.py")
 _ACTIVE = threading.Lock()
 _OBJECT = re.compile(r"(?:commits|pages|packs)/([a-f0-9]{2})/\1[a-f0-9]{62}")
 
@@ -88,7 +84,7 @@ class _Server(socketserver.ThreadingUnixStreamServer):
 
 @contextlib.contextmanager
 def transport(store):
-    """Install the native worker after SDK setup in the single-workspace helper.
+    """Expose one native socket after SDK setup in the single-workspace helper.
 
     The context owns the process environment until the gateway stops. Its SDK
     clients are already configured. The engine inherits only local relay paths.
@@ -104,12 +100,6 @@ def transport(store):
             parent = "/tmp"
         with tempfile.TemporaryDirectory(prefix="astra-", dir=parent) as directory:
             path = os.path.join(directory, "r2.sock")
-            launcher = Path(directory) / "python3"
-            # Blood launches python3 by name. Pin the helper interpreter and
-            # skip site initialization before any application module can run.
-            python = shlex.quote(str(Path(sys.executable).resolve(strict=True)))
-            launcher.write_text(f'#!/bin/sh\nexec {python} -ISB "$@"\n')
-            launcher.chmod(0o700)
             with _Server(path, store) as server:
                 os.chmod(path, 0o600)
                 thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
@@ -117,12 +107,10 @@ def transport(store):
                 previous = os.environ.copy()
                 try:
                     os.environ.clear()
-                    os.environ.update(
-                        PATH=directory,
-                        DRIFT_S3_BRIDGE=str(WORKER),
-                        ASTRA_R2_SOCKET=path,
-                    )
-                    yield str(WORKER)
+                    # Native commands use absolute executable paths. Keep
+                    # PATH empty of programs and pass no SDK or worker config.
+                    os.environ.update(PATH=directory, ASTRA_R2_SOCKET=path)
+                    yield path
                 finally:
                     os.environ.clear()
                     os.environ.update(previous)

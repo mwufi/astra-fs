@@ -1,0 +1,45 @@
+namespace drift.store
+
+test "socket replies preserve binary boundaries across reads and writes" {
+    provide { std.sys.Host } {
+        let (reader, peer) = std.sys.Unix.pair()?
+        defer std.sys.Fs.close_quiet(move reader)
+        defer std.sys.Fs.close_quiet(move peer)
+        // Queue a binary range and an empty PUT acknowledgment together.
+        std.sys.Fs.write_all(peer, [0u8,3,0,0,0,0,255,10,0,0,0,0,0])?
+        let bytes = socket_exchange(reader, "pack", "range", "7", "3", [])?
+        assert std.bytes.eq(bytes, [0u8,255,10])
+        assert socket_exchange(reader, "page", "put", "", "", bytes)?.is_empty()
+        let header = "range\tpack\t7\t3\t0\nput\tpage\t\t\t3\n"
+        let sent = receive_exact(peer, header.len())?
+        assert std.bytes.eq(sent.view_of(), header)
+        let payload = receive_exact(peer, 3)?
+        assert std.bytes.eq(payload.view_of(), bytes)
+    }
+}
+
+test "socket rejects an oversized header before reading the body" {
+    provide { std.sys.Host } {
+        let (reader, peer) = std.sys.Unix.pair()?
+        let c = Client { root: "s3://bucket/prefix", worker: .None, direct: .Some(move reader) }
+        defer close(move c)
+        defer std.sys.Fs.close_quiet(move peer)
+        std.sys.Fs.write_all(peer, [0u8,1,0,0,8])?
+        std.sys.Net.shutdown_write(peer)?
+        let large = try get(mut c, "pack")
+        assert large is .Err(Problem { reason: "S3 response too large" })
+    }
+}
+
+test "socket never exposes a partial response body" {
+    provide { std.sys.Host } {
+        let (reader, peer) = std.sys.Unix.pair()?
+        let c = Client { root: "s3://bucket/prefix", worker: .None, direct: .Some(move reader) }
+        defer close(move c)
+        defer std.sys.Fs.close_quiet(move peer)
+        std.sys.Fs.write_all(peer, [0u8,3,0,0,0,42,42])?
+        std.sys.Net.shutdown_write(peer)?
+        let closed = try range(mut c, "pack", 1, 3)
+        assert closed is .Err(Problem { reason: "incomplete S3 response" })
+    }
+}
