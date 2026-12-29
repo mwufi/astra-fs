@@ -151,7 +151,7 @@ child before sending a frame disconnected HTTP. Killing it after CAS
 returned 502. In both death cases the next write reused the broken pipe
 and shutdown raised `child failed`.
 
-All nine [updated probes](../mac/Local/test_r2_worker.py) passed in three
+All ten [updated probes](../mac/Local/test_r2_worker.py) passed in three
 consecutive runs on the same fixture.
 
 * One writer owns the manifest from link through reply or retirement.
@@ -159,6 +159,10 @@ consecutive runs on the same fixture.
   seconds, then gets HTTP 503 with `Retry-After: 1` before handoff. If the
   first finishes in time, the waiting stale base gets 409. The two edits
   together write one pack, page, commit and conditional ref.
+* Eight consecutive pairs of HTTP handlers stage distinct edits before
+  contending for one slot. All 16 frames use the same child. Each pair
+  produces one verified receipt, one 409 and one conditional publication.
+  Every payload changes the file. An identical overwrite can skip the pack PUT.
 * The driver allows four seconds each for the reply length and body.
   A broken pipe, EOF, stalled CAS acknowledgment or dropped reply retires
   the child and returns HTTP 502 with an explicit uncertain outcome.
@@ -202,7 +206,10 @@ Moto. It excludes real R2, the Drive journal, FUSE and disk sync.
 Use a short private scratch path, Blood 0.0.25, boto3 1.45.8, Moto 5.2.7
 with server support and an absolute `DRIFT_BIN` path to the 0.7.1 CLI.
 Run from the repository root. The archived suite asserts the original
-failures. The current suite asserts recovery.
+failures. The current suite asserts recovery. If building inside a short
+checkout, use a private directory under the checkout for `lab` and run
+`git -C "$lab/src" init -q` before `blood check` to separate the temporary
+source root from its sibling compiler cache.
 
 ```sh
 set -eu
@@ -226,4 +233,21 @@ for tree in "$lab/original" "$PWD" "$PWD"; do
     (cd "$tree" && nice -n 10 python3 -IB tests/bench_receipt_cost.py \
         --bin "$DRIFT_BIN" --lab "$lab/worker" --interleave --writes 75)
 done
+```
+
+To rerun an existing socket worker, set `DRIFT_BIN` and
+`DRIFT_TEST_R2_WORKER` to absolute executable paths. The worker must be
+the `drift.receipt.main` build above. The standalone local-store worker
+uses a different adapter. These checks also run the normal native socket
+and HTTP receipt paths with worker selection removed.
+
+```sh
+set -eu
+export DRIFT_BIN DRIFT_TEST_R2_WORKER DRIFT_TEST_MOTO=1
+test -x "$DRIFT_BIN"
+test -x "$DRIFT_TEST_R2_WORKER"
+python3 -IB mac/Local/test_r2_worker.py
+unset DRIFT_TEST_R2_WORKER
+python3 -IB mac/Local/test_r2_native.py
+python3 -IB tests/test_patch_receipt.py
 ```

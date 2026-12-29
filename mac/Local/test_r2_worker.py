@@ -204,6 +204,39 @@ class WorkerQualification(unittest.TestCase):
         next_edit = self.edit(b"N", pin)
         self.published(next_edit, self.post(next_edit))
 
+    def test_repeated_shared_slot_deliveries(self):
+        rounds = 8
+        ready = threading.Barrier(2, timeout=8)
+        manifest = lab._manifest
+
+        def arrive(*args):
+            # Both HTTP handlers have staged different edits against the same pin.
+            ready.wait()
+            return manifest(*args)
+
+        def send(edit, api):
+            try:
+                return edit, self.post(edit, api)
+            except astra.Conflict as error:
+                self.assertRegex(str(error), "HTTP 409")
+                return None
+
+        pin = self.base
+        with (lab.lab(self.home, self.args, ["live"] * (2 * rounds)),
+              patch.object(lab, "_manifest", arrive),
+              patch.object(lab.worker, "exchange", wraps=lab.worker.exchange) as rpc,
+              ThreadPoolExecutor(2) as pool):
+            for i in range(rounds):
+                # Distinct from the seed and all previous writes, even on a repeat win.
+                edits = [self.edit(bytes([2 * i + side]), pin) for side in range(2)]
+                replies = pool.map(send, edits, (self.api, self.peer))
+                (winner, reply), = [r for r in replies if r is not None]
+                pin = self.published(winner, reply)
+                self.one_publication()
+                self.assertFalse((self.home / "worker/manifest").exists())
+            self.assertEqual(rpc.call_count, 2 * rounds)
+            self.assertEqual(len({call.args[0] for call in rpc.call_args_list}), 1)
+
     def shared_slot(self, expire):
         ready, waiting, release = threading.Event(), threading.Event(), threading.Event()
         exchange, manifest = lab.worker.exchange, lab._manifest
