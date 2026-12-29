@@ -38,7 +38,7 @@ Two independent builds here yielded the same decoded RGB hashes at each revision
 
 ## Send only the shot to a Git LFS agent
 
-The [agent test](../../tests/test_worldbuild_lfs.py) runs the same generated main scene through the [standalone Astra adapter](../../docs/git-lfs-testing.md). It needs Git and Git LFS in addition to Blender and the native helper.
+The [agent test](../../tests/test_worldbuild_lfs.py) runs both versions of the same scene through the [standalone Astra adapter](../../docs/git-lfs-testing.md). It needs Git and Git LFS in addition to Blender and the native helper.
 
 ```sh
 BLENDER_BIN="/Applications/Blender.app/Contents/MacOS/Blender" \
@@ -46,22 +46,34 @@ DRIFT_BIN="/Applications/Astra FS.app/Contents/Helpers/drift" \
 python3 -IB tests/test_worldbuild_lfs.py
 ```
 
-The artist publishes four complete Blender files to a private Astra directory store. A separate local bare Git origin holds the attributes and pointers. Git uses an isolated home and file transport only. The test deletes the artist's working copy and cache before cloning with `GIT_LFS_SKIP_SMUDGE=1`.
+**Fetch all reviewed inputs for the target commit.** Git LFS reuses objects that are already cached. In this job, narrowing the filter to the one changed file saved nothing on a warm workstation and left a fresh workstation unable to render.
 
-The agent starts with four pointers. The artist's dependency scan supplies the reviewed names. These commands fetch and materialize the selected files in the configured clone.
+The artist publishes four Blender files, then changes only `kit/beacon.blend` and publishes its new object. The test renders both editor revisions and checks the dependency scan at each. Git stores the pointers in a local bare origin. Astra stores five distinct objects. All clones use private Git configuration, file transport and `GIT_LFS_SKIP_SMUDGE=1`. The artist's working copy is removed before cloning.
+
+In a configured clone at the selected commit, use the same filter for both revisions of this shot.
 
 ```sh
 git lfs fetch --include="kit/beacon.blend,sets/headland.blend,shots/inlet.blend" origin "$(git rev-parse HEAD)"
 git lfs checkout kit/beacon.blend sets/headland.blend shots/inlet.blend
 ```
 
-The test removes both stores **between** those commands. It verifies that only three SHA-256 objects reached the agent cache and that the offshore file remains a pointer. It then removes the pointer and Git metadata, including the cache. A fresh offline Blender process renders the three remaining files. All 49,152 decoded pixels matched the artist's full scene and the main image above.
+### Updating the linked beacon
 
-[Measured on the same files](../../docs/benchmarks/worldbuild-lfs.json) with Astra FS 0.7.1 and Git LFS 3.8.1, both paths delivered 323,346 bytes of selected files and skipped the 738,465-byte ocean mesh.
+The warm workstation has checked out the first revision and switched to the second with smudging disabled. The test copies this state to compare two filters against identical caches. Each cold case starts from a separate pointer-only clone.
 
-| Cold operation | Native logical GETs | Native bytes read |
-| --- | ---: | ---: |
-| Direct Astra checkout with three `--only` paths | 4 | 324,308 |
-| Filtered Git LFS fetch through Astra | 12 | 326,994 |
+| Second revision | Fetch filter | LFS payload bytes | Native GETs | Native bytes read | Blender |
+| --- | --- | ---: | ---: | ---: | --- |
+| Warm | Three reviewed paths | 101,960 | 4 | 103,075 | Exact match |
+| Warm | Changed beacon only | 101,960 | 4 | 103,075 | Exact match |
+| Cold | Three reviewed paths | 323,909 | 12 | 326,939 | Exact match |
+| Cold | Changed beacon only | 101,960 | 4 | 103,075 | Failed to open shot |
 
-Use LFS when the job needs Git history and standard pointers. It retrieves complete objects into a local LFS cache. The adapter resolved `main` and ran a verified `cat` separately for each object. Direct Astra checkout reads all selected paths at one pin and can combine storage reads. Here it saved eight GETs and 2,686 bytes. The test measures native `--stats` during checkout and fetch only. It excludes Git history, uploads, input discovery and rendering. Local logical GETs do not predict network timing.
+In the [paired run](../../docs/benchmarks/worldbuild-lfs-revisions.json), reusing the shot and headland saved 68.5% of native read bytes. Both warm filters fetched only the new beacon. On the cold changed-only clone, both Git LFS commands succeeded, but the headland and shot remained pointers. Blender rejected the shot's file format. A successful checkout alone cannot establish render readiness.
+
+After fetching, the test deletes both stores, checks out the selected files and recovers the original commit from the warm cache. It then removes the clones and caches before rendering the exported files. All four successful exports matched their respective editor renders at all 49,152 pixels. The beacon edit changed 6,364 pixels.
+
+### Direct checkout or Git LFS
+
+For the first revision, direct Astra checkout with three `--only` paths read 324,325 bytes in four GETs. The filtered Git LFS fetch read 325,999 bytes in twelve GETs. Both delivered the same 323,362 file bytes and skipped the 738,468-byte ocean mesh. See also the [earlier single-revision measurement](../../docs/benchmarks/worldbuild-lfs.json).
+
+Use LFS when the job needs Git history and standard pointers. It caches complete objects. The adapter resolves `main` and runs a verified `cat` for each missing object. Direct Astra checkout reads selected paths at one pin and can combine storage reads. The counters cover native `--stats` during checkout or fetch only. They exclude Git history, uploads, dependency scans and rendering. Local logical GETs do not predict network timing.

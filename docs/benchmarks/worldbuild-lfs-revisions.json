@@ -1,0 +1,108 @@
+{
+  "arch": "arm64",
+  "macos": "27.3.1",
+  "blender": "5.3.0",
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "git_lfs": "git-lfs/3.8.1 (GitHub; darwin arm64; go 1.27.3)",
+  "drift": "Astra FS 0.7.1 (drift, storage v1)",
+  "binary_sha256": "2916b151ce5414cb28a3ed6b096649f6b8ece0e255b8057e3996e5c592e2af2d",
+  "git_commit": "48e890d82f2bc98b8e5a1c75bf7165da761c47de",
+  "revised_commit": "466c0627b4b6b8f80822ea52ca61ec4ed6f25612",
+  "lfs_pin": "afdaad5dae79fbdf42783c4956953e0b46fd0d8d8c1826ec279001aafc8ca456",
+  "direct_pin": "81b086917ab41d4c497b8b4641bbca84d969837dbbe641bc0f1e194035ccdcbb",
+  "paths": [
+    "kit/beacon.blend",
+    "sets/headland.blend",
+    "shots/inlet.blend"
+  ],
+  "uploaded_objects": 5,
+  "omitted": "sets/offshore.blend",
+  "omitted_bytes": 738468,
+  "beacon_oid": {
+    "original": "cc8a7666f57cb46707dd6a56b2db2901d57d5ae572a711ced106aada454f30c3",
+    "revised": "9b00fcde342435ddd0b1dee5406e6a8a0f7bb848af4a7b68e9e64ed38993c54a"
+  },
+  "direct_checkout": {
+    "gets": 4,
+    "get_bytes": 324325
+  },
+  "first_fetch": {
+    "gets": 12,
+    "get_bytes": 325999,
+    "downloaded": [
+      "kit/beacon.blend",
+      "sets/headland.blend",
+      "shots/inlet.blend"
+    ],
+    "payload_bytes": 323362,
+    "commands": {
+      "head": 3,
+      "cat": 3
+    }
+  },
+  "revised_warm": {
+    "gets": 4,
+    "get_bytes": 103075,
+    "downloaded": [
+      "kit/beacon.blend"
+    ],
+    "payload_bytes": 101960,
+    "commands": {
+      "head": 1,
+      "cat": 1
+    }
+  },
+  "revised_cold": {
+    "gets": 12,
+    "get_bytes": 326939,
+    "downloaded": [
+      "kit/beacon.blend",
+      "sets/headland.blend",
+      "shots/inlet.blend"
+    ],
+    "payload_bytes": 323909,
+    "commands": {
+      "head": 3,
+      "cat": 3
+    }
+  },
+  "changed_only_warm": {
+    "gets": 4,
+    "get_bytes": 103075,
+    "downloaded": [
+      "kit/beacon.blend"
+    ],
+    "payload_bytes": 101960,
+    "commands": {
+      "head": 1,
+      "cat": 1
+    }
+  },
+  "changed_only_cold": {
+    "gets": 4,
+    "get_bytes": 103075,
+    "downloaded": [
+      "kit/beacon.blend"
+    ],
+    "payload_bytes": 101960,
+    "commands": {
+      "head": 1,
+      "cat": 1
+    },
+    "render_failed": true,
+    "missing": [
+      "sets/headland.blend",
+      "shots/inlet.blend"
+    ]
+  },
+  "matched_renders": [
+    "original",
+    "revised_warm",
+    "changed_only_warm",
+    "revised_cold"
+  ],
+  "matched_pixels_per_render": 49152,
+  "changed_pixels": 6364,
+  "original_rgb_sha256": "62c60f783633d109a9fca03645d78f8e5d7d48074c44fd5572f87c1b3801458f",
+  "revised_rgb_sha256": "1b07b59f456997c91425ed69a9be7bd3a479d618e1ad0a3e9d8ec787029bada7"
+}
