@@ -20,6 +20,7 @@ python3 tests/test_astra_gateway.py
 python3 -IB tests/test_gateway_ranges.py
 python3 -IB tests/test_patch_edges.py
 python3 -IB tests/test_patch_barriers.py
+python3 -IB tests/test_journal_pressure.py
 python3 -IB tests/test_patch_receipt.py
 python3 -IB tests/test_patch_native.py
 python3 -IB tests/test_patch_ranges.py

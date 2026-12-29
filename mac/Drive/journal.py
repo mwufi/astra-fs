@@ -415,11 +415,11 @@ class Journal:
 
     def reclaim(self):
         """Trim an empty queue, including older databases without auto-vacuum."""
-        if self.db.in_transaction or self.db.execute("SELECT 1 FROM edits LIMIT 1").fetchone():
-            return
-        # A failed compaction must never turn an acknowledged save into a
-        # failure. Leave the queue intact and retry at the next idle point.
+        # A failed idle check or compaction must never turn an acknowledged
+        # save into a failure. Retry at the next idle point.
         with contextlib.suppress(sqlite3.OperationalError, OSError):
+            if self.db.in_transaction or self.db.execute("SELECT 1 FROM edits LIMIT 1").fetchone():
+                return
             if self.db.execute("PRAGMA freelist_count").fetchone()[0] > 64:
                 self.db.execute("VACUUM")
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
