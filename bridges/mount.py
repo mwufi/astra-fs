@@ -43,6 +43,7 @@ MAX_READ = 1 << 20
 MAX_SMALL_FILES = 2048
 MAX_SMALL_SIZE = 16 << 10
 MAX_FRAMES = 512
+MAX_SCANS = 8
 MAX_INDEX = 512 << 20
 HELLO = struct.Struct("<8s64sQ")
 REQUEST = struct.Struct("<QQQ")
@@ -292,7 +293,7 @@ class Snapshot:
         else:
             self.reader = _Stream(engine, revision, *self._options)
             self.id, self.entries = self.reader.id, self.reader.entries
-        self._scan = None
+        self._scans = OrderedDict()
         self._own_frames = frames is None
         self._frames = VerifiedFrames() if frames is None else frames
         self._on_frame_hit = getattr(engine, "on_frame_hit", None)
@@ -372,14 +373,20 @@ class Snapshot:
         if not getattr(self.engine, "stream_reads", False) or size < MAX_READ:
             return end
         with self._frames.lock:
-            prev, self._scan = self._scan, None
+            # Interleaved clips share a snapshot. A seek resets only its path.
+            prev = self._scans.pop(path, None)
             if end - offset != FRAME or offset % FRAME:
                 return end
-            consecutive = prev[2] + 1 if prev and prev[:2] == (path, offset) else 1
-            self._scan = path, end, consecutive
-        # Demand only on seeks and short runs. For a continuing scan fill to
-        # the next MiB boundary, stopping at cached data or the end of a chunk.
-        return end if consecutive < 3 else min(size, offset + MAX_READ - offset % MAX_READ)
+            if prev and prev[0] == offset:
+                remaining = max(0, prev[1] - 1)
+            else:
+                # Batch on page three for a fresh file start, four after a seek.
+                remaining = 2 if prev is None and offset == 0 else 3
+            self._scans[path] = end, remaining
+            if len(self._scans) > MAX_SCANS:
+                self._scans.popitem(last=False)
+        # Fill to the next MiB boundary, stopping at cached data or a chunk end.
+        return end if remaining else min(size, offset + MAX_READ - offset % MAX_READ)
 
     def _fill(self, path, start, end, chunk_start, chunk_end):
         """Read adjacent missing frames in one bounded, verified native reply."""
