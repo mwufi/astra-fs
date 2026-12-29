@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_astra_sync as peer
-from bridges.cloud.staging import BLOCK, Staging
+from bridges.cloud.staging import Staging
 
 astra, sync_module = peer.astra, peer.astra_sync
 EDIT = b"p" * 4096
@@ -57,7 +57,7 @@ def trial(mib, delay_ms, timeout):
         def delayed(stage, actor, key, offset, payload, digest):
             nonlocal block_count
             reply = stage_append(stage, actor, key, offset, payload, digest)
-            if len(payload) >= BLOCK:
+            if len(payload) > len(EDIT):
                 block_count += 1
                 if block_count == 1:
                     clock["first_block_ns"] = time.perf_counter_ns()
