@@ -1061,6 +1061,7 @@ class Sync:
         self.folder = folder
         self.ledger = folder.ledger
         self.tree = None
+        self.history_children = {}
         self.before_apply = before_apply
         self.batch_small = batch_small
         # A caller may raise to pause between operations. Never interrupt journal recovery.
@@ -1074,16 +1075,20 @@ class Sync:
             self.ledger.put("trusted_head", astra.commit(self.pin))
 
     def prove_ancestor(self, trusted, tip):
-        if trusted == tip:
+        if trusted == tip or (tip == getattr(self, "pin", None)
+                              and trusted in self.history_children):
             return
+        from_head = tip == getattr(self, "pin", None)
         seen, remaining = set(), HISTORY_LIMIT
         while remaining:
             page = min(HISTORY_PAGE, remaining)
             log = self.api.json(f"log?ref={tip}&limit={page}").get("commits")
             if not isinstance(log, list) or not log or len(log) > page:
                 raise HistoryChanged(HISTORY_UNPROVEN)
+            found = False
             for row in log:
-                if not isinstance(row, dict) or row.get("id") != tip or tip in seen:
+                if (not isinstance(row, dict) or row.get("id") != tip or tip in seen
+                        or not isinstance(row.get("message"), str)):
                     raise HistoryChanged(HISTORY_UNPROVEN)
                 seen.add(tip)
                 parents = row.get("parents")
@@ -1094,10 +1099,16 @@ class Sync:
                     raise HistoryChanged(HISTORY_UNPROVEN)
                 remaining -= 1
                 if not parents:
+                    if found:
+                        return
                     raise HistoryChanged(HISTORY_CHANGED)
+                if from_head:
+                    self.history_children[parents[0]] = row
                 tip = parents[0]
                 if tip == trusted:
-                    return
+                    found = True
+            if found:
+                return
             if len(log) < page:
                 raise HistoryChanged(HISTORY_UNPROVEN)
         raise HistoryChanged(HISTORY_UNPROVEN)
@@ -1174,6 +1185,7 @@ class Sync:
             tip = parents[0]
             require(tip != self.pin and tip not in children, UNCERTAIN)
             children[tip] = child
+            self.history_children[tip] = child
         return children
 
     def verify_upload(self, pin, request, entry):
@@ -1202,8 +1214,11 @@ class Sync:
                 return state["commit"], False
             upload = state["id"]
 
-        if not children:
-            children.update(self.upload_history())
+        if base not in children:
+            if base in self.history_children:
+                children.update(self.history_children)
+            else:
+                children.update(self.upload_history())
         child = children.get(base)
         require(child is not None, UNCERTAIN)
         marker = MESSAGE + "\n\nAstra-Upload: "
@@ -1425,8 +1440,10 @@ class Sync:
             return None
         self.pin = self.tree["commit"]
         remote, guarded_remote, missing = remote_files(self.tree, subtree)
+        self.history_children.clear()
         self.check_history()
         self.folder.recover()
+        self.checkpoint()
         self.recover_uploads(remote)
         base = self.ledger.rows("F")
         local, guarded_local = self.folder.scan(base, self.api.token_stat)
@@ -1581,7 +1598,11 @@ class Sync:
             self.mutating = False
             self.folder.check_root()
             probe = probe and attempt == 0 and self._can_probe()
-            self.checkpoint()
+            # An interrupted local install needs guarded recovery even if the
+            # caller has already requested a pause. Preserve its visible name
+            # before honoring the pause, but never cross a rewound branch.
+            if self.ledger.get("local") is None:
+                self.checkpoint()
             try:
                 return self.reconcile(probe=probe)
             except (astra.Conflict, astra.Interrupted, FileExistsError) as exc:

@@ -210,6 +210,13 @@ sys.exit(astra_sync.main())
         store = LocalStore(self.root / "objects")
         _, tag = store.read_ref("refs/shots")
         store.cas("refs/shots", tag, old.encode("ascii"))
+        with self.session(self.a) as (session, api):
+            def pause():
+                raise RuntimeError("paused")
+
+            worker = astra_sync.Sync(session.args, session.folder, checkpoint=pause)
+            with self.assertRaises(astra_sync.HistoryChanged):
+                worker.once(api)
         self.assertIn(b"branch history", self.invoke(self.a, status=1))
         self.assertEqual((stage / "old").read_bytes(), b"base")
         self.assertTrue(stage.exists())

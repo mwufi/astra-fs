@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_astra_sync as peer
 from bridges.cloud.staging import Staging
-from scripts import astra, astra_auth
+from scripts import astra, astra_auth, astra_sync
 
 
 class Stopped(Exception):
@@ -199,7 +199,9 @@ class SyncReceipts(unittest.TestCase):
                     reply["commits"] = reply["commits"][:1]
                 return reply
 
-            with patch.object(api, "json", truncate), self.assertRaisesRegex(astra.Error, "retry"):
+            with patch.object(api, "json", truncate), self.assertRaisesRegex(
+                astra_sync.HistoryChanged, "continuity"
+            ):
                 worker.once(api)
             self.assertEqual(history, [f"log?ref={tip}&limit=64"])
             self.assertIn(self.name, worker.ledger.rows("U"))
