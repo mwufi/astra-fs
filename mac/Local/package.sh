@@ -24,7 +24,7 @@ sources=(
     store/s3_bridge.py
 )
 if [[ "${2:-}" == --with-r2 ]]; then
-    sources+=(mac/Local/{r2,r2_meter,r2_native,r2_worker}.py)
+    sources+=(mac/Local/{r2,r2_meter,r2_native}.py)
 fi
 for source in "${sources[@]}"; do
     [[ -f "$source" && ! -L "$source" ]] || { echo 'Expected a regular module' >&2; exit 1; }

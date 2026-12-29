@@ -252,7 +252,7 @@ class Relay(unittest.TestCase):
             sdk = MemorySDK(Path(tmp) / "store")
 
         engine = Engine(BINARY, f"s3://{BUCKET}/{PREFIX}")
-        with native_transport(storage.S3Store(BUCKET, PREFIX, client=sdk)):
+        with r2_native.transport(storage.S3Store(BUCKET, PREFIX, client=sdk)):
             for path in ("original", "patched", "split"):
                 with self.subTest(path=path), contextlib.closing(Snapshot(engine, pin)) as view:
                     sdk.gets = sdk.size = 0
