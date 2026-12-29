@@ -1,10 +1,8 @@
 """Qualification probes for the fixed-fixture socket lab, never the packaged helper.
 
 Set DRIFT_TEST_MOTO=1, DRIFT_BIN and DRIFT_TEST_R2_WORKER (the absolute path
-to a disposable worker built as in docs/benchmarks/receipt-ff9e879.md).
-Run python3 -IB mac/Local/test_r2_worker.py in a fresh process. The shared-slot
-and death tests characterize release blockers. They verify the observed failures
-and absence of duplicate CAS. A clean test run still blocks rollout.
+to a disposable worker built as in docs/PATCH-WORKER.md).
+Run python3 -IB mac/Local/test_r2_worker.py in a fresh process.
 """
 
 import base64
@@ -18,6 +16,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -104,6 +103,13 @@ class WorkerQualification(unittest.TestCase):
 
     def ref_puts(self):
         return [e for e in self.meter.take() if e.method == "PUT" and e.key == "refs/main"]
+
+    def one_publication(self):
+        puts = [e for e in self.meter.take() if e.method == "PUT"]
+        self.assertEqual([e.key.partition("/")[0] for e in puts],
+                         ["packs", "pages", "commits", "refs"])
+        self.assertEqual((puts[-1].key, puts[-1].status), ("refs/main", 200))
+        self.assertNotIn(puts[-1].match, (None, "", "*"))
 
     def stale(self, edit):
         self.meter.take()
@@ -198,53 +204,64 @@ class WorkerQualification(unittest.TestCase):
         next_edit = self.edit(b"N", pin)
         self.published(next_edit, self.post(next_edit))
 
-    def test_shared_slot_collision_fails_closed_before_second_frame(self):
-        ready, release = threading.Event(), threading.Event()
-        exchange = lab.worker.exchange
+    def shared_slot(self, expire):
+        ready, waiting, release = threading.Event(), threading.Event(), threading.Event()
+        exchange, manifest = lab.worker.exchange, lab._manifest
+        workers = []
+
+        def observe(lock, source, target):
+            if lock.locked():
+                waiting.set()
+            return manifest(lock, source, target)
 
         def hold(child, frame):
+            workers.append(child)
             ready.set()
             if not release.wait(8):
                 raise TimeoutError("first writer not released")
             return exchange(child, frame)
 
         edit = self.edit(b"W")
-        with lab.lab(self.home, self.args, ["live", "live"]), patch.object(
-            lab.worker, "exchange", side_effect=hold
-        ) as rpc, ThreadPoolExecutor(1) as pool:
+        with (lab.lab(self.home, self.args, ["live"] * 3),
+              patch.object(lab, "_manifest", observe),
+              patch.object(lab.worker, "exchange", hold), ThreadPoolExecutor(2) as pool):
             first = pool.submit(self.post, edit)
             try:
                 self.assertTrue(ready.wait(8))
-                with self.assertRaisesRegex(astra.Interrupted, "HTTP 502"):
-                    self.post(self.edit(b"B"), self.peer)
-                self.assertEqual(rpc.call_count, 1)
+                start = monotonic()
+                second = pool.submit(self.post, self.edit(b"B"), self.peer)
+                self.assertTrue(waiting.wait(3))
+                if expire:
+                    with self.assertRaisesRegex(astra.Interrupted, "HTTP 503.*busy") as busy:
+                        second.result(timeout=4)
+                    self.assertGreaterEqual(monotonic() - start, lab.SLOT_WAIT)
+                    self.assertEqual(busy.exception.delay, 1)
+                else:
+                    self.assertFalse(second.done())
+                self.assertEqual(len(workers), 1)
             finally:
                 release.set()
-            self.published(edit, first.result(timeout=15))
-        self.assertEqual(len(self.ref_puts()), 1)
+            pin = self.published(edit, first.result(timeout=15))
+            if not expire:
+                with self.assertRaisesRegex(astra.Conflict, "HTTP 409"):
+                    second.result(timeout=15)
+            self.one_publication()
+            later = self.edit(b"N", pin)
+            self.published(later, self.post(later, self.peer))
+            self.one_publication()
+            self.assertEqual(workers, [workers[0]] * (2 if expire else 3))
+            self.assertFalse((self.home / "worker/manifest").exists())
 
-    def test_dropped_child_output_has_one_publication(self):
-        exchange = lab.worker.exchange
+    def test_shared_slot_waiter_checks_fresh_head(self):
+        self.shared_slot(False)
 
-        def drop(child, frame):
-            exchange(child, frame)
-            raise OSError("synthetic loss after complete child reply")
+    def test_shared_slot_deadline_rejects_before_dispatch(self):
+        self.shared_slot(True)
 
-        edit = self.edit(b"D")
-        with lab.lab(self.home, self.args, ["live"] * 3):
-            with patch.object(lab.worker, "exchange", drop), self.assertRaisesRegex(
-                astra.Interrupted, "HTTP 502"
-            ):
-                self.post(edit)
-            self.assertEqual(len(self.ref_puts()), 1)
-            pin = self.published(edit)
-            self.stale(edit)
-            later = self.edit(b"E", pin)
-            self.published(later, self.post(later))
-
-    def death(self, after):
+    def uncertain(self, fault):
         exchange, cas = lab.worker.exchange, lab.S3Store.cas
-        workers, pipe_errors = [], []
+        workers = []
+        release = threading.Event()
 
         def kill():
             workers[0].kill()
@@ -252,54 +269,67 @@ class WorkerQualification(unittest.TestCase):
 
         def send(child, frame):
             workers.append(child)
-            if not after and len(workers) == 1:
+            if len(workers) == 1 and fault == "before":
                 kill()
-            try:
-                return exchange(child, frame)
-            except BrokenPipeError:
-                pipe_errors.append(child)
-                raise
+            reply = exchange(child, frame)
+            if len(workers) == 1 and fault == "drop":
+                raise OSError("synthetic loss after complete child reply")
+            return reply
 
         def commit(store, key, tag, value):
             result = cas(store, key, tag, value)
             # The child is blocked waiting for the socket CAS acknowledgment.
-            if after:
-                kill()
+            if len(workers) == 1:
+                if fault == "after":
+                    kill()
+                elif fault == "stall":
+                    release.wait(8)
             return result
 
         edit = self.edit(b"K")
-        # A broken pipe to the child reaches the HTTP disconnect handler.
-        # EOF while waiting for a reply instead takes the storage error path.
-        disconnect = "gateway connection failed"
-        # Existing worker.child also reports the nonzero exit during shutdown.
-        with self.assertRaisesRegex(RuntimeError, "child failed"), lab.lab(
-            self.home, self.args, ["live", "live"]
-        ), patch.object(lab.worker, "exchange", send), patch.object(lab.S3Store, "cas", commit):
-            with self.assertRaisesRegex(astra.Interrupted, "HTTP 502" if after else disconnect):
-                self.post(edit)
-            events = self.meter.take()
-            puts = [e for e in events if e.method == "PUT"]
-            if after:
-                self.assertEqual([e.status for e in puts if e.key == "refs/main"], [200])
-                self.assertTrue(puts[-1].match and puts[-1].match != "*")
+        with (patch.object(lab.Native, "run", side_effect=AssertionError("CLI replay")) as cli,
+              lab.lab(self.home, self.args, ["live"] * 3),
+              patch.object(lab.worker, "exchange", send), patch.object(lab.S3Store, "cas", commit)):
+            try:
+                start = monotonic()
+                with self.assertRaisesRegex(astra.Interrupted, "HTTP 502.*outcome uncertain"):
+                    self.post(edit)
+                if fault == "stall":
+                    self.assertGreaterEqual(monotonic() - start, lab.REPLY_TIMEOUT)
+            finally:
+                release.set()
+            self.assertEqual(len(workers), 1)
+            self.assertIsNotNone(workers[0].returncode)
+            self.assertTrue(workers[0].stdin.closed and workers[0].stdout.closed)
+            self.assertFalse((self.home / "worker/manifest").exists())
+            if fault == "before":
+                self.assertFalse(any(e.method == "PUT" for e in self.meter.take()))
+                pin = self.base
             else:
-                self.assertEqual(puts, [])
-            pin = self.published(edit) if after else self.base
+                self.one_publication()
+                pin = self.published(edit)
             self.assertEqual(self.repo.head("main")[0], pin)
             later = self.edit(b"M", pin)
-            with self.assertRaisesRegex(astra.Interrupted, disconnect):
-                self.post(later)
-            self.assertEqual(workers, [workers[0]] * 2)
-            self.assertEqual(pipe_errors, [workers[0]] * (1 if after else 2))
-            self.assertFalse(self.ref_puts())
-        # Explicit recovery outside the failed worker, using the observed head.
-        self.published(later, self.post(later, self.peer))
+            self.published(later, self.post(later, self.peer))
+            self.one_publication()
+            self.stale(edit)
+            self.assertEqual(len(workers), 3)
+            self.assertIsNot(workers[0], workers[1])
+            self.assertIs(workers[1], workers[2])
+            cli.assert_not_called()
+        self.assertEqual(workers[1].returncode, 0)
+
+    def test_dropped_child_output_has_one_publication(self):
+        self.uncertain("drop")
 
     def test_worker_death_before_request(self):
-        self.death(False)
+        self.uncertain("before")
 
     def test_worker_death_after_cas_before_ack(self):
-        self.death(True)
+        self.uncertain("after")
+
+    def test_worker_timeout_after_cas_before_ack(self):
+        self.uncertain("stall")
 
 
 if __name__ == "__main__":

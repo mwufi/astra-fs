@@ -14,6 +14,7 @@ import os
 import random
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from time import perf_counter_ns as clock
 from unittest.mock import patch
@@ -21,10 +22,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_patch_worker as worker
 from bench_patch_s3 import BLOCK, IMAGE, STORE, astra, check, emulator, gateway, seed, verify
-from bridges.cloud.origin import Native, Origin
+from bridges.cloud.origin import Error, Native, Origin
 from reference.driftfs.cache import digest
 from reference.driftfs.store import Conflict, S3Store
 from store import s3_bridge
+
+SLOT_WAIT = 2
+REPLY_TIMEOUT = 4
 
 
 def prepare_lab(dest):
@@ -58,22 +62,57 @@ pub fn lab_patch(mut s: Session, base: str) -> str
 
 
 @contextlib.contextmanager
+def _manifest(lock, source, target):
+    # The gateway admits at most two PATCHes. Bound the second writer's
+    # wait before any handoff, separate from the worker reply deadline.
+    if not lock.acquire(timeout=SLOT_WAIT):
+        raise Error(503, "patch worker busy", **{"Retry-After": "1"})
+    try:
+        os.link(source, target)
+        try:
+            yield
+        finally:
+            target.unlink()
+    finally:
+        lock.release()
+
+
+@contextlib.contextmanager
 def lab(home, args, modes):
-    """The single synchronous producer owns one manifest until its reply."""
+    """One request owns the manifest and child stream through reply or retirement."""
     slot = home / "worker"
     slot.mkdir(mode=0o700)
     manifest = slot / "manifest"
     command = [str(args.lab), "--private-lab"]
     socket = os.environ["ASTRA_R2_SOCKET"]
+    lock = threading.Lock()
     live = None
     # The final stale request checks the existing worker after other CLI commits.
     dispatch = iter((*modes, "fresh" if args.fresh else "live"))
     cli = Native.run
-    with contextlib.ExitStack() as session:
-        session.enter_context(patch.dict(worker.ENV, {"ASTRA_R2_SOCKET": socket}, clear=True))
+    with (patch.dict(worker.ENV, {"ASTRA_R2_SOCKET": socket}, clear=True),
+          patch.object(worker, "TIMEOUT", REPLY_TIMEOUT), contextlib.ExitStack() as session):
+
+        def exchange(mode, frame):
+            nonlocal live
+            try:
+                with contextlib.ExitStack() as once:
+                    if mode == "fresh":
+                        child = once.enter_context(worker.child(slot, command))
+                    else:
+                        if live is None:
+                            live = session.enter_context(worker.child(slot, command))
+                        child = live
+                    return worker.exchange(child, frame)
+            except (OSError, RuntimeError):
+                if mode == "live":
+                    live = None
+                    # Unwind the child with the failure so it is killed and
+                    # reaped before unlinking. Never replay a possible CAS.
+                    session.__exit__(*sys.exc_info())
+                raise Error(502, "patch outcome uncertain. Check branch history before retrying") from None
 
         def run(engine, *argv, receipt=False):
-            nonlocal live
             check(engine.store == STORE, "unexpected worker store")
             # The prototype only understands this fixed v1 fixture. Choose the
             # ordinary CLI before handing off any bytes, never on worker error.
@@ -87,18 +126,8 @@ def lab(home, args, modes):
             mode = next(dispatch)
             if mode == "cli":
                 return cli(engine, *argv, receipt=receipt)
-            os.link(argv[-1], manifest)
-            try:
-                with contextlib.ExitStack() as once:
-                    if mode == "fresh":
-                        child = once.enter_context(worker.child(slot, command))
-                    else:
-                        if live is None:
-                            live = session.enter_context(worker.child(slot, command))
-                        child = live
-                    result = worker.exchange(child, worker.patch(argv[2].encode("ascii")))
-            finally:
-                manifest.unlink()
+            with _manifest(lock, argv[-1], manifest):
+                result = exchange(mode, worker.patch(argv[2].encode("ascii")))
             if result == b"CONFLICT":
                 raise Conflict()
             check(result != b"INVALID", "worker rejected manifest")

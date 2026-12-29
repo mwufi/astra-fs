@@ -135,3 +135,95 @@ cp labs/patch_worker.blood "$lab/src/labs/"
 )
 python3 -IB tests/bench_patch_worker.py "$lab/src/drift" "$lab/src/worker"
 ```
+
+## Desktop socket qualification
+
+The [receipt lab](../tests/bench_receipt_cost.py) adapts a disposable copy
+of the Blood worker for one synthetic S3 store and one private desktop
+socket. Only a receipted `PATCH/1` for `main`, `image` and message
+`snapshot` qualifies. Other requests, including `PATCH/2`, select the
+ordinary CLI before handoff. The packaged app has no worker switch.
+
+The seven original probes at `a7a7a90` passed
+by reproducing two faults on Mac. A concurrent link to the same manifest
+returned HTTP 502 with `FileExistsError` in the gateway log. Killing the
+child before sending a frame disconnected HTTP. Killing it after CAS
+returned 502. In both death cases the next write reused the broken pipe
+and shutdown raised `child failed`.
+
+All nine [updated probes](../mac/Local/test_r2_worker.py) passed in three
+consecutive runs on the same fixture.
+
+* One writer owns the manifest from link through reply or retirement.
+  The gateway admits two PATCH requests. A second writer waits up to two
+  seconds, then gets HTTP 503 with `Retry-After: 1` before handoff. If the
+  first finishes in time, the waiting stale base gets 409. The two edits
+  together write one pack, page, commit and conditional ref.
+* The driver allows four seconds each for the reply length and body.
+  A broken pipe, EOF, stalled CAS acknowledgment or dropped reply retires
+  the child and returns HTTP 502 with an explicit uncertain outcome.
+  There is no replay or CLI fallback. Death before the frame wrote nothing.
+  Each post-CAS fault left one successful conditional ref PUT. After
+  checking the saved pin, parent and bytes, an independent edit used a
+  replacement child in the same slot. A stale request then made only GETs.
+* Two independent workers or a worker and CLI can still race on the same
+  ETag. With Moto's conditional PUT evaluation serialized, the ref PUTs
+  returned 200 and 412. The losing client saw a conflict.
+
+A lost reply can hide a completed publish. Check branch history before
+retrying, especially if a peer has since advanced the head. These probes
+cover a single fixture and process. They do not establish recovery across
+gateway restarts or cancellation of an in-flight storage call.
+
+### Same-socket timing on Mac
+
+Each row is a separate run with one socket shared by all three modes.
+Cells show warm p50 / p95 in milliseconds, 24 samples per mode. The
+control was the 0.7.1 release CLI (`22be804`). The worker used the
+`a7a7a90` Blood sources in every run. Compare modes within a row.
+
+| Driver | Release CLI | Fresh worker | Live worker |
+| --- | ---: | ---: | ---: |
+| Original `a7a7a90` | 29.74 / 32.41 | 30.32 / 37.19 | 17.96 / 21.05 |
+| Serialized, run 1 | 29.24 / 43.60 | 30.75 / 41.15 | 16.74 / 36.34 |
+| Serialized, run 2 | 27.42 / 31.51 | 27.99 / 32.25 | 15.16 / 19.46 |
+
+The live worker finished ahead of the release CLI in all 48 warm groups
+with serialization. Tail times varied. The timer spans `GET /head` and
+`POST /patch` through receipt decoding for a 4 KiB overwrite of a 64 MiB
+image. The [interleaved workload](benchmarks/receipt-ff9e879.md) rotates
+all six orders. Each run checked 51 native socket connections for 75
+writes, seven GETs and four PUTs per write ending in conditional ref PUT,
+receipts, lineage, final bytes and stale rejection. This measures loopback
+Moto. It excludes real R2, the Drive journal, FUSE and disk sync.
+
+### Reproduce the socket checks
+
+Use a short private scratch path, Blood 0.0.25, boto3 1.45.8, Moto 5.2.7
+with server support and an absolute `DRIFT_BIN` path to the 0.7.1 CLI.
+Run from the repository root. The archived suite asserts the original
+failures. The current suite asserts recovery.
+
+```sh
+set -eu
+umask 077
+export DRIFT_BIN
+test -x "$DRIFT_BIN"
+lab=$(mktemp -d /tmp/receipt.XXXXXXXX)
+trap 'rm -r -- "$lab"' EXIT
+mkdir "$lab/src" "$lab/tmp" "$lab/original"
+export TMPDIR="$lab/tmp" BLOOD_HOME="$lab/home" BLOOD_CACHE_DIR="$lab/cache"
+export BLOOD_CPU=generic BLOOD_TOOLCHAIN=local BLOOD_DAEMON=0
+git archive a7a7a90 | tar -xf - -C "$lab/original"
+git archive a7a7a90 -- '*.blood' | tar -xf - -C "$lab/src"
+python3 -IB tests/bench_receipt_cost.py --prepare-lab "$lab/src/qualification"
+(cd "$lab/src" && blood check && blood build --release drift.receipt.main -o "$lab/worker")
+export DRIFT_TEST_MOTO=1 DRIFT_TEST_R2_WORKER="$lab/worker"
+for tree in "$lab/original" "$PWD"; do
+    (cd "$tree" && python3 -IB mac/Local/test_r2_worker.py)
+done
+for tree in "$lab/original" "$PWD" "$PWD"; do
+    (cd "$tree" && nice -n 10 python3 -IB tests/bench_receipt_cost.py \
+        --bin "$DRIFT_BIN" --lab "$lab/worker" --interleave --writes 75)
+done
+```
