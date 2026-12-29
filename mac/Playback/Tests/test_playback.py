@@ -148,6 +148,22 @@ class PlaybackTests(unittest.TestCase):
         print(self.run_tool(self.checks, "ranges").stdout.strip())
         self.assertEqual(self.server.reads, [])
 
+    def check_traffic(self, report):
+        reads = self.server.reads
+        total = sum(end - start + 1 for start, end in reads)
+        upper = unique = 0
+        for start, end in sorted(reads):
+            unique += max(0, end + 1 - max(upper, start))
+            upper = max(upper, end + 1)
+        self.assertEqual(report["rangeRequests"], len(reads))
+        self.assertEqual(report["bytesRequested"], total)
+        self.assertEqual(report["bytesReceived"], total)
+        self.assertEqual(report["verifiedBytes"], total)
+        self.assertEqual(report["uniqueBytes"], unique)
+        self.assertEqual(report["repeatedBytes"], total - unique)
+        self.assertEqual(report["unverifiedBytes"], 0)
+        return total
+
     def test_random_decode(self):
         times = [67.5, 2, 34, 67.5]
         result = self.run_tool(self.proof, *map(str, times))
@@ -163,8 +179,7 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(reads[0][0], 0)
         self.assertTrue(any(end == self.size - 1 for _, end in reads))
         self.assertTrue(any(self.size * 0.75 < start < self.size * 0.9 for start, _ in reads))
-        total = sum(end - start + 1 for start, end in reads)
-        self.assertEqual(report["bytesReceived"], total)
+        total = self.check_traffic(report)
         self.assertLess(total, self.size // 5)
         print(f"Decoded {times} in {len(reads)} ranges, {total} of {self.size} bytes")
 
@@ -188,7 +203,7 @@ class PlaybackTests(unittest.TestCase):
         report = json.loads(result.stdout)
         sizes = [end - start + 1 for start, end in self.server.reads]
         self.assertEqual(max(sizes), 1 << 20)
-        self.assertEqual(report["bytesReceived"], sum(sizes))
+        self.check_traffic(report)
         frames = report["frames"]
         self.assertEqual([f["actualSeconds"] for f in frames], [4, 0, 2, 4])
         self.assertEqual(frames[0]["thumbnailSHA256"], frames[-1]["thumbnailSHA256"])
@@ -210,6 +225,8 @@ class PlaybackTests(unittest.TestCase):
                 if fault != "short":
                     count = PAGE if fault in ("changed", "corrupt") else 0
                     self.assertIn(f"received {count} bytes", result.stderr)
+                    unverified = PAGE if fault == "corrupt" else 0
+                    self.assertIn(f", {unverified} unverified", result.stderr)
 
     def test_reject_input_before_network(self):
         for url in [self.url.replace(REF, "main"), self.url + "&ref=" + REF,

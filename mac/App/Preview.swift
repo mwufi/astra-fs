@@ -41,6 +41,7 @@ func seconds(_ text: String) -> Double? {
 final class MovieSession: ObservableObject {
     private(set) var player = AVPlayer()
     private(set) var source: AstraVideo?
+    private(set) var measuredFile: RemoteFile?
     private var history = VideoHistory()
     private var activeURL: URL?
     private var resumeAt: Double?
@@ -65,6 +66,7 @@ final class MovieSession: ObservableObject {
         }
         failure = nil
         let url = origin.file(item.path, commit: commit)
+        measuredFile = item
         usage = history.reading(url, VideoTraffic())
         duration = 0
         current = resumeAt ?? 0
@@ -147,6 +149,7 @@ struct MoviePreview: View {
     let commit: String
     let origin: SessionOrigin
     let local: Bool
+    let r2: Bool
     let jump: Double?
     let copied: () -> Void
     @StateObject private var movie = MovieSession()
@@ -213,8 +216,11 @@ struct MoviePreview: View {
             if invalid {
                 Text("Enter a time within the video, in seconds or minutes and seconds.").foregroundStyle(.orange)
             }
-            VideoMeter(usage: movie.usage, size: playing.size ?? 0, local: local,
-                       quality: preview == nil ? nil : (useOriginal ? "Original" : "Preview"))
+            // The picker changes before onChange opens the next source. Keep
+            // the coverage, file size and quality on the same representation.
+            let measured = movie.measuredFile ?? playing
+            VideoMeter(usage: movie.usage, size: measured.size ?? 0, local: local, r2: r2,
+                       quality: preview == nil ? nil : (measured.path == item.path ? "Original" : "Preview"))
         }
         .task {
             movie.open(origin, playing, at: commit)
@@ -237,46 +243,92 @@ struct VideoMeter: View {
     let usage: VideoReadout
     let size: Int64
     let local: Bool
+    let r2: Bool
     let quality: String?
+    @State private var showingDetails = false
+
+    private func amount(_ count: Int64) -> String {
+        count == 0 ? "0 B" : fileBytes(count)
+    }
 
     private var percent: String {
         let read = usage.selected.unique
         guard size > 0, read > 0 else { return "0%" }
         if read == size { return "100%" }
-        let amount = Int(100 * Double(read) / Double(size))
-        return amount < 1 ? "<1%" : "\(min(amount, 99))%"
+        let ratio = Int(100 * Double(read) / Double(size))
+        return ratio < 1 ? "<1%" : "\(min(ratio, 99))%"
     }
 
     private var transfers: String {
-        var detail = fileBytes(usage.received) + (local ? " transferred locally" : " received")
+        var detail = amount(usage.received) + (local ? " received locally" : " received by Astra")
         if quality != nil { detail += " across qualities" }
-        if usage.repeated > 0 { detail += " · \(fileBytes(usage.repeated)) repeated" }
+        if usage.repeated > 0 { detail += ", including \(fileBytes(usage.repeated)) of repeat reads" }
+        if usage.unverified > 0 { detail += " · \(fileBytes(usage.unverified)) unverified" }
         return detail
     }
 
-    private var explanation: String {
-        let selection = quality ?? "Video"
-        return "\(selection) · \(usage.selected.unique) unique verified bytes read out of \(size). "
-            + "This session received \(usage.received) body bytes, including \(usage.repeated) repeated and "
-            + "\(usage.unverified) in progress or unverified. Cache hits and network overhead are excluded."
+    private func row(_ label: String, _ count: Int64, bytes: Bool = true) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(count.formatted() + (bytes ? " B" : "")).monospacedDigit().textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Preview session").font(.headline)
+            row("Range requests", usage.requests, bytes: false)
+            row("Requested", usage.requested)
+            row("Received by Astra", usage.received)
+            row("Unverified", usage.unverified)
+            Divider()
+            Text("Verified data").font(.headline)
+            row(quality.map { "Unique \($0.lowercased()) data" } ?? "Unique file data",
+                usage.selected.unique)
+            if quality != nil {
+                row(quality == "Preview" ? "Unique original data" : "Unique preview data",
+                    usage.otherUnique)
+            }
+            row("Repeated reads", usage.repeated)
+            row("Total verified", usage.verified).fontWeight(.semibold)
+            Divider()
+            Group {
+                Text("Requests include read-ahead. Partial or rejected data stays unverified. Repeated reads can push the session total above the file size.")
+                if r2 {
+                    Text("These are video bytes from the local helper. R2 storage reads are measured separately.")
+                } else {
+                    Text("The app counts only video data it receives. Its own cache hits, transport overhead and storage reads are excluded.")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16).frame(width: 340)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("\(fileBytes(usage.selected.unique)) of \(fileBytes(size)) read")
+                Text("\(amount(usage.selected.unique)) of \(amount(size)) verified")
                     .font(.headline).monospacedDigit()
                 Spacer()
                 Text([quality, percent].compactMap { $0 }.joined(separator: " · "))
                     .foregroundStyle(.secondary).monospacedDigit()
+                Button { showingDetails.toggle() } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.plain).help("Show preview transfer details")
+                    .accessibilityLabel("Show preview transfer details")
+                    .popover(isPresented: $showingDetails) { details }
             }
             ProgressView(value: Double(usage.selected.unique), total: Double(max(1, size)))
-                .controlSize(.small).accessibilityLabel("Unique file data read")
+                .controlSize(.small).accessibilityLabel("Unique file data verified")
+                .help("Each verified byte counts once for the selected video, including read-ahead.")
             Text(transfers).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-        .help(explanation).accessibilityElement(children: .combine).accessibilityHint(explanation)
     }
 }
 
@@ -409,7 +461,7 @@ struct Preview: View {
             }
             if item.isVideo {
                 MoviePreview(item: item, preview: model.tree?.preview(for: item), commit: commit,
-                             origin: api.origin, local: model.localMode,
+                             origin: api.origin, local: model.localMode, r2: model.r2 != nil,
                              jump: model.landing?.at) { model.notify("Copied link to this time") }
             } else if item.isText || (item.isImage && (item.size ?? 0) <= Int64(8 << 20)) {
                 DocumentPreview(item: item, api: api, commit: commit)

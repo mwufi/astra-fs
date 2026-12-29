@@ -39,13 +39,20 @@ struct PlaybackProof {
                 ])
             }
             video.cancel()
-            let result: [String: Any] = ["size": size, "bytesReceived": video.bytesReceived, "frames": frames]
+            let traffic = video.traffic
+            let result: [String: Any] = [
+                "size": size, "frames": frames, "rangeRequests": traffic.requests,
+                "bytesRequested": traffic.requested, "bytesReceived": traffic.received,
+                "verifiedBytes": traffic.verified, "uniqueBytes": traffic.unique,
+                "repeatedBytes": traffic.repeated, "unverifiedBytes": traffic.unverified
+            ]
             let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
             print(String(decoding: json, as: UTF8.self))
         } catch {
             video.cancel()
             let err = error as NSError
-            fail("Playback proof failed (\(err.domain) \(err.code)), received \(video.bytesReceived) bytes")
+            let traffic = video.traffic
+            fail("Playback proof failed (\(err.domain) \(err.code)), received \(traffic.received) bytes, \(traffic.unverified) unverified")
         }
     }
 

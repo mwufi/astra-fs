@@ -28,26 +28,55 @@ struct PlayerChecks {
         let master = URL(string: "https://example.invalid/master")!
         let preview = URL(string: "https://example.invalid/preview")!
         var first = VideoTraffic()
-        first.receive(125)
+        first.request(0..<100)
+        first.receive(100)
         first.verify(0..<100)
+        first.request(100..<200)
+        first.receive(25)
         precondition(first.unique == 100 && first.unverified == 25 && first.repeated == 0)
         var history = VideoHistory()
         history.finish(master, first)
         var proxy = VideoTraffic()
+        proxy.request(0..<100)
         proxy.receive(100)
         proxy.verify(0..<100)
         let switched = history.reading(preview, proxy)
         precondition(switched.received == 225 && switched.selected.unique == 100 && switched.repeated == 0)
+        precondition(switched.requested == 300 && switched.requests == 3)
+        precondition(switched.verified == 200 && switched.otherUnique == 100)
         history.finish(preview, proxy)
         var replay = VideoTraffic()
-        replay.receive(170)
-        replay.verify(20..<120)
-        replay.verify(50..<100)
-        replay.verify(4_300_000_000..<4_300_000_020)
+        let ranges: [Range<Int64>] = [20..<120, 50..<100, 4_300_000_000..<4_300_000_020]
+        for range in ranges {
+            replay.request(range)
+            replay.receive(range.count)
+            replay.verify(range)
+        }
         let returned = history.reading(master, replay)
         precondition(returned.selected.unique == 140 && returned.repeated == 130)
         precondition(returned.received == 395 && returned.unverified == 25)
+        precondition(returned.requested == 470 && returned.requests == 6 && returned.verified == 370)
+        precondition(returned.otherUnique == 100)
         precondition(history.reading(master, replay) == returned)
+
+        // Reproduce a large session total with ranges alone, without media or network I/O.
+        var large = VideoTraffic()
+        for pass in 0...9 {
+            let end: Int64 = pass == 9 ? 21_300_000 : 90_800_000
+            var start: Int64 = 0
+            while start < end {
+                let range = start..<min(start + (1 << 20), end)
+                large.request(range)
+                large.receive(range.count)
+                large.verify(range)
+                start = range.upperBound
+            }
+        }
+        let sample = VideoHistory().reading(master, large)
+        precondition(sample.requests == 804 && sample.requested == 838_500_000)
+        precondition(sample.received == 838_500_000 && sample.verified == sample.received)
+        precondition(sample.selected.unique == 90_800_000 && sample.repeated == 747_700_000)
+        precondition(sample.unverified == 0 && sample.otherUnique == 0)
 
         let page: Int64 = 128 << 10
         var pages = VideoPages(size: page * 20, budget: Int(page * 8))
@@ -94,6 +123,7 @@ struct PlayerChecks {
         }
         try await Task.sleep(for: .milliseconds(650))
         precondition(partial == 4096 && video.bytesReceived == partial)
+        precondition(video.traffic.requests == 1 && video.traffic.requested == 131_072)
         precondition(video.traffic.unverified == 4096 && video.traffic.unique == 0 && video.traffic.repeated == 0)
         print("Cancelled at \(partial) bytes")
     }

@@ -96,6 +96,18 @@ class MovieSession(unittest.TestCase):
             self.assertEqual(returned["event"], "returned")
             self.assertEqual(events[-2]["event"], "preview")
             self.assertGreater(returned["repeated"], 0)
+            for event in events:
+                key = "preview" if event["event"] == "preview" else "original"
+                self.assertEqual(event["measuredSize"], observations[key])
+                self.assertLessEqual(event["unique"], event["measuredSize"])
+                self.assertLessEqual(event["received"], event["requested"])
+                self.assertLessEqual(event["requested"], event["requests"] * (1 << 20))
+                self.assertEqual(event["received"], event["verified"] + event["unverified"])
+                self.assertEqual(
+                    event["verified"], event["unique"] + event["otherUnique"] + event["repeated"]
+                )
+            self.assertEqual(returned["otherUnique"], events[-2]["unique"])
+            self.assertGreaterEqual(returned["requests"], meter["ranges"])
             # A seek may abort a response that the server already counted. Bound
             # the resulting difference while checking the exact client identity.
             unique = returned["unique"] + events[-2]["unique"]

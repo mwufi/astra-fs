@@ -3,12 +3,20 @@ import Foundation
 /// Bytes in the selected representation. Only fully verified responses add coverage.
 /// The ranges describe this session's history, independently of cache eviction.
 public struct VideoTraffic: Sendable, Equatable {
+    /// Range tasks submitted by the loader. A cancelled task can receive no body.
+    public private(set) var requests: Int64 = 0
+    public private(set) var requested: Int64 = 0
     public private(set) var received: Int64 = 0
     public private(set) var verified: Int64 = 0
     private var coverage = IndexSet()
     public var unique: Int64 { Int64(coverage.count) }
     public var repeated: Int64 { verified - unique }
     public var unverified: Int64 { received - verified }
+
+    mutating func request(_ range: Range<Int64>) {
+        requests += 1
+        requested += Int64(range.count)
+    }
 
     mutating func receive(_ count: Int) {
         received += Int64(count)
@@ -22,6 +30,8 @@ public struct VideoTraffic: Sendable, Equatable {
     // Only combine samples for the same pinned URL, including a return to
     // a previously selected quality. Two encodes have different byte offsets.
     mutating func append(_ other: Self) {
+        requests += other.requests
+        requested += other.requested
         received += other.received
         verified += other.verified
         coverage.formUnion(other.coverage)
@@ -30,9 +40,13 @@ public struct VideoTraffic: Sendable, Equatable {
 
 struct VideoReadout: Equatable {
     var selected = VideoTraffic()
+    var requests: Int64 = 0
+    var requested: Int64 = 0
     var received: Int64 = 0
-    var repeated: Int64 = 0
-    var unverified: Int64 = 0
+    var verified: Int64 = 0
+    var otherUnique: Int64 = 0
+    var repeated: Int64 { verified - selected.unique - otherUnique }
+    var unverified: Int64 { received - verified }
 }
 
 /// Returning to a quality preserves its coverage. A preview and its master
@@ -47,12 +61,15 @@ struct VideoHistory {
     func reading(_ url: URL, _ current: VideoTraffic) -> VideoReadout {
         var selected = previous[url] ?? VideoTraffic()
         selected.append(current)
-        var result = VideoReadout(selected: selected, received: selected.received,
-                                  repeated: selected.repeated, unverified: selected.unverified)
+        var result = VideoReadout(selected: selected, requests: selected.requests,
+                                  requested: selected.requested, received: selected.received,
+                                  verified: selected.verified)
         for (other, traffic) in previous where other != url {
+            result.requests += traffic.requests
+            result.requested += traffic.requested
             result.received += traffic.received
-            result.repeated += traffic.repeated
-            result.unverified += traffic.unverified
+            result.verified += traffic.verified
+            result.otherUnique += traffic.unique
         }
         return result
     }

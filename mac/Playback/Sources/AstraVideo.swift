@@ -252,6 +252,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
             request.setValue(etag, forHTTPHeaderField: "If-Match")
             let task = session.dataTask(with: request)
             active = Transfer(read: read, task: task, range: range)
+            traffic.request(range)
             task.resume()
             return
         }

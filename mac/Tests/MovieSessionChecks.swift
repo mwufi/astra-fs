@@ -26,7 +26,10 @@ struct MovieSessionChecks {
             let sample = movie.usage
             observations.append(["event": event, "seconds": movie.current,
                                  "unique": sample.selected.unique, "received": movie.downloaded,
-                                 "repeated": sample.repeated, "unverified": sample.unverified])
+                                 "repeated": sample.repeated, "unverified": sample.unverified,
+                                 "requests": sample.requests, "requested": sample.requested,
+                                 "verified": sample.verified, "otherUnique": sample.otherUnique,
+                                 "measuredSize": movie.measuredFile?.size ?? -1])
         }
 
         let limit = ContinuousClock.now + .seconds(35)
@@ -94,6 +97,9 @@ struct MovieSessionChecks {
         try await settle()
         movie.close()
         record("returned")
+        let closed = movie.usage
+        movie.close()
+        guard movie.usage == closed else { throw AstraError("Closing added duplicate traffic.") }
         guard movie.usage.selected.unique >= uniqueMaster && movie.usage.repeated > 0 else {
             throw AstraError("A repeated read across a quality switch was missed.")
         }
