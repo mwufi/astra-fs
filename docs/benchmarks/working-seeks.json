@@ -1,0 +1,381 @@
+{
+  "size_bytes": 2149208175,
+  "tile_bytes": 524325,
+  "local_allocated_bytes": 17309696,
+  "scratch_sample_max_bytes": 34758656,
+  "seed": 471,
+  "offsets_64k": [
+    144516089,
+    125522484,
+    1543256399,
+    1551675979,
+    1994196178,
+    1749961251,
+    2109594364,
+    526600331,
+    934533295,
+    591594792,
+    994784536,
+    161666906,
+    2019401744,
+    1502443407,
+    1456288021,
+    2014713501,
+    1381235615,
+    1680233431,
+    1575811427,
+    1058280426,
+    2147481600,
+    1110690651,
+    1164261680,
+    1230744533,
+    2149142639,
+    696544704,
+    1209752966,
+    1408038128,
+    638291177,
+    1137510648,
+    763620245,
+    773140726
+  ],
+  "pack_written_bytes": 17302725,
+  "requests_per_pass": 32,
+  "pack_delay_ms": 0,
+  "mounted": false,
+  "local_setup": "sparse file placed after sync stopped, OS cache uncontrolled",
+  "working_folder": {
+    "status": "deferred_absent",
+    "limit_bytes": 33554432,
+    "application_bytes": 0,
+    "latency_ms": null,
+    "gateway_bytes": 0,
+    "ranges": 0,
+    "pack_gets": 0,
+    "pack_bytes": 0
+  },
+  "rounds": [
+    {
+      "4096": {
+        "drive_cold": {
+          "application_bytes": 131072,
+          "gateway_bytes": 647168,
+          "ranges": 32,
+          "pack_gets": 34,
+          "pack_bytes": 4849701,
+          "total_ms": 24.9555,
+          "median_us": 690.3125,
+          "p95_us": 1622.834
+        },
+        "drive_replay": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0663,
+          "median_us": 1.6455,
+          "p95_us": 5.542
+        },
+        "drive_new_client": {
+          "application_bytes": 131072,
+          "gateway_bytes": 647168,
+          "ranges": 32,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 9.361,
+          "median_us": 255.7505,
+          "p95_us": 631.0
+        },
+        "local_first": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0475,
+          "median_us": 1.333,
+          "p95_us": 2.459
+        },
+        "local_replay": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0241,
+          "median_us": 0.667,
+          "p95_us": 1.125
+        }
+      },
+      "65536": {
+        "drive_cold": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 6967407,
+          "ranges": 32,
+          "pack_gets": 54,
+          "pack_bytes": 11141157,
+          "total_ms": 43.1318,
+          "median_us": 1403.1255,
+          "p95_us": 1722.875
+        },
+        "drive_replay": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.2589,
+          "median_us": 7.604,
+          "p95_us": 12.542
+        },
+        "drive_new_client": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 6967407,
+          "ranges": 32,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 16.3622,
+          "median_us": 521.4165,
+          "p95_us": 657.25
+        },
+        "local_first": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.1678,
+          "median_us": 5.187,
+          "p95_us": 5.792
+        },
+        "local_replay": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.09,
+          "median_us": 2.75,
+          "p95_us": 3.625
+        }
+      }
+    },
+    {
+      "65536": {
+        "drive_cold": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 6967407,
+          "ranges": 32,
+          "pack_gets": 54,
+          "pack_bytes": 11141157,
+          "total_ms": 45.1925,
+          "median_us": 1461.8955,
+          "p95_us": 1876.875
+        },
+        "drive_replay": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.2702,
+          "median_us": 8.438,
+          "p95_us": 10.625
+        },
+        "drive_new_client": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 6967407,
+          "ranges": 32,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 17.6852,
+          "median_us": 549.4795,
+          "p95_us": 689.291
+        },
+        "local_first": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.1655,
+          "median_us": 5.063,
+          "p95_us": 7.792
+        },
+        "local_replay": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0969,
+          "median_us": 2.916,
+          "p95_us": 4.833
+        }
+      },
+      "4096": {
+        "drive_cold": {
+          "application_bytes": 131072,
+          "gateway_bytes": 647168,
+          "ranges": 32,
+          "pack_gets": 34,
+          "pack_bytes": 4849701,
+          "total_ms": 21.1085,
+          "median_us": 556.5625,
+          "p95_us": 1438.792
+        },
+        "drive_replay": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0618,
+          "median_us": 1.583,
+          "p95_us": 5.375
+        },
+        "drive_new_client": {
+          "application_bytes": 131072,
+          "gateway_bytes": 647168,
+          "ranges": 32,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 8.9668,
+          "median_us": 234.7295,
+          "p95_us": 574.75
+        },
+        "local_first": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0448,
+          "median_us": 1.208,
+          "p95_us": 2.458
+        },
+        "local_replay": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0221,
+          "median_us": 0.6665,
+          "p95_us": 0.959
+        }
+      }
+    },
+    {
+      "4096": {
+        "drive_cold": {
+          "application_bytes": 131072,
+          "gateway_bytes": 647168,
+          "ranges": 32,
+          "pack_gets": 34,
+          "pack_bytes": 4849701,
+          "total_ms": 22.1177,
+          "median_us": 597.4375,
+          "p95_us": 1520.125
+        },
+        "drive_replay": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0706,
+          "median_us": 1.8755,
+          "p95_us": 5.916
+        },
+        "drive_new_client": {
+          "application_bytes": 131072,
+          "gateway_bytes": 647168,
+          "ranges": 32,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 8.9069,
+          "median_us": 222.875,
+          "p95_us": 569.541
+        },
+        "local_first": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0468,
+          "median_us": 1.3545,
+          "p95_us": 2.041
+        },
+        "local_replay": {
+          "application_bytes": 131072,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.021,
+          "median_us": 0.6045,
+          "p95_us": 0.959
+        }
+      },
+      "65536": {
+        "drive_cold": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 6967407,
+          "ranges": 32,
+          "pack_gets": 54,
+          "pack_bytes": 11141157,
+          "total_ms": 41.8496,
+          "median_us": 1364.875,
+          "p95_us": 1684.334
+        },
+        "drive_replay": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.2766,
+          "median_us": 7.9795,
+          "p95_us": 10.375
+        },
+        "drive_new_client": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 6967407,
+          "ranges": 32,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 15.0385,
+          "median_us": 471.0,
+          "p95_us": 570.75
+        },
+        "local_first": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.1622,
+          "median_us": 5.021,
+          "p95_us": 6.291
+        },
+        "local_replay": {
+          "application_bytes": 2097152,
+          "gateway_bytes": 0,
+          "ranges": 0,
+          "pack_gets": 0,
+          "pack_bytes": 0,
+          "total_ms": 0.0875,
+          "median_us": 2.6875,
+          "p95_us": 3.125
+        }
+      }
+    }
+  ],
+  "system": "Darwin",
+  "release": "27.3.0",
+  "arch": "arm64",
+  "python": "3.12.8",
+  "native_sha256": "72083d672cfb825ba6618ce05fbb571c7e0b67c8718033082149d18b4b39ab67"
+}
