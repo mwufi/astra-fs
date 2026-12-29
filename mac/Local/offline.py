@@ -102,7 +102,8 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
     reviewed = False
     with sync.directory(None, (root / "state").parts[1:]) as storage:
         wal = sync._local_apfs(storage)
-    with sync.workspace(args, identity, pipe_token=True, require_binding=resume, local_wal=wal) as folder:
+    with sync.workspace(args, identity, pipe_token=True, require_binding=resume, local_wal=wal,
+                        guard_open_files=sys.platform == "darwin") as folder:
         def check_plan(commit, plan, remote, missing):
             nonlocal reviewed
             checkpoint()
