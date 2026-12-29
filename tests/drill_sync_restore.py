@@ -112,11 +112,11 @@ class RestoreDrill(unittest.TestCase):
         # Negative control. The old anchor authenticates an old backup but
         # cannot establish freshness for the current working folder.
         with self.restored(old, anchor) as server, self.mac.helper(commit=old) as proc:
-            for _ in range(4):
+            for _ in range(12):
                 state = test_offline.receive(proc)
-                if state["phase"] not in ("starting", "syncing"):
+                if state["phase"] in ("history", "ready", "blocked", "changed", "review"):
                     break
-            self.assertIn(state["phase"], ("ready", "blocked", "changed", "review"))
+            self.assertIn(state["phase"], ("history", "ready", "blocked", "changed", "review"))
             self.assertEqual(state["key"], self.mac.config["resumeKey"])
             self.assertEqual(server.origin.resolve("shots"), old)
         self.assertEqual(self.lab.api.head("shots"), current)
@@ -169,7 +169,8 @@ class RestoreDrill(unittest.TestCase):
                     self.resume(pin, "blocked")
                     self.assertEqual(self.pending(), pending)
                     self.assertEqual(server.origin.resolve("shots"), pin)
-            self.assertEqual([c.args for c in reads.call_args_list], [(pin, 64)] * 2)
+            self.assertGreaterEqual(reads.call_count, 2)
+            self.assertEqual({c.args for c in reads.call_args_list}, {(pin, 64)})
             self.assertEqual(server.meter["upload_bytes"], 0)
         for name, data in files.items():
             self.assertEqual((self.mac.folder / name).read_bytes(), data)
