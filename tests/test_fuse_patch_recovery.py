@@ -40,10 +40,10 @@ def mount(point, state, stage):
 
             self.journal.reclaim = checkpoint
 
-        def _record(self, attempt):
+        def _record(self, attempt, *, verified_patch=False):
             if stage == "local":
                 os._exit(42)
-            super()._record(attempt)
+            super()._record(attempt, verified_patch=verified_patch)
             if stage == "intent" or (stage == "receipt" and attempt.commit):
                 os._exit(42)
 

@@ -84,6 +84,7 @@ if [ "${DRIFT_TEST_MOTO:-0}" = 1 ]; then
     fi
 fi
 if [ "${DRIFT_TEST_FUSE:-0}" = 1 ]; then
+    python3 -IB tests/test_fuse_patch_recovery.py
     python3 tests/live_mount.py "$DRIFT_BIN"
     python3 tests/live_recovery.py "$DRIFT_BIN"
     python3 tests/live_posix.py "$DRIFT_BIN"
