@@ -1,0 +1,150 @@
+{
+  "native": "Astra FS 0.7.2 (drift, storage v1)",
+  "binary_sha256": "67e471a0ca1bac279d1be94f9f0d7002bdb776ecd58db1b5f22d88837aa6e8ad",
+  "ffmpeg": "7.1.1",
+  "movie": "共享 素材/海岸 01.mov",
+  "movie_bytes": 33178529,
+  "frames": {
+    "4": {
+      "offset": 2765729,
+      "size": 691200,
+      "original": "519193059eae47e0961cb19138402f4ef7e70cd932d00bedd9b317f552c7dc1f",
+      "corrected": "2461975d9b567e13b12901b327d302a8bdb28f9fbb79080bf4b9afef50623f65"
+    },
+    "37": {
+      "offset": 25575329,
+      "size": 691200,
+      "original": "fd33e7e6eda003ea002272baa641407b636adaf63d796e05457cbb0f99baf6a0",
+      "corrected": "79e2408fe4a572939d7c453fa9248b5cc65d483d0889be328b0d3f36b82c48ee"
+    }
+  },
+  "requests": {
+    "live": [
+      {
+        "offset": 25575329,
+        "length": 691200
+      },
+      {
+        "offset": 25575329,
+        "length": 691200
+      },
+      {
+        "offset": 2765729,
+        "length": 691200
+      },
+      {
+        "offset": 25575329,
+        "length": 691200
+      }
+    ],
+    "fresh": [
+      {
+        "offset": 2765729,
+        "length": 691200
+      },
+      {
+        "offset": 25575329,
+        "length": 691200
+      }
+    ],
+    "once": [
+      {
+        "offset": 2765729,
+        "length": 691200
+      },
+      {
+        "offset": 25575329,
+        "length": 691200
+      }
+    ]
+  },
+  "project": "剪辑 工程/短片 01.json",
+  "insert": "共享 素材/片头 02.mov",
+  "correction_bytes": 192,
+  "base": "822809a7b9acb2ec862a5f7e595e1d3015a8abd1823df97f9907169253b4a223",
+  "asset": "e2efe80bafbd5d16e47e6ce06bd8f708f4be48c559eeebccd4635048d94b7102",
+  "fork_tip": "ab837e6333aafc207dfd90f04afd3944a23b043c1c8593c64044055e48320f4c",
+  "corrected": "12519be3301cca04c7d82315777324833784d81e923e758857125225c8385410",
+  "merged": "628741a49bcbe77c7971da29058cfaf7daac1c2162c6c51d6fe8d734a40f68c8",
+  "patch": {
+    "report": {
+      "commit": "12519be3301cca04c7d82315777324833784d81e923e758857125225c8385410",
+      "patch_read_bytes": 262144,
+      "patch_write_bytes": 262144,
+      "patch_pack_gets": 2,
+      "patch_pack_puts": 1
+    },
+    "receipt": {
+      "v": 1,
+      "mode": 384,
+      "mtime": 1798559075230568000,
+      "content_id": "37b317b51e4181dc111bdfefa22bc826577f68742b578190f663ccb7a96256d1",
+      "binding": "c114c0793f48cbf5651f0e938cd5cbea24375387febbce5a62d7b302dad0bc1b"
+    }
+  },
+  "stale_exit": 3,
+  "rejected_scope": [
+    "共享 素材/片头 02.mov"
+  ],
+  "changes": [
+    {
+      "op": "A",
+      "path": "共享 素材/片头 02.mov"
+    },
+    {
+      "op": "M",
+      "path": "剪辑 工程/短片 01.json"
+    }
+  ],
+  "stats": {
+    "asset": {
+      "gets": 4,
+      "get_bytes": 10753,
+      "puts": 4,
+      "put_bytes": 357153,
+      "cache_hits": 0
+    },
+    "project": {
+      "gets": 3,
+      "get_bytes": 10812,
+      "puts": 4,
+      "put_bytes": 10927,
+      "cache_hits": 0
+    },
+    "correction": {
+      "gets": 5,
+      "get_bytes": 272701,
+      "puts": 4,
+      "put_bytes": 273101,
+      "cache_hits": 0
+    },
+    "merge": {
+      "gets": 14,
+      "get_bytes": 379963,
+      "puts": 3,
+      "put_bytes": 11258,
+      "cache_hits": 0
+    },
+    "live": {
+      "gets": 5,
+      "get_bytes": 1595815,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "fresh": {
+      "gets": 7,
+      "get_bytes": 1596516,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    },
+    "once": {
+      "gets": 5,
+      "get_bytes": 1595815,
+      "puts": 0,
+      "put_bytes": 0,
+      "cache_hits": 0
+    }
+  }
+}
