@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 
 // Headless AVPlayer using the desktop's real range loader. The Python harness
@@ -9,6 +10,24 @@ struct PausedSeeks {
     private struct Failure: Error {
         let message: String
         init(_ message: String) { self.message = message }
+    }
+
+    private static func lumaSHA256(_ pixels: CVPixelBuffer) throws -> String {
+        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              CVPixelBufferGetPlaneCount(pixels) == 2,
+              CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess
+        else { throw Failure("Expected a readable linear 420v pixel buffer") }
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let width = CVPixelBufferGetWidthOfPlane(pixels, 0)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pixels, 0), stride >= width
+        else { throw Failure("Invalid luma plane") }
+        // FFmpeg's raw Y plane excludes any row padding.
+        var hash = SHA256()
+        for row in 0..<CVPixelBufferGetHeightOfPlane(pixels, 0) {
+            hash.update(bufferPointer: UnsafeRawBufferPointer(start: base + row * stride, count: width))
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static func main() async {
@@ -29,7 +48,10 @@ struct PausedSeeks {
         guard !targets.isEmpty else { throw Failure("Missing targets") }
 
         let video = AstraVideo(url: url, token: token, size: size, filename: "movie.mp4")
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+        let checkLuma = args.contains("--check-luma")
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: checkLuma ? [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        ] : nil)
         let item = AVPlayerItem(asset: video.asset)
         item.add(output)
         item.preferredForwardBufferDuration = 2
@@ -96,10 +118,13 @@ struct PausedSeeks {
                 try await Task.sleep(for: .milliseconds(2))
             }
             var display = CMTime.invalid
-            guard output.copyPixelBuffer(forItemTime: target, itemTimeForDisplay: &display) != nil,
+            guard let pixels = output.copyPixelBuffer(forItemTime: target, itemTimeForDisplay: &display),
                   display.isNumeric, CMTimeCompare(display, target) == 0
             else { throw Failure("Wrong decoded frame for \(frame)") }
             try record("seek", frame: frame, since: began)
+            if checkLuma {
+                samples[samples.count - 1]["luma_sha256"] = try lumaSHA256(pixels)
+            }
             if index == 0 || index == targets.count - 1 { try await hold(frame) }
         }
         print(String(decoding: try JSONSerialization.data(withJSONObject: samples), as: UTF8.self))

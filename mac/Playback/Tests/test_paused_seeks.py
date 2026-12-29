@@ -2,7 +2,8 @@
 
 ASTRA_PAUSED_MP4 optionally reuses a synthetic 20 s, 30 fps H.264 + AAC movie.
 ASTRA_PAUSED_DELAY_MS delays each loopback GET. ASTRA_PAUSED_ADAPTIVE=1
-enables the existing adaptive scrub flag.
+enables the existing adaptive scrub flag. ASTRA_PAUSED_LUMA=1 also compares
+the decoded luma of every seek, including repeats, with FFmpeg's software decode.
 """
 
 import json
@@ -46,12 +47,28 @@ def make_movie(run, path):
         "-map_metadata", "-1", path)
 
 
+def reference_luma(run, movie):
+    # Decode in presentation order once, keeping only a digest per target.
+    select = "+".join(f"eq(n\\,{n})" for n in sorted(set(FRAMES)))
+    hashes = run("ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+                 "-threads:v", "2", "-i", movie, "-map", "0:v:0", "-filter_threads", "1",
+                 "-vf", f"select={select},extractplanes=y", "-fps_mode", "passthrough",
+                 "-enc_time_base", "1:30", "-threads:v", "1", "-f", "framehash", "-hash", "sha256", "-")
+    result = {}
+    for line in hashes.splitlines():
+        if line and not line.startswith("#"):
+            _, _, pts, _, _, digest = line.split(",")
+            result[int(pts)] = digest.strip()
+    return result
+
+
 @unittest.skipUnless(sys.platform == "darwin", "Requires AVFoundation")
 class PausedSeeks(unittest.TestCase):
     def test_exact_seeks(self):
         delay = int(os.getenv("ASTRA_PAUSED_DELAY_MS", "0"))
         self.assertTrue(0 <= delay <= 100)
         adaptive = os.getenv("ASTRA_PAUSED_ADAPTIVE") == "1"
+        check_luma = os.getenv("ASTRA_PAUSED_LUMA") == "1"
         with tempfile.TemporaryDirectory(prefix="paused-") as work:
             home = Path(work).resolve()
             env = dict(HOME=work, CFFIXED_USER_HOME=work, TMPDIR=work, PATH=os.environ["PATH"],
@@ -87,11 +104,15 @@ class PausedSeeks(unittest.TestCase):
                 try:
                     url = f"http://127.0.0.1:{server.server_port}{TARGET}"
                     flags = ["--astra-adaptive-scrub"] if adaptive else []
+                    if check_luma:
+                        flags.append("--check-luma")
                     result = run(binary, url, str(size), ",".join(map(str, FRAMES)), *flags,
                                  token="loopback-fixture\n", timeout=45)
                 finally:
                     server.shutdown()
                     worker.join()
+            if check_luma:
+                reference = reference_luma(run, movie)
         self.assertEqual(server.paths, [TARGET] * len(server.reads))
         samples = json.loads(result)
         previous = dict(received=0, requests=0)
@@ -104,6 +125,8 @@ class PausedSeeks(unittest.TestCase):
             events.append(dict(phase=sample["phase"], frame=sample["frame"],
                                ms=round(sample["ms"], 2), bytes=delta, requests=requests))
             if sample["phase"] == "seek":
+                if check_luma:
+                    events[-1]["luma_sha256"] = sample["luma_sha256"]
                 if sample["frame"] in seen:
                     revisit_bytes += delta
                 seen.add(sample["frame"])
@@ -139,6 +162,13 @@ class PausedSeeks(unittest.TestCase):
         self.assertEqual(totals["verified"], gateway_bytes)
         self.assertEqual(totals["unique"], unique)
         self.assertEqual(totals["repeated"], gateway_bytes - unique)
+        if check_luma:
+            self.assertEqual(set(reference), set(FRAMES), "Unexpected FFmpeg frame timestamps")
+            for index, seek in enumerate(seeks, 1):
+                frame = seek["frame"]
+                with self.subTest(seek=index, frame=frame):
+                    self.assertEqual(seek["luma_sha256"], reference[frame],
+                                     "AVFoundation 420v luma differs from FFmpeg")
 
 
 if __name__ == "__main__":
