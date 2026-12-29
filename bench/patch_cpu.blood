@@ -1,0 +1,80 @@
+namespace drift.bench
+
+// Match drift.digest, including allocation of the 64-character object name.
+priv fn digest(bytes: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+@derive(std.Json, Copy)
+priv struct Times {
+    frame_hash: u64
+    page_hash: u64
+    commit_hash: u64
+    check_entries: u64
+    deflate: u64
+    inflate: u64
+    encode_page: u64
+    decode_page: u64
+}
+
+priv const COUNT: u64 = 500
+
+priv fn time_hash(bytes: [u8]) -> u64 needs {std.sys.Clock} {
+    let start = std.sys.Clock.now()
+    for i in 0..COUNT { let _ = std.u8.black_box(digest(bytes).byte(i % 64)) }
+    (std.sys.Clock.now() - start) / COUNT
+}
+
+// The driver provides one real final page and descriptor and 128 KiB of image data.
+// Time the complete codecs separately from their substeps. These times overlap.
+priv fn profile() -> Times needs {std.sys.Fs, std.sys.Clock}
+    fails {std.sys.IoError, drift.format.Invalid} {
+    let page = std.sys.Fs.read_regular_bounded_nofollow("page", 1_048_576)?
+    let frame = std.sys.Fs.read_regular_bounded_nofollow("frame", 131_072)?
+    let commit = std.sys.Fs.read_regular_bounded_nofollow("commit", 4096)?
+    let raw = std.compress.deflate.inflate_zlib(page.view_of(), .{max_out:1_048_576}) catch {
+        _ => fail drift.format.Invalid {reason:"bad page"}
+    }
+    let rows = drift.format.decode_page(page.view_of())?
+    let frame_hash = time_hash(frame.view_of())
+    let page_hash = time_hash(page.view_of())
+    let commit_hash = time_hash(commit.view_of())
+    let start = std.sys.Clock.now()
+    for _ in 0..COUNT { for row in rows { drift.format.check_entry(row)? } }
+    let check_entries = (std.sys.Clock.now() - start) / COUNT
+    start = std.sys.Clock.now()
+    for _ in 0..COUNT {
+        let encoded = std.compress.deflate.deflate_zlib_level(raw, 1)
+        let _ = std.u64.black_box(encoded.len())
+    }
+    let deflate = (std.sys.Clock.now() - start) / COUNT
+    start = std.sys.Clock.now()
+    for _ in 0..COUNT {
+        let data = std.compress.deflate.inflate_zlib(page.view_of(), .{max_out:67_108_864}) catch {
+            _ => fail drift.format.Invalid {reason:"bad page"}
+        }
+        let _ = std.u64.black_box(data.len())
+    }
+    let inflate = (std.sys.Clock.now() - start) / COUNT
+    start = std.sys.Clock.now()
+    for _ in 0..COUNT {
+        let _ = std.u64.black_box(drift.format.encode_page(rows)?.len())
+    }
+    let encode_page = (std.sys.Clock.now() - start) / COUNT
+    start = std.sys.Clock.now()
+    for _ in 0..COUNT {
+        let _ = std.u64.black_box(drift.format.decode_page(page.view_of())?.len())
+    }
+    let decode_page = (std.sys.Clock.now() - start) / COUNT
+    Times {frame_hash, page_hash, commit_hash, check_entries, deflate, inflate, encode_page, decode_page}
+}
+
+pub fn main() -> u8 needs {std.sys.Host} {
+    try {
+        std.sys.Stdio.write_out(std.json.encode(profile()?))?
+        0
+    } catch {
+        drift.format.Invalid {reason} => { std.sys.Stdio.eprintln(reason); 1 },
+        std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("$kind $path"); 1 }
+    }
+}
