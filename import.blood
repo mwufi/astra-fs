@@ -90,22 +90,160 @@ priv fn Session.import_pages(mut s: Session, c: format.Commit, move window: Impo
     pages
 }
 
-// Resolve user-selected local components without following an alias, including
-// a symlink disguised by a trailing slash. Keep the selected directory pinned.
-priv fn import_source(source: str) -> std.os.Fd from {}
-    needs {std.sys.Fs} fails {std.sys.IoError, format.Invalid} {
-    let parts: Vec<str> = []
-    for name in source.split("/") {
-        if !name.is_empty() && name != "." { parts.push(name.clone()) }
+// Each openat sees one component. An alias anywhere in the path, including
+// a symlink disguised by a trailing slash, must fail before we descend.
+priv fn import_walk(move dir: std.os.DirFd, path: str) -> std.os.DirFd from {}
+    needs {std.os.Libc} fails {std.os.Errno} {
+    errdefer std.os.DirFd.close_quiet(move dir)
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        let next = dir.open_dir_at_nofollow(part)?
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir, move next))
     }
-    let start = std.sys.Fs.open(if source.starts_with("/") { "/" } else { "." }, .ReadNonBlockNoFollow)?
-    if parts.is_empty() { return move start }
-    defer std.sys.Fs.close_quiet(move start)
-    open_source(start, parts)?
+    move dir
+}
+
+priv fn import_identity(dir: std.os.DirFd) -> std.sys.FileId
+    needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
+    let .Some(id) = std.sys.stat_meta(dir.borrow().fstat()?).file_id() else {
+        fail bad("missing directory identity")
+    }
+    id
+}
+
+// Compare physical ancestors, including the directory itself. This also
+// catches alternate spellings on a case-insensitive volume.
+priv fn import_contains(parent: std.os.DirFd, child: std.os.DirFd) -> bool
+    needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
+    let wanted = import_identity(parent)?
+    let dir = child.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move dir)
+    let id = import_identity(dir)?
+    loop {
+        if id == wanted { return true }
+        let up = dir.open_dir_at_nofollow("..")?
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir, move up))
+        let next = import_identity(dir)?
+        if next == id { return false }
+        id = next
+    }
+}
+
+priv fn import_link(dir: std.os.DirFd, name: str) -> str
+    needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
+    let bytes = std.bytes.Bytes.zeroed(4096)
+    let buf: [u8] = bytes.slice_mut(0,4096)
+    let n = std.os.readlinkat(dir, name, mut buf)?
+    if n >= 4096 { fail bad("symlink target exceeds 4095 bytes") }
+    std.text.from_utf8_slice(bytes.view_range(0,n)) catch {
+        _ => fail bad("non-UTF-8 symlink target")
+    }
+}
+
+// DirCursor exposes raw names, so invalid UTF-8 cannot be silently skipped.
+// Use fstatat/readlinkat against the same directory, never a synthesized path.
+priv fn import_inventory(root: std.os.DirFd, destination: str, mut files: Map<str,std.sys.Stat>) -> Vec<format.Entry>
+    needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
+    let todo: Vec<str> = [""]
+    files.insert("",std.sys.stat_meta(root.borrow().fstat()?))
+    let rows: Vec<format.Entry> = []
+    let buf = std.bytes.Bytes.new()
+    while !todo.is_empty() {
+        let path = todo.pop() ?? ""
+        let dir = import_walk(root.open_dir_at_nofollow(".")?, path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let .Some(info) = files.remove(path) else { fail bad("missing source directory") }
+        if std.sys.stat_meta(dir.borrow().fstat()?) != info { fail bad("source directory changed") }
+        rows.push(format.Entry {path:path.clone(),kind:"dir",mode:info.mode.to_u64() & 511,mtime:info.modified.ns})
+        let cursor = std.os.DirCursor.new()
+        while cursor.next(dir, mut buf, 32768)? is .Some(d) {
+            let name = std.text.from_utf8_slice(buf.view_range(d.name_off,d.name_off+d.name_len)) catch {
+                _ => fail bad("non-UTF-8 file name")
+            }
+            if name.is_empty() || name.contains("/") { fail bad("invalid source name") }
+            format.check_path(name)?
+            let full = at_path(path, name)
+            format.check_portable(at_path(destination, full))?
+            let st = std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+            if st.kind is .Dir {
+                files.insert(full.clone(),st)
+                todo.push(move full)
+                continue
+            }
+            let row = format.Entry {path:full,kind:"file",mode:st.mode.to_u64() & 511,mtime:st.modified.ns}
+            if st.kind is .File {
+                row.size = st.len
+                files.insert(row.path.clone(),st)
+            } else if st.kind is .Symlink {
+                row.kind = "link"
+                row.target = import_link(dir,name)?
+                format.check_entry(row)?
+            } else {
+                fail bad("unsupported special file: ${row.path}")
+            }
+            rows.push(move row)
+        }
+        if std.sys.stat_meta(dir.borrow().fstat()?) != info { fail bad("source directory changed") }
+    }
+    rows.sort_by { a,b => std.text.cmp(a.path,b.path) }
+    rows
+}
+
+priv fn import_file(parent: std.os.DirFd, path: str) -> std.os.Fd from {}
+    needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
+    let name = std.path.file_name(path) catch { _ => fail bad("expected source file") }
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    parent.open_at_bytes(name,flags,0)?
+}
+
+priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut window: ImportWindow)
+    needs {std.sys.Fs, std.sys.Process, std.os.Libc}
+    fails {std.sys.IoError, std.os.Errno, format.Invalid, store.Problem} {
+    let start = std.os.DirFd.open_dir_nofollow(if source.starts_with("/") { "/" } else { "." })?
+    let dir = import_walk(move start,source)?
+    defer std.os.DirFd.close_quiet(move dir)
+    if !s.root.starts_with("s3://") {
+        let storage = std.os.DirFd.open_dir_nofollow(s.root)?
+        defer std.os.DirFd.close_quiet(move storage)
+        if import_contains(dir,storage)? || import_contains(storage,dir)? {
+            fail bad("keep source and store separate")
+        }
+    }
+    if !s.cache.is_empty() && overlaps(std.sys.Fs.resolve(source)?, std.sys.Fs.resolve(s.cache)?) {
+        fail bad("keep source and cache separate")
+    }
+
+    // Validate links while paths are still relative to the source. A deep
+    // destination must never grant additional parent hops to a source link.
+    let files: Map<str,std.sys.Stat> = Map.new()
+    let incoming = import_inventory(dir, path, mut files)?
+    let packer = Packer.start(window.rows)
+    // Adjacent files in a package often share a parent. Pin it once per run.
+    let parent = dir.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move parent)
+    let current = ""
+    for row in mut incoming {
+        if row.kind == "file" {
+            let .Some(expected) = files.lookup(row.path) else { fail bad("missing source metadata") }
+            let folder = std.path.parent(row.path) ?? ""
+            if folder != current {
+                let next = import_walk(dir.open_dir_at_nofollow(".")?, folder)?
+                std.os.DirFd.close_quiet(std.mem.replace(mut parent,move next))
+                current = folder
+            }
+            let fd = import_file(parent, row.path)?
+            defer std.sys.Fs.close_quiet(move fd)
+            packer.capture_fd(mut s, row.path.clone(), fd, mut row, expected)?
+        }
+    }
+    packer.finish(mut s, mut incoming)?
+    validate_tree(incoming)?
+    for row in mut incoming { row.path = at_path(path, row.path) }
+    window.rows.append_move(move incoming)
 }
 
 pub fn Session.import_folder(mut s: Session, branch: str, base: str, source: str, path: str, message: str)
-    -> str needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio}
+    -> str needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
     format.check_id(base)?
     format.check_path(path)?
@@ -116,43 +254,50 @@ pub fn Session.import_folder(mut s: Session, branch: str, base: str, source: str
     if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
     let c = s.commit(base)?
     let window = s.import_window(c, path)?
-
-    let dir = import_source(source)?
-    defer std.sys.Fs.close_quiet(move dir)
-    let pinned = "/proc/self/fd/${dir.borrow().raw_fd()}"
-    if !(std.sys.Fs.stat_fd(dir)?.kind is .Dir) { fail bad("expected a source directory") }
-    let root = std.sys.Fs.read_link(pinned)?
-    if !s.root.starts_with("s3://") {
-        let store_dir = std.sys.Fs.open(s.root, .ReadNonBlockNoFollow)?
-        defer std.sys.Fs.close_quiet(move store_dir)
-        let storage = std.sys.Fs.read_link("/proc/self/fd/${store_dir.borrow().raw_fd()}")?
-        if overlaps(root, storage) { fail bad("keep source and store separate") }
+    s.capture_folder(source, path, mut window) catch {
+        std.os.Errno {code} => fail std.sys.io_of(code,source),
+        _ => ?
     }
-    if !s.cache.is_empty() && overlaps(root, std.sys.Fs.resolve(s.cache)?) {
-        fail bad("keep source and cache separate")
-    }
-
-    // Validate links while paths are still relative to the source. A deep
-    // destination must never grant additional parent hops to a source link.
-    let files: Map<str,std.sys.Stat> = Map.new()
-    let incoming = inventory("$pinned/.", mut files)?
-    for row in incoming {
-        format.check_portable(at_path(path, row.path))?
-        if row.kind == "link" { format.check_link_size(row.target)? }
-    }
-    let packer = Packer.start(window.rows)
-    for row in mut incoming {
-        if row.kind == "file" {
-            let .Some(expected) = files.lookup(row.path) else { fail bad("missing source metadata") }
-            let fd = open_source(dir, row.path.split("/"))?
-            defer std.sys.Fs.close_quiet(move fd)
-            packer.capture_fd(mut s, row.path.clone(), fd, mut row, expected)?
-        }
-    }
-    packer.finish(mut s, mut incoming)?
-    validate_tree(incoming)?
-    for row in mut incoming { row.path = at_path(path, row.path) }
-    window.rows.append_move(move incoming)
     let pages = s.import_pages(c, move window)?
     s.publish(branch, base, "", message, move pages)?
+}
+
+test "import pins the original directory and rejects aliases to the same source inodes" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-pins")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let child = tmp.join("pkg")?
+        let saved = tmp.join("saved")?
+        std.sys.Fs.create_dir_mode(child,448)?
+        std.sys.Fs.write_atomic(at_path(child,"tool"),"original")?
+        let root = std.os.DirFd.open_dir_nofollow(tmp.path())?
+        defer std.os.DirFd.close_quiet(move root)
+        let pinned = import_walk(root.open_dir_at_nofollow(".")?,"pkg")?
+        defer std.os.DirFd.close_quiet(move pinned)
+        std.sys.Fs.rename(child,saved)?
+        std.sys.Fs.symlink("saved",child)?
+        assert import_contains(root,pinned)?
+        let fd = import_file(pinned,"pkg/tool")?
+        defer std.os.close_quiet(move fd)
+        assert std.bytes.eq(std.sys.Fs.read_exact_at(fd,0,8)?,"original")
+        let blocked = false
+        try {
+            let alias = import_walk(root.open_dir_at_nofollow(".")?,"pkg/")?
+            std.os.DirFd.close_quiet(move alias)
+        } catch {
+            std.os.Errno { .. } => { blocked = true }
+        }
+        assert blocked
+        std.sys.Fs.rename(at_path(saved,"tool"),at_path(saved,"real"))?
+        std.sys.Fs.symlink("real",at_path(saved,"tool"))?
+        blocked = false
+        try {
+            let alias = import_file(pinned,"pkg/tool")?
+            std.os.close_quiet(move alias)
+        } catch {
+            std.os.Errno { .. } => { blocked = true },
+            _ => ?
+        }
+        assert blocked
+    }
 }
