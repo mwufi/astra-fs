@@ -158,6 +158,13 @@ compile_target() {
 }
 
 compile_target AstraDesktop 5 "$exe" "${sources[@]}" "${playback[@]}"
+if [[ "$r2" == yes ]]; then
+    grant="$app/Contents/Helpers/astra-grant"
+    mkdir -p "$app/Contents/Helpers"
+    compile_target AstraGrant 5 "$grant" mac/App/{R2Account,R2Grant}.swift mac/Agent/Grant.swift
+    codesign --force --sign - --options runtime --timestamp=none --identifier "$bundle.grant" "$grant"
+    codesign --verify --strict --all-architectures "$grant"
+fi
 if [[ "$finder" == yes ]]; then
     bash mac/Drive/package.sh "$resources/Drive"
     helper="$app/Contents/Helpers/astra-finder"
