@@ -62,6 +62,9 @@ class Edit:
     # Missing fields identify legacy full pages, upgraded on first mutation.
     sparse: bool = False
     truncate_version: int = 0
+    # Generation of the last explicit timestamp. Data writes restore the
+    # default storage time, while a later chmod keeps the original request.
+    mtime_version: int = 0
 
 
 @dataclass(frozen=True)
@@ -483,7 +486,7 @@ class Journal:
         """Replace exactly the dirty bytes. Never read the immutable file to write it."""
         edit = self._upgrade(edit, edit.size)
         end = offset + len(data)
-        edit = replace(edit, size=max(edit.size, end), version=edit.version + 1)
+        edit = replace(edit, size=max(edit.size, end), version=edit.version + 1, mtime_version=0)
         self.save(edit)
         # Only the two edge rows may have surviving bytes. Pack small runs
         # in either direction, keeping generations separate across a live

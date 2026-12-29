@@ -1,0 +1,64 @@
+namespace drift
+
+test "timestamp changes metadata without touching file packs or parent times" {
+    provide {std.sys.Host, std.os.Libc} {
+        let t = std.r#test.TempDir.with_prefix("drift-time")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.join("objects")?
+        let source = t.join("source")?
+        std.sys.Fs.create_dir_mode(source, 448)?
+        std.sys.Fs.create_dir_mode(at_path(source, "dir"), 448)?
+        std.sys.Fs.write_atomic(at_path(source, "dir/a"), "bytes")?
+        std.sys.Fs.symlink("dir/a", at_path(source, "link"))?
+        let client = store.connect(root)?
+        let s = Session { root, cache:"", client }
+        defer close_session(move s)
+        let base = s.push_tree("main", "", source, "initial")?
+        let old = s.commit(base)?
+        let before = s.tree(old)?
+        let puts = s.puts
+        let manifest = t.join("apply.json")?
+        std.sys.Fs.write_atomic(manifest, r#"{"v":1,"ops":[{"op":"timestamp","path":"dir","mtime":-42},{"op":"timestamp","path":"dir/a","mtime":1700000000123456789}]}"#)?
+        let changed = s.apply("main", base, manifest, "timestamp")?
+        assert s.puts == puts + 3
+        let tip = s.commit(changed)?
+        let after = s.tree(tip)?
+        assert after[0].mtime == before[0].mtime
+        assert after[1].mtime == -42
+        assert after[1].mode == before[1].mode
+        assert after[2].mtime == 1700000000123456789
+        assert after[2].mode == before[2].mode
+        assert after[2].chunks[0].pack == before[2].chunks[0].pack
+        assert after[2].chunks[0].id == before[2].chunks[0].id
+        let conflict = false
+        try {
+            let _ = s.apply("main", base, manifest, "stale")?
+        } catch {
+            store.Problem { reason: "conflict" } => { conflict = true },
+            _ => ?
+        }
+        assert conflict
+        assert s.head("main")? == changed
+
+        std.sys.Fs.write_atomic(manifest, r#"{"v":1,"ops":[{"op":"timestamp","path":"dir/a","mtime":1},{"op":"timestamp","path":"link","mtime":2}]}"#)?
+        let rejected = false
+        try {
+            let _ = s.apply("main", changed, manifest, "link")?
+        } catch {
+            format.Invalid { .. } => { rejected = true },
+            _ => ?
+        }
+        assert rejected
+        assert s.head("main")? == changed
+        assert s.puts == puts + 3
+
+        std.sys.Fs.write_atomic(t.join("input")?, "new bytes")?
+        std.sys.Fs.write_atomic(manifest, r#"{"v":1,"ops":[{"op":"put","path":"b","source":"input"},{"op":"timestamp","path":"b","mtime":0},{"op":"rename","path":"b","to":"c"}]}"#)?
+        let final_id = s.apply("main", changed, manifest, "ordered")?
+        let last = s.commit(final_id)?
+        let rows = s.tree(last)?
+        assert rows[1].path == "c"
+        assert rows[1].mtime == 0
+        assert rows[1].size == 9
+    }
+}

@@ -172,6 +172,7 @@ class NamespaceEdit:
                 "mkdir",
                 "symlink",
                 "chmod",
+                "timestamp",
                 "rename",
                 "delete",
             ):
@@ -184,6 +185,10 @@ class NamespaceEdit:
             if op["op"] == "rename":
                 keys.add("to")
                 file_path(op.get("to"))
+            if op["op"] == "timestamp":
+                keys.add("mtime")
+                if type(op.get("mtime")) is not int or not -(1 << 63) <= op["mtime"] < 1 << 63:
+                    raise Error(400, "expected signed 64-bit mtime in nanoseconds")
             if op["op"] == "chmod" or (op["op"] == "mkdir" and "mode" in op):
                 keys.add("mode")
                 if type(op.get("mode")) is not int or not 0 <= op["mode"] <= 0o777:
@@ -225,6 +230,11 @@ class NamespaceEdit:
                 if row["kind"] == "link":
                     raise Error(409, "cannot change link permissions")
                 entries[path] = dict(row, mode=op["mode"])
+                continue
+            if action == "timestamp":
+                if row["kind"] == "link":
+                    raise Error(409, "cannot change link timestamps")
+                entries[path] = dict(row, mtime=op["mtime"])
                 continue
             touch_parent(path)
             prefix = path + "/"

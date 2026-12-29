@@ -5,6 +5,7 @@ namespace drift
 priv struct Staged {
     row: format.Entry
     source: str = ""
+    explicit_mtime: bool = false
 }
 
 priv struct Edits {
@@ -52,11 +53,15 @@ priv fn Edits.rename(mut edits: Edits, path: str, to: str, move node: Staged) fa
 priv fn Edits.change(mut edits: Edits, edit: format.Change) fails { format.Invalid } {
     let path = edit.path
     let exists = edits.nodes.contains(path)
-    if edit.op == "chmod" || edit.op == "rename" || edit.op == "delete" {
+    if edit.op == "chmod" || edit.op == "timestamp" || edit.op == "rename" || edit.op == "delete" {
         let .Some(node) = edits.nodes.remove(path) else { fail bad("missing path") }
-        if edit.op == "chmod" {
-            if node.row.kind == "link" { fail bad("cannot chmod a link") }
+        if edit.op == "chmod" || edit.op == "timestamp" {
+            if node.row.kind == "link" { fail bad("cannot change link metadata") }
             node.row.mode = edit.mode ?? node.row.mode
+            if edit.mtime is .Some(ns) {
+                node.row.mtime = ns
+                node.explicit_mtime = true
+            }
             edits.nodes.insert(path.clone(), move node)
             return
         }
@@ -157,7 +162,8 @@ pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, mess
         if !node.source.is_empty() {
             let .Some(info) = sources.lookup(node.source) else { fail bad("missing staged source") }
             node.row.size = info.len
-            node.row.mtime = info.modified.ns
+            // A later timestamp operation wins over a staged source's time.
+            if !node.explicit_mtime { node.row.mtime = info.modified.ns }
             // Reuse one read even if several paths take the same input.
             if captured.lookup(node.source) is .Some(i) {
                 node.row.chunks = rows[i].chunks.clone()

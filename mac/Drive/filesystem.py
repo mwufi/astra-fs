@@ -69,6 +69,15 @@ def validate_link(path, target, scope=None):
             depth = 0
 
 
+def metadata_ops(path, old_mode, mode, mtime):
+    ops = []
+    if old_mode != mode:
+        ops.append({"op": "chmod", "path": path, "mode": mode})
+    if mtime is not None:
+        ops.append({"op": "timestamp", "path": path, "mtime": mtime})
+    return ops
+
+
 def changed_part(offset, data, previous):
     """Trim unchanged page edges without another remote read or a byte-by-byte scan."""
     if previous is None or not data:
@@ -263,7 +272,13 @@ class FileSystem:
                     accepted.add(edit.key)
                 mode_pending = (edit.key in accepted and row["mode"] != edit.mode
                                 and active["mode"] == row["mode"])
-                self._settle(current, edit, pin, row, mode_pending)
+                time_pending = (edit.key in accepted and edit.mtime_version != 0 and row["mtime"] != edit.mtime
+                                and active["mtime"] == row["mtime"])
+                if edit.key in accepted and 0 < current.mtime_version <= edit.version and not time_pending:
+                    # The old request was applied or superseded by a peer.
+                    # A later chmod alone must not replay it over a newer time.
+                    current = replace(current, mtime=active["mtime"], mtime_version=0)
+                self._settle(current, edit, pin, row, mode_pending, time_pending)
             edits = self.journal.edits()
             used = {name_key(p) for p in entries} | {name_key(e.path) for e in edits}
             self.journal.clear_renames(tree["commit"])
@@ -359,6 +374,17 @@ class FileSystem:
         for ino, node in nodes.items():
             if node.kind == "dir":
                 old = self.nodes.get(ino)
+                # Accept the pinned time on open and on a remote change,
+                # including backdating. Local child changes still need a
+                # fresh directory cookie when the pinned time is unchanged.
+                if node.path:
+                    if not old or self.entries[old.path]["mtime"] != node.mtime:
+                        continue
+                    if children[ino].keys() == self.children.get(ino, {}).keys():
+                        # A peer's data write replaces a child's handle without
+                        # adding or removing a directory entry.
+                        node.mtime = old.mtime
+                        continue
                 if node.path in changed_dirs or children[ino] != self.children.get(ino, {}):
                     node.mtime = now
                 elif old:
@@ -530,6 +556,11 @@ class FileSystem:
             fail(errno.EPERM)
         if node.kind == "link":
             fail(errno.ENOTSUP)
+        if mtime is not None:
+            if type(mtime) is not int:
+                fail(errno.EINVAL)
+            if not -(1 << 63) <= mtime < 1 << 63:
+                fail(errno.EOVERFLOW)
         if size is not None:
             if node.kind == "dir":
                 fail(errno.EISDIR)
@@ -550,18 +581,20 @@ class FileSystem:
         elif node.edit or size is not None and size != node.size:
             edit = self._edit(node)
             with self.journal.db:
+                requested = edit.version + 1 if mtime is not None else 0
+                if mtime is None and edit.mtime_version and (size is None or size == edit.size):
+                    stamp, requested = edit.mtime, edit.mtime_version
                 if size is not None:
                     edit = self.journal.resize(edit, size)
-                edit = replace(edit, mode=mode, mtime=stamp, version=edit.version + 1,
-                               mode_changed=edit.mode_changed or mode != edit.mode)
+                edit = replace(edit, mode=mode, mtime=stamp, mtime_version=requested,
+                               version=edit.version + 1, mode_changed=edit.mode_changed or mode != edit.mode)
                 self.journal.save(edit)
             self._mark(node, edit)
-        elif mode != node.mode:
-            self._load(self._apply([{"op": "chmod", "path": node.path, "mode": mode}]))
-        elif mtime is not None:
-            # The gateway assigns publication times. Preserve local editor hints
-            # until the next branch refresh without reading any content.
-            node.mtime = stamp
+        elif mode != node.mode or mtime is not None:
+            self._load(self._apply(metadata_ops(node.path, node.mode, mode, mtime)))
+            if mtime is not None and node.kind == "dir":
+                # A request may restore the same stored time over a local cookie.
+                self._node(ino).mtime = self.entries[node.path]["mtime"]
 
     def _check_move_or_remove(self, path):
         pending = {n.edit.key for n in self.nodes.values()
@@ -737,7 +770,7 @@ class FileSystem:
         same_source = self._same_source(edit)
         if (same_source and edit.original == edit.keep == edit.size
                 and not frozen.has_data()):
-            # Recovery may leave just the requested permission change pending.
+            # Recovery may leave just the requested metadata pending.
             result = base
         else:
             attempt = self._patch(frozen, base, message) if same_source else None
@@ -752,14 +785,19 @@ class FileSystem:
         tree = self.remote.tree(result)
         current = next(row for row in tree["entries"] if row["path"] == edit.path)
         if result == base and current.get("content_id") != edit.expected:
-            raise astra.Conflict("Permission target changed")
-        if current["mode"] != edit.mode:
-            change = {"branch": self.ref, "base": result, "message": "Save file permissions",
-                          "ops": [{"op": "chmod", "path": edit.path, "mode": edit.mode}]}
-            # The recorded content receipt lets refresh retry only the
-            # permission update after a concurrent commit or a lost reply.
+            raise astra.Conflict("Metadata target changed")
+        stamp = edit.mtime if edit.mtime_version and current["mtime"] != edit.mtime else None
+        ops = metadata_ops(edit.path, current["mode"], edit.mode, stamp)
+        if ops:
+            message = "Save file permissions" if stamp is None else "Save file metadata"
+            change = {"branch": self.ref, "base": result, "message": message, "ops": ops}
+            # Keep the content receipt until both metadata fields are acknowledged.
             ack = self.remote.json("apply", change, repeat=False)
             tree = self.remote.tree(astra.commit(ack["commit"]))
+            saved = next(row for row in tree["entries"] if row["path"] == edit.path)
+            astra.require(saved.get("content_id") == current["content_id"] and saved["mode"] == edit.mode
+                          and (not edit.mtime_version or saved["mtime"] == edit.mtime),
+                          "Inconsistent metadata acknowledgement")
         return tree
 
     def _upload_payload(self, attempt):
@@ -916,15 +954,15 @@ class FileSystem:
         # restoring the same name and bytes. Never write through that handle.
         return None, {p for _, source, dest, _ in attempts.values() for p in (source, dest)}
 
-    def _settle(self, current, edit, pin, row, mode_pending=False):
+    def _settle(self, current, edit, pin, row, mode_pending, time_pending):
         content = astra.commit(row["content_id"])
         self.journal.clear_attempt(edit.key)
-        if current.version == edit.version and not mode_pending:
+        if current.version == edit.version and not (mode_pending or time_pending):
             self.journal.forget(edit)
         else:
-            # A later write or a still-pending chmod survives this ACK.
+            # Retry only fields still pending against this exact content.
             updated = replace(current, expected=content, original=edit.size,
-                              mode_changed=current.mode_changed or mode_pending,
+                              mode_changed=mode_pending or (current.version != edit.version and current.mode_changed),
                               keep=min(current.keep, edit.size),
                               pin=pin, source=edit.path, source_content=content)
             self.journal.rebase(current, edit, updated)
