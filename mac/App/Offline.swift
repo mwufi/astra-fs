@@ -105,7 +105,8 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
         case .blocked: return "Check your access, disk space and folder contents. Links and conflicting names can stop sync."
         case .retrying:
             if let count = busyCount {
-                return "Open files waiting for an update · \(count). Close them in your editor. Astra FS will retry automatically."
+                let pending = count == 1 ? "One update is waiting" : "\(count) updates are waiting"
+                return "\(pending). Close the open files in your editor. Astra FS will retry automatically."
             }
             return "Changes stay on this Mac while Astra FS retries."
         case .starting: return "Checking for changes on both sides."
