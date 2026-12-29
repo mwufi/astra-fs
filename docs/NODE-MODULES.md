@@ -1,5 +1,7 @@
 # Copy a directory into Astra
 
+Before copying, review the [folder fidelity checks](FOLDER-FIDELITY.md). In particular, package managers can hard-link files into a shared system cache outside the selected directory. Use a self-contained source in that case. Confirm the restore in a fresh directory and keep your original until it passes.
+
 For the Mac workflow, see [private R2 setup, copying and recovery](PRIVATE-R2.md#move-a-folder-in-stages).
 
 Use the folder importer for an existing, quiet directory such as `node_modules`. It packs small files together, preserves real relative links and executable bits, and publishes the entire folder as one commit. Existing files and previous revisions stay in the workspace. The importer leaves the source in place.

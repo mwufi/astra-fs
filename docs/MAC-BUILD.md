@@ -31,6 +31,8 @@ Drag **Astra FS** onto **Applications** in the mounted image or copy it to `~/Ap
 2. Choose **Finder drive… → Open in Finder**. Confirm ordinary file names, edits and remote updates on a writable test branch. See [Finder behavior and limits](FINDER.md).
 3. Follow the [Mac walkthrough](MAC.md) to connect an agent or browse a remote workspace. The [local workspace](../mac/Local/README.md) uses disk space under `~/Library/Application Support/Astra FS/Local`, including retained versions. Its loopback gateway runs only while connected.
 
+For an invited account build, set `ASTRA_SERVICE_ORIGIN` to the exact HTTPS Workers origin before building. See the [operator guide](../service/README.md) for local tests and the opt-in deployment check. The app bundle contains only the origin. Leave this variable unset to build without hosted sign-in.
+
 ## Build options
 
 | Build option | Result |

@@ -21,6 +21,10 @@ open "$out/Astra-FS-0.7.0-arm64.dmg"
 
 [On My Mac](../mac/Local/README.md) stores versions under `~/Library/Application Support/Astra FS/Local` on this Mac. The optional helper needs Python 3.10+ with SQLite from Homebrew or python.org. Remote access needs only the app and a reachable gateway. A Mac with no local Python can browse a remote workspace, preview and transfer files.
 
+## Sign in to Astra
+
+If the build includes an [invite-only sign-in service](../service/README.md), choose **Sign in with a passkey**. Compare the displayed code on the Mac and in the browser before approving. If a drive is already open, use **Workspace details → Sign in to Astra…**. The drive stays open. Your account session and your workspace permissions are independent. You can still open a saved R2 workspace on this Mac.
+
 ## Connect to remote storage
 
 Choose **Cloudflare R2** for a [direct connection to a private bucket](PRIVATE-R2.md). Open a saved workspace, then choose **Finder Drive… → Open in Finder**. Use **Copy Folder to Workspace…** to review a quiet local directory and verify its published contents. Open **Workspace details** to inspect R2 traffic or give a trusted agent short-lived access.

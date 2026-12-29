@@ -4,6 +4,8 @@ The Mac and an authorized Linux worker can reach the same private Cloudflare R2 
 
 ![Astra reads one frame from a large R2 object](benchmarks/r2-mac-paired.svg)
 
+[Astra sign-in](../service/README.md) is optional. Its Worker has no R2 binding. On this Mac the saved R2 profile authorizes storage separately.
+
 ## Set up the drive
 
 1. On Apple Silicon with macOS 15 or newer, [build and install](MAC-BUILD.md) with `--with-r2 --with-blood --with-finder`. Install Python 3.10+ with SQLite at a supported system location. Open **Astra FS → Cloudflare R2**.
@@ -24,6 +26,8 @@ Start with a quiet, backed-up folder. Stop package installs and build tools. Rev
 4. Keep an independent backup. The original remains where it was. Space becomes available only when you decide to retire a local copy. Deleting an item **in the mounted disk** publishes a deletion to the branch. Old versions can still retain storage.
 
 For a package tree, relative `.bin` links and executable modes survive. The private mount has `noexec` enabled. Read-only module resolution works for ordinary JavaScript and JSON with suitable permissions. Restore locally before running installs, scripts or native builds. External links, live caches and databases need special care. Import does not redirect an application's original paths. Read [what is preserved and what is excluded](NODE-MODULES.md#what-survives) before depending on a restore.
+
+A [Mac restore test](benchmarks/r2-mac-folder.json) checked a generated 10,005-file dependency tree and a relative executable link in a private test prefix. An archive cannot reproduce all macOS metadata. Read the [folder fidelity limits](FOLDER-FIDELITY.md) before importing. Keep active build directories local.
 
 ## Give a trusted worker one command
 
