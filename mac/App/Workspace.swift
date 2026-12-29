@@ -646,11 +646,9 @@ final class Workspace: ObservableObject {
                             self.folderWatch = WorkingFolderWatch(directory: state.directory, helper: helper)
                         }
                     }
-                    // An open file can defer one local update despite a successful
-                    // branch check. Ordinary network retries carry no new snapshot.
-                    if state.phase == .ready || state.busyCount != nil {
-                        self.refreshFromSync(ref: selection.branch, commit: state.commit, viaDrive: false)
-                    }
+                    // A later file can fail after earlier edits in the same pass
+                    // committed. The helper reports the acknowledged revision.
+                    self.refreshFromSync(ref: selection.branch, commit: state.commit, viaDrive: false)
                 }
                 guard let self, self.copier === helper, !Task.isCancelled else { return }
                 if self.offline?.status.phase == .stopping {

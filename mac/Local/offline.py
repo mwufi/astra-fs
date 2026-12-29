@@ -198,7 +198,10 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             except (astra.Conflict, astra.Interrupted):
                 probes = 0
                 failures = min(failures + 1, 4)
-                send(phase="retrying")
+                # Earlier files in this pass may already have committed.
+                # Sync.pin only comes from a verified tree or an acknowledged
+                # branch update, so the browser can follow that revision.
+                send(phase="retrying", commit=getattr(worker, "pin", None) or state["commit"])
             except Paused as exc:
                 if str(exc) == "stopping":
                     return

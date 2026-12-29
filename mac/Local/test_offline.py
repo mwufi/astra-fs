@@ -1,6 +1,7 @@
 """Exercise the packaged working copy without Finder, real user files or mounts."""
 
 import contextlib
+import io
 import json
 import os
 import platform
@@ -11,12 +12,14 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import test_astra_sync as peer
+from bridges.cloud.staging import BLOCK, Staging
 
 
 def receive(process, timeout=20):
@@ -111,6 +114,46 @@ class Offline(unittest.TestCase):
             done = self.wait(proc)
             self.assertNotIn("busyCount", done)
             self.assertEqual(name.read_bytes(), b"replacement")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac working folder")
+    def test_partial_commit_revision_is_reported_while_render_retries(self):
+        with self.helper() as proc:
+            first = self.wait(proc)
+        base = first["commit"]
+        size = 33 << 20
+        render = self.folder / "a-render.mov"
+        note = self.folder / "note.txt"
+        staged = self.folder / ".save"
+        staged.write_bytes(b"small edit")
+        staged.replace(note)
+        previous = Staging.append
+        changed = False
+
+        with render.open("xb", buffering=0) as writer:
+            writer.seek(size - 4)
+            writer.write(b"tail")
+            os.fsync(writer.fileno())
+
+            def change_after_first_block(store, actor, key, offset, payload, digest):
+                nonlocal changed
+                reply = previous(store, actor, key, offset, payload, digest)
+                if not changed and len(payload) == BLOCK:
+                    changed = True
+                    os.pwrite(writer.fileno(), b"x", size - 1)
+                    os.fsync(writer.fileno())
+                return reply
+
+            with patch.object(Staging, "append", change_after_first_block), self.helper(
+                commit=base
+            ) as proc:
+                retry = self.wait(proc, "retrying")
+                self.assertTrue(changed)
+                self.assertNotEqual(retry["commit"], base)
+                self.assertEqual(retry["commit"], self.api.head("shots"))
+                result = io.BytesIO()
+                self.api.read(retry["commit"], "work/note.txt", result, len(b"small edit"))
+                self.assertEqual(result.getvalue(), b"small edit")
+                self.assertNotIn("work/a-render.mov", self.lab.paths())
 
     def test_local_edits_survive_relaunch_and_conflicts(self):
         with self.helper() as proc:
