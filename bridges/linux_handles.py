@@ -8,17 +8,19 @@ import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from itertools import groupby
 
-from astra_live import MAX_IO
+from astra_live import MAX_IO, Batch
 from filesystem import fail
-from journal import PAGE, Edit
+from journal import PAGE, Edit, _pieces
 
 
 @dataclass
 class Detached:
     edit: Edit
-    # Logical page number -> (offset in the anonymous file, valid bytes).
-    pages: dict[int, tuple[int, int]] = field(default_factory=dict)
+    # Each slot packs only dirty bytes. Gaps between its absolute file ranges
+    # still refer to the immutable pin or a zero-filled extension.
+    pages: dict[int, tuple[int, list[tuple[int, int]]]] = field(default_factory=dict)
 
 
 class Unlinked:
@@ -50,7 +52,15 @@ class Unlinked:
             stream, self.scratch = self.scratch, None
             stream.close()
 
-    def _store(self, body):
+    def _store(self, runs):
+        spans = []
+        body = bytearray()
+        for start, data in runs:
+            if spans and start == spans[-1][1]:
+                spans[-1] = spans[-1][0], start + len(data)
+            else:
+                spans.append((start, start + len(data)))
+            body.extend(data)
         if len(body) > PAGE:
             fail(errno.EIO)
         if self.free:
@@ -68,7 +78,7 @@ class Unlinked:
         except BaseException:
             self.free.append(pos)
             raise
-        return pos, len(body)
+        return pos, spans
 
     def _discard(self, pages):
         self.free.extend(pos for pos, _ in pages.values())
@@ -79,16 +89,15 @@ class Unlinked:
     def retain(self, ino):
         # The namespace operation can forget the edit in its transaction.
         # Prepare a complete snapshot first, without fetching any remote data.
-        self.fs.drain(ino)
+        self.fs.drain()
         node = self.fs.nodes[ino]
         item = Detached(self.fs._edit(node))
         try:
             if node.edit:
-                rows = self.fs.journal.db.execute(
-                    "SELECT page,body FROM pieces WHERE file=?", (node.edit.key,)
-                )
-                for index, body in rows:
-                    item.pages[index] = self._store(body)
+                # Both legacy pages and sparse SQL extents are page-contained.
+                rows = _pieces(self.fs.journal.db, node.edit, 0, node.edit.size)
+                for index, runs in groupby(rows, lambda row: row[0] // PAGE):
+                    item.pages[index] = self._store(runs)
             yield
         except BaseException:
             self._discard(item.pages)
@@ -102,6 +111,20 @@ class Unlinked:
         edit = self.files[ino].edit
         return dict(kind="file", size=edit.size, mtime=edit.mtime, mode=edit.mode & 0o777)
 
+    def _dirty(self, item, offset, end):
+        for index in range(offset // PAGE, (end - 1) // PAGE + 1):
+            if index not in item.pages:
+                continue
+            pos, spans = item.pages[index]
+            for first, stop in spans:
+                a, b = max(first, offset), min(stop, end)
+                if a < b:
+                    data = os.pread(self.scratch.fileno(), b - a, pos + a - first)
+                    if len(data) != b - a:
+                        fail(errno.EIO)
+                    yield a, data
+                pos += stop - first
+
     def read(self, ino, offset, count):
         if offset < 0 or not 0 <= count <= MAX_IO:
             fail(errno.EINVAL)
@@ -111,26 +134,20 @@ class Unlinked:
         if offset >= end:
             return b""
         out = bytearray(end - offset)
+
+        def original(first, stop):
+            stop = min(stop, edit.keep)
+            if first < stop:
+                out[first - offset:stop - offset] = self.fs.pages.part(
+                    edit.pin, edit.source, edit.original, first, stop
+                )
+
         cursor = offset
-        while cursor < end:
-            index, within = divmod(cursor, PAGE)
-            stop = min(end, cursor + PAGE - within)
-            if index in item.pages:
-                pos, length = item.pages[index]
-                size = max(0, min(length - within, stop - cursor))
-                data = os.pread(self.scratch.fileno(), size, pos + within)
-                if len(data) != size:
-                    fail(errno.EIO)
-            elif cursor < edit.keep:
-                # Keep adjacent misses in a single bounded gateway request.
-                while stop < end and stop // PAGE not in item.pages:
-                    stop = min(end, stop + PAGE)
-                data = self.fs.pages.part(edit.pin, edit.source, edit.original,
-                                          cursor, min(stop, edit.keep))
-            else:
-                data = b""
-            out[cursor - offset:cursor - offset + len(data)] = data
-            cursor = stop
+        for start, data in self._dirty(item, offset, end):
+            original(cursor, start)
+            cursor = start + len(data)
+            out[start - offset:cursor - offset] = data
+        original(cursor, end)
         return bytes(out)
 
     def write(self, ino, offset, data, *, sync=False):
@@ -142,18 +159,19 @@ class Unlinked:
         if end > self.fs.limit:
             fail(errno.EFBIG)
         item = self.files[ino]
-        # Never overwrite the current slots in place. A short disk write or
-        # failed fetch of a later page must leave the old view fully readable.
+        # Use the live combiner to overlay writes on private ranges only.
+        # Never fetch clean bytes or modify the old slots before success.
         staged = {}
         try:
             for index in range(offset // PAGE, (end - 1) // PAGE + 1):
                 start = index * PAGE
                 a, b = max(start, offset), min(start + PAGE, end)
-                partial = a != start or b < min(start + PAGE, item.edit.size)
-                old = self.read(ino, start, PAGE) if partial else b""
-                body = (old[:a - start].ljust(a - start, b"\0")
-                        + data[a - offset:b - offset] + old[b - start:])
-                staged[index] = self._store(body)
+                batch = Batch(ino, item.edit, item.edit.size, item.edit.mtime)
+                if a != start or b != start + PAGE:
+                    for pos, old in self._dirty(item, start, start + PAGE):
+                        batch.append(pos, old)
+                batch.append(a, data[a - offset:b - offset])
+                staged[index] = self._store(batch.runs(start, start + PAGE))
             if sync:
                 os.fsync(self.scratch.fileno())
         except BaseException:
@@ -169,13 +187,19 @@ class Unlinked:
         item = self.files[ino]
         edit = item.edit
         if size is not None:
-            if not 0 <= size <= self.fs.limit:
+            if size < 0:
+                fail(errno.EINVAL)
+            if size > self.fs.limit:
                 fail(errno.EFBIG)
             index, tail = divmod(size, PAGE)
             removed = {i: item.pages.pop(i) for i in list(item.pages) if i * PAGE >= size}
             if tail and index in item.pages:
-                pos, length = item.pages[index]
-                item.pages[index] = pos, min(length, tail)
+                pos, spans = item.pages[index]
+                kept = [(a, min(b, size)) for a, b in spans if a < size]
+                if kept:
+                    item.pages[index] = pos, kept
+                else:
+                    removed[index] = item.pages.pop(index)
             self._discard(removed)
             edit = replace(edit, size=size, keep=min(size, edit.keep))
         item.edit = replace(edit, mode=mode & 0o777 if mode is not None else edit.mode,

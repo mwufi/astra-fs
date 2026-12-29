@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -116,7 +117,7 @@ class Handles(unittest.TestCase):
         self.assertIsNone(ops.unlinked.scratch)
         self.assertEqual(ops.read(None, 2, PAGE - 1, h), b"ab")
         ops.unlink("/large")
-        with patch("linux_handles.os.pwrite", side_effect=[PAGE, 0]):
+        with patch("linux_handles.os.pwrite", side_effect=[1, 0]):
             with self.assertRaises(OSError) as short:
                 ops.write(None, b"cd", PAGE - 1, h)
         self.assertEqual(short.exception.errno, errno.EIO)
@@ -146,6 +147,20 @@ class Handles(unittest.TestCase):
         self.assertIsNone(ops.unlinked.scratch)
         self.assertEqual(ops.read(None, 10, 0, third), b"c")
 
+    def test_legacy_page_retained_without_sparse_conversion(self):
+        ops = self.ops
+        h = ops.create("/old", 0o600)
+        node = ops.fs.nodes[ops.handles[h].ino]
+        legacy = replace(node.edit, size=6, sparse=False)
+        with ops.fs.journal.db:
+            ops.fs.journal.save(legacy)
+            ops.fs.journal.db.execute("INSERT INTO pieces VALUES (?,?,?)", (legacy.key, 0, b"legacy"))
+        ops.fs._mark(node, legacy)
+        ops.unlink("/old")
+        self.assertEqual(ops.read(None, 10, 0, h), b"legacy")
+        ops.write(None, b"e!", 4, h)
+        self.assertEqual(ops.read(None, 10, 0, h), b"legae!")
+
 
 class Published(unittest.TestCase):
     def setUp(self):
@@ -154,7 +169,7 @@ class Published(unittest.TestCase):
         self.mount.setUp()
         self.peer = self.mount.lab
 
-    def test_large_replaced_file_keeps_pinned_bytes_and_private_dirty_page(self):
+    def test_large_replaced_file_keeps_pinned_bytes_and_private_extents(self):
         size = (9 << 20) + 4
         self.peer.seed(b"." * (size - 4) + b"tail")
         ops = self.mount.connect()
@@ -166,7 +181,7 @@ class Published(unittest.TestCase):
         before = self.peer.meter()["file_bytes"]
         ops.rename("/work/tmp", "/work/note.txt")
         self.assertEqual(self.peer.meter()["file_bytes"], before)
-        self.assertEqual(os.fstat(ops.unlinked.scratch.fileno()).st_size, PAGE)
+        self.assertEqual(os.fstat(ops.unlinked.scratch.fileno()).st_size, 4)
         self.assertTrue(ops.fs.synchronize(force=True))
         ops.fs.pages.cache.clear()
         self.assertEqual(ops.read(None, 4, 0, old), b"mine")
@@ -191,6 +206,30 @@ class Published(unittest.TestCase):
         ops.truncate(None, 8, h)
         self.assertEqual(ops.read(None, 16, 0, h), b"or" + bytes(6))
         self.assertEqual(self.peer.paths(), {"work"})
+
+    def test_offline_retained_ranges_preserve_pinned_gaps_and_unflushed_tail(self):
+        self.peer.seed(b"abcdefghijklmnop")
+        ops = self.mount.connect()
+        self.addCleanup(ops.close)
+        h = ops.open("/work/note.txt", os.O_RDWR)
+        ops.write(None, b"XY", 1, h)
+        ops.fsync(None, 0, h)
+        ops.write(None, b"123", 7, h)
+        ops.write(None, b"!", 8, h)
+        with patch.object(ops.fs.api, "read", side_effect=local.live.astra.Interrupted("offline")) as read:
+            ops.unlink("/work/note.txt")
+            self.assertEqual(ops.read(None, 3, 7, h), b"1!3")
+            ops.write(None, b"+", 2, h)
+            ops.write(None, b"Z", 12, h)
+            ops.fsync(None, 0, h)
+            self.assertEqual(ops.read(None, 2, 1, h), b"X+")
+            self.assertFalse(read.called)
+            self.mount.denied(errno.ENETDOWN, ops.read, None, 3, 1, h)
+        self.assertEqual(ops.read(None, 99, 0, h), b"aX+defg1!3klZnop")
+        ops.truncate(None, 9, h)
+        ops.truncate(None, 16, h)
+        self.assertEqual(ops.read(None, 99, 0, h), b"aX+defg1!" + bytes(7))
+        self.assertEqual(ops.fs.status()["pending"], 0)
 
     @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
     def test_kernel_unlink_and_replace(self):
