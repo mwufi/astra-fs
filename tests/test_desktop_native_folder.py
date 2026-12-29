@@ -144,6 +144,26 @@ class DesktopNative(unittest.TestCase):
         self.assertNotIn("private-diagnostic", str(caught.exception))
         self.assertEqual(self.repo.head("main")[0], self.base)
 
+    def test_mismatched_helper_cannot_publish_a_different_child_of_the_same_base(self):
+        request = self.request()
+        self.repo.fork(self.base, "other")
+        self.tool.write_bytes(b"changed")
+        changed = folder.run(self.repo, dict(self.request(), branch="other"))["commit"]
+        self.tool.write_bytes(b"command")
+        self.repo.fork(self.base, "replaced")
+        replacement = self.root / "replacement"
+        shutil.copytree(self.source, replacement / DEST, symlinks=True)
+        # Even a matching subtree must not remove existing workspace entries.
+        replaced = self.repo.push("replaced", replacement, base=self.base).id
+        for candidate in (changed, replaced):
+            self.assertEqual(self.repo.snapshot(candidate).commit["parents"], [self.base])
+            with (
+                patch.object(folder, "_native_command", return_value=(candidate + "\n").encode()),
+                self.assertRaises(folder.FolderError),
+            ):
+                folder.run(self.repo, request, native=BIN)
+            self.assertEqual(self.repo.head("main")[0], self.base)
+
     def test_cancel_while_waiting_for_local_publication_lock(self):
         request = self.request()
         stopped = threading.Event()
@@ -237,6 +257,18 @@ class DesktopNative(unittest.TestCase):
             self.assertEqual(self.repo.head("main")[0], self.base)
             client.meta.events.unregister(event, change_at_ref)
             self.tool.write_bytes(b"command")
+            self.repo.fork(self.base, "parallel")
+            unrelated = self.repo.push("parallel", self.seed, base=self.base).id
+
+            def substitute_at_ref(params, **_):
+                if params["Key"] == "private/refs/main":
+                    params["Body"] = unrelated.encode("ascii")
+
+            client.meta.events.register_first(event, substitute_at_ref)
+            with r2_native.transport(store), self.assertRaises(folder.FolderError):
+                folder.run(self.repo, request, native=BIN)
+            self.assertEqual(self.repo.head("main")[0], self.base)
+            client.meta.events.unregister(event, substitute_at_ref)
             with r2_native.transport(store):
                 self.roundtrip()
 

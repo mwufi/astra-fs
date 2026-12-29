@@ -446,6 +446,39 @@ def _stage_local():
     s3_bridge.serve_existing(store, sys.stdin.buffer, sys.stdout.buffer)
 
 
+def _check_candidate(previous, commit, path, manifest):
+    """Bind the actual proposed tree to the plan, even with a mismatched helper."""
+    proposed = previous.repo.snapshot(astra.commit(commit))
+    if proposed.commit["parents"] != [previous.id]:
+        raise FolderError(_FAILED)
+
+    # The prior snapshot was validated by _reserve. Equal page identities and
+    # bounds require no reads. Check every row from affected pages, never packs.
+    def pages(snapshot):
+        return list(zip(snapshot.starts, snapshot.ids, snapshot.starts[1:] + [None]))
+
+    old, new = pages(previous), pages(proposed)
+    unchanged = set(old).intersection(new)
+    added = {}
+    for i, page in enumerate(new):
+        if page not in unchanged:
+            added.update(proposed._page(i))
+    for i, page in enumerate(old):
+        if page not in unchanged:
+            for name, row in previous._page(i).items():
+                if added.pop(name, None) != row:
+                    raise FolderError(_FAILED)
+    parent = path.rpartition("/")[0]
+    while parent not in previous.entries:
+        row = added.pop(parent, {})
+        if row.get("kind") != "dir" or row.get("mode") != 0o755:
+            raise FolderError(_FAILED)
+        parent = parent.rpartition("/")[0]
+    rows = _project(added, path)
+    if len(rows) != len(added) or _summary(path, rows)["manifest"] != manifest:
+        raise FolderError(_FAILED)
+
+
 def _publish_local(store, branch, tag, commit, ready):
     class Publisher(LocalStore):
         def read_ref(self, key):
@@ -474,7 +507,7 @@ def _guard_r2(store, branch, tag, cancelled, complete, ready):
             elif key.startswith(store.prefix + "/refs/"):
                 if key != store.prefix + "/refs/" + branch or params.get("IfMatch") != tag:
                     raise Conflict("branch changed")
-                ready()
+                ready(params["Body"].decode("ascii"))
         except (FolderError, Conflict) as exc:
             # The relay deliberately reduces exceptions to status bytes. Keep
             # only our fixed, safe errors for the thread reporting to the app.
@@ -510,6 +543,7 @@ def _native_import(binary, store, local, path, branch, previous, tag, expected, 
     result = dict(action="import", path=path, manifest=expected, **_totals(reviewed[0]))
     report = _Progress(progress, "upload")
     finished = False
+    approved = None
 
     def complete():
         nonlocal finished
@@ -518,10 +552,14 @@ def _native_import(binary, store, local, path, branch, previous, tag, expected, 
             finished = True
         _check_cancelled(cancelled)
 
-    def ready():
+    def ready(commit=None):
+        nonlocal approved
         if not finished:
             raise FolderError(_FAILED)
         _check_cancelled(cancelled)
+        if commit is not None:
+            _check_candidate(previous, commit, path, expected)
+            approved = commit
         _scan(local, path, reviewed=reviewed)
         _check_cancelled(cancelled)
 
@@ -541,9 +579,10 @@ def _native_import(binary, store, local, path, branch, previous, tag, expected, 
     commit = astra.commit(raw.decode("ascii").strip())
     if stage:
         complete()
-        if Repo(store).snapshot(commit).commit["parents"] != [previous.id]:
-            raise FolderError(_FAILED)
+        _check_candidate(previous, commit, path, expected)
         _publish_local(store, branch, tag, commit, ready)
+    elif approved != commit:
+        raise FolderError(_FAILED)
     return dict(result, commit=commit)
 
 
