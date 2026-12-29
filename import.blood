@@ -9,8 +9,9 @@ priv struct ImportWindow {
     rows: Vec<format.Entry>
 }
 
-priv fn Session.import_window(mut s: Session, c: format.Commit, path: str)
-    -> ImportWindow needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc}
+// A present destination is distinct from invalid ancestors or corrupt pages.
+priv fn import_window(mut s: Session, c: format.Commit, path: str)
+    -> Option<ImportWindow> needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc}
     fails {std.sys.IoError, format.Invalid, store.Problem} {
     let first: u64 = 0
     let rows = s.load_page(c, first)?
@@ -30,7 +31,7 @@ priv fn Session.import_window(mut s: Session, c: format.Commit, path: str)
             }
             while at < rows.len() && rows[at].path < name { at += 1 }
             if at < rows.len() && rows[at].path == name {
-                if end == path.len() { fail bad("import destination already exists") }
+                if end == path.len() { return .None }
                 if rows[at].kind != "dir" { fail bad("import parent is not a directory") }
                 continue
             }
@@ -58,10 +59,10 @@ priv fn Session.import_window(mut s: Session, c: format.Commit, path: str)
         if row.path.starts_with(prefix) { fail bad("import destination has existing descendants") }
     }
     rows.append_move(move parents)
-    ImportWindow {first, last, tail_len, rows}
+    .Some(ImportWindow {first, last, tail_len, rows})
 }
 
-priv fn Session.import_pages(mut s: Session, c: format.Commit, move window: ImportWindow)
+priv fn import_pages(mut s: Session, c: format.Commit, move window: ImportWindow)
     -> Vec<format.Page> needs {std.sys.Fs, std.sys.Process} fails {format.Invalid, store.Problem} {
     window.rows.sort_by { a,b => std.text.cmp(a.path,b.path) }
     let pages: Vec<format.Page> = []
@@ -338,13 +339,15 @@ priv fn Session.import_into(mut s: Session, branch: str, base: str, source: str,
     }
     if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
     let c = s.commit(base)?
-    let window = s.import_window(c, path)?
+    let .Some(window) = import_window(mut s, c, path)? else {
+        fail bad("import destination already exists")
+    }
     let scan = ImportScan {guarded:!manifest.is_empty(),stamps:Map.new(),links:Map.new()}
     s.capture_folder(source,path,mut window,manifest,mut scan) catch {
         std.os.Errno {code} => fail std.sys.io_of(code,source),
         _ => ?
     }
-    let pages = s.import_pages(c, move window)?
+    let pages = import_pages(mut s, c, move window)?
     let id = s.stage_commit(base,"",message,move pages)?
     if scan.guarded { recheck_import(mut scan,source,path)? }
     s.publish_candidate(branch,base,id)?

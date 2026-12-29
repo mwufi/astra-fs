@@ -39,7 +39,15 @@ pub fn Packer.flush(mut p: Packer, mut s: Session) needs { std.sys.Fs, std.sys.P
 
 pub fn Packer.add(mut p: Packer, mut s: Session, bytes: [u8]) -> format.Locator needs { std.sys.Fs, std.sys.Process }
     fails { format.Invalid, store.Problem } {
+    add_checked(mut p, mut s, bytes, .None)?
+}
+
+// Check the bytes before deduplication or any flush. A reviewed chunk ID
+// constrains the computed digest and never substitutes for it.
+priv fn add_checked(mut p: Packer, mut s: Session, bytes: [u8], expected: Option<str>)
+    -> format.Locator needs { std.sys.Fs, std.sys.Process } fails { format.Invalid, store.Problem } {
     let id = digest(bytes)
+    if expected is .Some(wanted) && wanted != id { fail bad("source changed before upload") }
     if p.known.get_cloned(id) is .Some(found) {
         if !found.pack.is_empty() { p.reused.insert(id.clone()) }
         return found

@@ -96,6 +96,14 @@ priv fn recheck_import(mut scan: ImportScan, source: str, path: str)
 // this window reaches EOF. No bytes from this pass can enter the packer.
 priv fn review_chunks(fd: std.os.Fd, mut row: format.Entry)
     needs {std.sys.Fs} fails {std.sys.IoError,format.Invalid} {
+    review_chunks_bound(fd,mut row,.None)?
+}
+
+// Git LFS binds the whole file, while folder manifests bind logical chunks.
+// Only hash consumed bytes: a window's unused tail is read again next time.
+priv fn review_chunks_bound(fd: std.os.Fd, mut row: format.Entry, expected: Option<str>)
+    needs {std.sys.Fs} fails {std.sys.IoError,format.Invalid} {
+    let hash = std.crypto.Sha256.new()
     let pos: u64 = 0
     while pos < row.size {
         let left = row.size - pos
@@ -108,8 +116,10 @@ priv fn review_chunks(fd: std.os.Fd, mut row: format.Entry)
             row.chunks.push(format.Locator {id:digest(bytes[at..at+n]),size:n,pack:"",offset:0,total:0})
             at += n
         }
+        if !expected.is_none() { hash.update(bytes[0..at]) }
         pos += at
     }
+    if expected is .Some(oid) && std.enc.hex_32(hash.finish()) != oid { fail bad("LFS SHA-256 mismatch") }
 }
 
 priv fn upload_reviewed(mut packer: Packer, mut s: Session, fd: std.os.Fd, mut row: format.Entry)
@@ -117,10 +127,7 @@ priv fn upload_reviewed(mut packer: Packer, mut s: Session, fd: std.os.Fd, mut r
     let pos: u64 = 0
     for loc in mut row.chunks {
         let block = std.sys.Fs.read_exact_at(fd,pos,loc.size)?
-        // Packer.add may flush immediately. Check these exact bytes first,
-        // even on filesystems with coarse or cached modification timestamps.
-        if digest(block) != loc.id { fail import_changed() }
-        loc = packer.add(mut s,block)?
+        loc = add_checked(mut packer,mut s,block,.Some(loc.id.clone()))?
         pos += loc.size
     }
     if pos != row.size { fail import_changed() }

@@ -1,0 +1,162 @@
+namespace drift
+
+test "LFS creates private ordinary files, preserves ancestors and supports empty objects" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-lfs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let seed = tmp.join("seed")?
+        let source = tmp.join("object")?
+        let out = tmp.join("checkout")?
+        std.sys.Fs.create_dir_mode(seed,448)?
+        std.sys.Fs.create_dir_mode(at_path(seed,"lfs"),448)?
+        std.sys.Fs.write_atomic(at_path(seed,"old"),"keep")?
+        std.sys.Fs.write_atomic(source,"abc")?
+        permissions(source,493)?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let base = s.push_tree("main","",seed,"seed")?
+        s.advance("assets","",base)?
+        let before = s.read_tree(base)?
+        let oid = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let first = s.lfs_put("assets",base,oid,source)?
+        std.sys.Fs.write_atomic(source,"")?
+        let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        let next = s.lfs_put("assets",first,empty,source)?
+        assert s.head("main")? == base && s.head("assets")? == next
+        assert s.commit(first)?.parents == [base.clone()]
+        let tip = s.commit(next)?
+        assert tip.parents == [first.clone()]
+        let rows = s.tree(tip)?
+        let untouched = [rows[0].clone(),rows[file_index(rows,"lfs")?].clone(),rows[file_index(rows,"old")?].clone()]
+        assert format.encode_index(untouched)? == format.encode_index(before.rows)?
+        assert rows[file_index(rows,"lfs/ba/78")?].kind == "dir"
+        let file = rows[file_index(rows,"lfs/ba/78/$oid")?]
+        assert file.kind == "file" && file.mode == 384 && file.size == 3
+        let zero = rows[file_index(rows,"lfs/e3/b0/$empty")?]
+        assert zero.mode == 384 && zero.size == 0 && zero.chunks.is_empty()
+        s.checkout(rows,out,[])?
+        assert std.sys.Fs.read_text(at_path(out,"lfs/ba/78/$oid"))? == "abc"
+        assert std.sys.Fs.read_text(at_path(out,"lfs/e3/b0/$empty"))? == ""
+        assert std.sys.Fs.read_text(at_path(out,"old"))? == "keep"
+    }
+}
+
+test "LFS rejects unsafe input and the wrong whole-file digest before any pack write" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-lfs-input")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let seed = tmp.join("seed")?
+        let source = tmp.join("file")?
+        std.sys.Fs.create_dir_mode(seed,448)?
+        std.sys.Fs.write_atomic(source,Vec.filled(PACK_BYTES+1,1u8))?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let base = s.push_tree("main","",seed,"seed")?
+        let puts = s.puts
+        let oid = digest("abc")
+        let mismatch = false
+        try {
+            let _ = s.lfs_put("main",base,oid,source)?
+        } catch {
+            format.Invalid {reason:"LFS SHA-256 mismatch"} => { mismatch = true },
+            _ => ?
+        }
+        assert mismatch
+        std.sys.Fs.write_atomic(source,"abc")?
+        for id in ["","xyz","$oid/..","B${oid[1..64]}","${oid[0..63]}/","${oid[0..63]}"] {
+            assert (try format.check_id(id)).is_err()
+            let object: Option<str> = try s.lfs_put("main",base,id,source)
+            let revision: Option<str> = try s.lfs_put("main",id,oid,source)
+            assert object.is_none() && revision.is_none()
+        }
+        let alias = tmp.join("alias")?
+        let link = tmp.join("link")?
+        let inside = at_path(s.root,"file")
+        std.sys.Fs.symlink(".",alias)?
+        std.sys.Fs.symlink("file",link)?
+        std.sys.Fs.write_atomic(inside,"abc")?
+        for path in ["file","/","$seed/../file",seed,link,"$alias/file",inside] {
+            let result: Option<str> = try s.lfs_put("main",base,oid,path)
+            assert result.is_none()
+        }
+        assert s.puts == puts && s.head("main")? == base
+    }
+}
+
+test "LFS preserves wrong existing objects and refuses stale bases or non-directory parents" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-lfs-conflict")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("store")?
+        let seed = tmp.join("seed")?
+        let source = tmp.join("object")?
+        let oid = digest("abc")
+        for name in ["","lfs","lfs/ba","lfs/ba/78"] {
+            std.sys.Fs.create_dir_mode(at_path(seed,name),448)?
+        }
+        std.sys.Fs.write_atomic(source,"abc")?
+        std.sys.Fs.write_atomic(at_path(seed,"lfs/ba/78/$oid"),"wrong")?
+        std.sys.Fs.write_atomic(at_path(seed,"lfs/e3"),"wrong parent")?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let base = s.push_tree("main","",seed,"seed")?
+        let puts = s.puts
+        let exists = false
+        try {
+            let _ = s.lfs_put("main",base,oid,source)?
+        } catch {
+            store.Problem {reason:"conflict: LFS object exists"} => { exists = true },
+            _ => ?
+        }
+        assert exists
+        std.sys.Fs.write_atomic(source,"")?
+        let blocked = false
+        try {
+            let _ = s.lfs_put("main",base,digest(""),source)?
+        } catch {
+            format.Invalid {reason:"import parent is not a directory"} => { blocked = true },
+            _ => ?
+        }
+        assert blocked
+        let stale = false
+        try {
+            let _ = s.lfs_put("main",oid,digest(""),source)?
+        } catch {
+            store.Problem {reason:"conflict"} => { stale = true },
+            _ => ?
+        }
+        assert stale && s.puts == puts && s.head("main")? == base
+    }
+}
+
+test "LFS detects a source replaced by rename even with identical bytes" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-lfs-change")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let folder = tmp.join("source")?
+        let source = at_path(folder,"object")
+        std.sys.Fs.create_dir_mode(folder,448)?
+        std.sys.Fs.write_atomic(source,"abc")?
+        let dir = import_source(folder)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let parent = import_identity(dir)?
+        let fd = import_file(dir,"object")?
+        defer std.sys.Fs.close_quiet(move fd)
+        let before = std.sys.Fs.stat_fd(fd)?
+        lfs_recheck(fd,folder,parent,"object",before)?
+        std.sys.Fs.write_atomic(source,"abc")?
+        let changed = false
+        try {
+            lfs_recheck(fd,folder,parent,"object",before)?
+        } catch {
+            format.Invalid {reason:"source changed during LFS upload"} => { changed = true },
+            _ => ?
+        }
+        assert changed
+    }
+}

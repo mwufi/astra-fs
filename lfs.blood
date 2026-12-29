@@ -1,0 +1,69 @@
+namespace drift
+
+// Reopen every ancestor without following links. Checking the descriptor
+// alone would accept a source replaced by rename during an upload.
+priv fn lfs_recheck(fd: std.os.Fd, folder: str, parent: std.sys.FileId, name: str, before: std.sys.Stat)
+    needs {std.sys.Fs, std.os.Libc} fails {std.sys.IoError, std.os.Errno, format.Invalid} {
+    let current = import_source(folder)?
+    defer std.os.DirFd.close_quiet(move current)
+    let end = std.bytes.Bytes.new()
+    if import_identity(current)? != parent ||
+       std.sys.stat_meta(current.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?) != before ||
+       std.sys.Fs.read_at(fd,before.len,1,mut end)? != 0 || std.sys.Fs.stat_fd(fd)? != before {
+        fail bad("source changed during LFS upload")
+    }
+}
+
+pub fn Session.lfs_put(mut s: Session, branch: str, base: str, oid: str, source: str) -> str
+    needs {std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc}
+    fails {std.sys.IoError, format.Invalid, store.Problem} {
+    format.check_id(base)?
+    format.check_id(oid)?
+    if !source.starts_with("/") || source.len() == 1 { fail bad("expected an absolute LFS file path") }
+    format.check_path(source[1..source.len()])?
+    if s.head(branch)? != base { fail store.Problem {reason:"conflict"} }
+    let c = s.commit(base)?
+    let path = "lfs/${oid[0..2]}/${oid[2..4]}/$oid"
+    // Share the create-only page window with folder import. Preserve every
+    // existing entry, including the metadata of already present parents.
+    let .Some(window) = import_window(mut s,c,path)? else {
+        fail store.Problem {reason:"conflict: LFS object exists"}
+    }
+    let name = std.path.file_name(source) catch { _ => fail bad("expected an LFS source file") }
+    let folder = std.path.parent(source) ?? "/"
+    try {
+        let dir = import_source(folder)?
+        defer std.os.DirFd.close_quiet(move dir)
+        if !s.root.starts_with("s3://") {
+            let storage = std.os.DirFd.open_dir_nofollow(s.root)?
+            defer std.os.DirFd.close_quiet(move storage)
+            if import_contains(storage,dir)? { fail bad("keep LFS source and store separate") }
+        }
+        let parent = import_identity(dir)?
+        let before = std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+        if !(before.kind is .File) { fail bad("expected a regular LFS source file") }
+        // Every v1 frame needs at least a 64-byte hex digest in one 64 MiB
+        // metadata page. Reject impossible sparse lengths before scanning.
+        if before.len >= (67_108_864 / 64) * FRAME_BYTES { fail bad("LFS file exceeds v1 page capacity") }
+        let fd = import_file(dir,name)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if std.sys.Fs.stat_fd(fd)? != before { fail bad("source changed before LFS upload") }
+
+        let row = format.Entry {path,kind:"file",mode:384,mtime:0,size:before.len}
+        review_chunks_bound(fd,mut row,.Some(oid.clone()))?
+        lfs_recheck(fd,folder,parent,name,before)?
+        let packer = Packer.start(window.rows)
+        upload_reviewed(mut packer,mut s,fd,mut row)?
+        lfs_recheck(fd,folder,parent,name,before)?
+        window.rows.push(move row)
+        packer.finish(mut s,mut window.rows)?
+        let pages = import_pages(mut s,c,move window)?
+        let id = s.stage_commit(base,"","Git LFS $oid",move pages)?
+        lfs_recheck(fd,folder,parent,name,before)?
+        s.publish_candidate(branch,base,id)?
+        id
+    } catch {
+        std.os.Errno {code} => fail std.sys.io_of(code,source),
+        _ => ?
+    }
+}

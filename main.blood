@@ -7,6 +7,7 @@ drift --store DIR|s3://bucket/prefix [--cache DIR] [--stats] COMMAND
   push DIR [-b BRANCH] [--base ID] [-m MESSAGE]   Capture a complete tree
   import DIR PATH --base ID [-b BRANCH] [-m MSG] Add a folder at a new path
          [--manifest SHA256]                     Require a reviewed astra-folder-v1 plan
+  lfs-put OID /FILE --base ID [-b BRANCH]        Create a SHA-256 verified Git LFS object
   branches                                       List branch names as JSON
   head BRANCH                                    Print pinned commit ID
   fork REV NEW                                   Create a branch
@@ -127,14 +128,14 @@ priv fn parse_args(argv:[str]) -> Args needs {std.sys.Env} fails {format.Invalid
     let n:u64 = match a.cmd {
         "branches" | "cache" | "audit" => 0,
         "promote" | "integrate" | "changes" | "summary" | "apply" | "serve" | "push" | "ls" | "head" | "index" | "log" | "verify" | "prefetch" | "revert" | "merge" => 1,
-        "import" | "mirror" | "checkout" | "patch" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
+        "lfs-put" | "import" | "mirror" | "checkout" | "patch" | "replace" | "cat" | "fork" | "seal" | "stat" | "diff" => 2,
         "verify-folder" => 3,
         _ => fail bad("unknown command: ${a.cmd}")
     }
     if a.items.len() != n { fail bad("wrong argument count for ${a.cmd}. See --help") }
     if !has_message && a.cmd == "apply" { a.message = "apply changes" }
     if !has_message && a.cmd == "import" { a.message = "import ${a.items[1]}" }
-    let update = a.cmd == "promote" || a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace" || a.cmd == "import" || a.cmd == "patch"
+    let update = a.cmd == "promote" || a.cmd == "integrate" || a.cmd == "apply" || a.cmd == "merge" || a.cmd == "revert" || a.cmd == "replace" || a.cmd == "import" || a.cmd == "patch" || a.cmd == "lfs-put"
     if update && a.base.is_empty() { fail bad("${a.cmd} requires --base ID") }
     if a.cmd == "changes" && a.since.is_empty() { fail bad("changes requires --since ID") }
     if a.json && a.cmd != "log" && a.cmd != "diff" { fail bad("--json requires log or diff") }
@@ -182,6 +183,7 @@ priv fn dispatch(mut s:Session, a:Args)
         return
     }
     let first = a.items[0]
+    if a.cmd == "lfs-put" { output(s.lfs_put(a.branch,a.base,first,a.items[1])?)?; return }
     if a.cmd == "apply" { output(s.apply(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "push" { output(s.push_tree(a.branch,a.base,first,a.message)?)?; return }
     if a.cmd == "import" {
