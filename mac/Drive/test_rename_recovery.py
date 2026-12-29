@@ -22,6 +22,7 @@ from bridges.cloud.origin import NamespaceEdit, Origin, Patch
 
 class Local:
     origin = token = "in-process"
+    subtree = None
 
     def __init__(self, store):
         self.store = store

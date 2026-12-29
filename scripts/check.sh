@@ -22,6 +22,8 @@ python3 -IB tests/test_patch_ranges.py
 python3 -IB tests/test_native_package_links.py
 python3 -IB tests/test_explicit_mtime.py
 python3 -IB tests/test_verify_folder.py
+python3 -IB tests/test_checkout_portable.py
+python3 -IB mac/Local/test_r2_native.py
 python3 -IB tests/test_astra_folder.py
 bash tests/import_folder.sh 250
 python3 -IB store/test_s3_bridge.py
