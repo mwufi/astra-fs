@@ -1,0 +1,276 @@
+{
+  "fixture": "workset-ed66df8.json",
+  "fixture_sha256": "f68a3966e658b27a13f1fc6f67e30c44ac4db6fe997e64c9f0d59829181eccd7",
+  "benchmark_sha256": "307e38ec215a85b4431bcc4c80d47bae187b046dff28b896d5f34eb929c779b0",
+  "reader_sha256": {"ff9e87962c9db38f38cd71d777111244c8e62475": "09682f49a0a6c72f4ef6644e85fb86efd9c3eedbe459a188c49aa099fcade40c", "9f0211e3c66958327bd77832ac0c41e74c890018": "05de3f4ab79ac20ec3ead938d84b28d423a95a7a448a0c8ca97d770dffc0238b"},
+  "runs": [
+    {
+      "engine": "ff9e87962c9db38f38cd71d777111244c8e62475",
+      "platform": "Darwin arm64",
+      "python": "3.12.8",
+      "binary_sha256": "2e8f4df0883b9782b54bba6e5a403301eec0d7d0d3b362a95e86dc3945cd580d",
+      "version": "Astra FS 0.7.0 (drift, storage v1)",
+      "trials": 10,
+      "pin": "5742b5686bf914a8f058899209d8ce329413bdc118f0a08d7a1910374fe1bf6e",
+      "plans": {
+        "lookout": {
+          "cold_total": {"get_bytes": 3162760, "gets": 6},
+          "logical_bytes": 3147580,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/lookout.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 0, "get_bytes": 3147580, "gets": 4, "range_gets": 4},
+          "pin": "5742b5686bf914a8f058899209d8ce329413bdc118f0a08d7a1910374fe1bf6e",
+          "status": "preview",
+          "root": "shots/lookout.usda",
+          "planning_ms": 124.62
+        },
+        "district": {
+          "cold_total": {"get_bytes": 5523546, "gets": 7},
+          "logical_bytes": 3934558,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/district.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/12/ground.usda", "tiles/12/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 1, "get_bytes": 5508366, "gets": 5, "range_gets": 4},
+          "pin": "5742b5686bf914a8f058899209d8ce329413bdc118f0a08d7a1910374fe1bf6e",
+          "status": "preview",
+          "root": "shots/district.usda",
+          "planning_ms": 142.169
+        }
+      },
+      "measurements": {
+        "push": {"stats": {"gets": 0, "get_bytes": 0, "puts": 12, "put_bytes": 33065071, "cache_hits": 0}, "ms": [318.768], "median_ms": 318.768},
+        "index": {"stats": {"gets": 2, "get_bytes": 15180, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [4.553], "median_ms": 4.553},
+        "full": {"stats": {"gets": 11, "get_bytes": 33065007, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [89.937, 113.062, 112.801, 106.755, 91.228, 111.63, 92.581, 95.088, 87.265, 113.307], "median_ms": 100.921},
+        "prime": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [29.618, 31.983, 24.275, 27.269, 20.716, 24.765, 24.538, 36.118, 22.501, 23.205], "median_ms": 24.651},
+        "delta": {
+          "stats": {"gets": 2, "get_bytes": 787256, "puts": 0, "put_bytes": 0, "cache_hits": 2},
+          "ms": [7.334, 9.222, 8.469, 7.395, 7.17, 6.873, 6.817, 6.715, 7.149, 7.123],
+          "with_copy_ms": [11.184, 12.628, 12.305, 10.183, 10.873, 9.569, 9.74, 9.378, 9.942, 10.103],
+          "median_ms": 7.159,
+          "median_with_copy_ms": 10.143
+        },
+        "lookout": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [27.277, 38.316, 24.152, 26.629, 24.341, 25.167, 28.197, 24.491, 24.264, 24.964], "median_ms": 25.066},
+        "hot": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [10.218, 13.294, 10.919, 9.622, 10.626, 9.336, 10.52, 10.167, 9.451, 8.687], "median_ms": 10.192},
+        "expand": {"stats": {"gets": 2, "get_bytes": 3934872, "puts": 0, "put_bytes": 0, "cache_hits": 6}, "ms": [20.14, 18.618, 16.102, 14.111, 16.13, 13.649, 16.2, 14.723, 18.116, 12.039], "median_ms": 16.116},
+        "district": {"stats": {"gets": 7, "get_bytes": 5523546, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [31.719, 27.695, 30.343, 27.167, 31.4, 26.334, 26.081, 32.617, 33.404, 24.084], "median_ms": 29.019},
+        "prefetch": {"stats": {"gets": 5, "get_bytes": 11819056, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [38.699, 34.999, 33.81, 28.346, 31.417, 27.471, 26.814, 26.332, 29.452, 28.139], "median_ms": 28.899},
+        "prefetched": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 5}, "ms": [20.323, 18.148, 16.995, 17.231, 15.771, 14.778, 15.107, 24.322, 15.423, 15.969], "median_ms": 16.482},
+        "review": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [30.291], "median_ms": 30.291},
+        "replace_outside": {"stats": {"gets": 3, "get_bytes": 15244, "puts": 4, "put_bytes": 801786, "cache_hits": 0}, "ms": [58.454], "median_ms": 58.454},
+        "after_outside": {"stats": {"gets": 2, "get_bytes": 15275, "puts": 0, "put_bytes": 0, "cache_hits": 9}, "ms": [11.319], "median_ms": 11.319},
+        "replace_shared": {"stats": {"gets": 3, "get_bytes": 15339, "puts": 4, "put_bytes": 801786, "cache_hits": 0}, "ms": [50.207], "median_ms": 50.207},
+        "after_shared": {"stats": {"gets": 3, "get_bytes": 801722, "puts": 0, "put_bytes": 0, "cache_hits": 8}, "ms": [9.971], "median_ms": 9.971},
+        "return_to_pin": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [9.466], "median_ms": 9.466}
+      },
+      "unrelated": {"base": "5742b5686bf914a8f058899209d8ce329413bdc118f0a08d7a1910374fe1bf6e", "changes": [], "status": "clean", "target": "3830e4637ab55be815020be7218bc9edb21dac0d6b0dbf478e7bb30fa98a18bb"},
+      "nested": {
+        "base": "5742b5686bf914a8f058899209d8ce329413bdc118f0a08d7a1910374fe1bf6e",
+        "changes": [{"after": {"chunks_sha256": "86091ed47b936b871ed0abf545f55b23ca830667e61ceff474dc349e3f3a1f61", "kind": "file", "mode": 384, "size": 786447}, "before": {"chunks_sha256": "e8fd7d625ef53463afb45061ec88865fb90d36e9342bf036276e9666b7ab0f8e", "kind": "file", "mode": 384, "size": 786447}, "op": "read", "path": "textures/beacon.ppm", "reason": "content"}],
+        "status": "stale",
+        "target": "a5365b00a50cd4003adbb115d123a3ddd875d3de54f176808eba62cf00291814"
+      },
+      "stale_writer": "conflict",
+      "root_only": {"base": "5742b5686bf914a8f058899209d8ce329413bdc118f0a08d7a1910374fe1bf6e", "changes": [], "status": "clean", "target": "a5365b00a50cd4003adbb115d123a3ddd875d3de54f176808eba62cf00291814"}
+    },
+    {
+      "engine": "9f0211e3c66958327bd77832ac0c41e74c890018",
+      "platform": "Darwin arm64",
+      "python": "3.12.8",
+      "binary_sha256": "e9fbf379714fbcd2f67d3c18139c1f7d82862e8c86d283612b17fab1e66de396",
+      "version": "Astra FS 0.7.0 (drift, storage v1)",
+      "trials": 10,
+      "pin": "05633688dc2f86b50fabab85501383b0062a40eaa67afb70329ce045c9bcbec9",
+      "plans": {
+        "lookout": {
+          "cold_total": {"get_bytes": 3162760, "gets": 6},
+          "logical_bytes": 3147580,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/lookout.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 0, "get_bytes": 3147580, "gets": 4, "range_gets": 4},
+          "pin": "05633688dc2f86b50fabab85501383b0062a40eaa67afb70329ce045c9bcbec9",
+          "status": "preview",
+          "root": "shots/lookout.usda",
+          "planning_ms": 101.76
+        },
+        "district": {
+          "cold_total": {"get_bytes": 5523546, "gets": 7},
+          "logical_bytes": 3934558,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/district.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/12/ground.usda", "tiles/12/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 1, "get_bytes": 5508366, "gets": 5, "range_gets": 4},
+          "pin": "05633688dc2f86b50fabab85501383b0062a40eaa67afb70329ce045c9bcbec9",
+          "status": "preview",
+          "root": "shots/district.usda",
+          "planning_ms": 103.302
+        }
+      },
+      "measurements": {
+        "push": {"stats": {"gets": 0, "get_bytes": 0, "puts": 12, "put_bytes": 33065071, "cache_hits": 0}, "ms": [298.71], "median_ms": 298.71},
+        "index": {"stats": {"gets": 2, "get_bytes": 15180, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [3.509], "median_ms": 3.509},
+        "full": {"stats": {"gets": 11, "get_bytes": 33065007, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [69.336, 70.752, 73.264, 70.269, 81.268, 73.494, 76.339, 77.083, 84.562, 77.992], "median_ms": 74.916},
+        "prime": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [20.055, 18.312, 21.878, 21.363, 22.566, 20.103, 22.911, 20.304, 21.448, 23.499], "median_ms": 21.405},
+        "delta": {
+          "stats": {"gets": 2, "get_bytes": 787256, "puts": 0, "put_bytes": 0, "cache_hits": 2},
+          "ms": [5.764, 6.371, 6.51, 6.356, 6.023, 6.868, 6.964, 5.938, 6.787, 6.396],
+          "with_copy_ms": [7.943, 9.362, 8.883, 9.183, 10.858, 10.257, 9.389, 8.537, 10.087, 8.92],
+          "median_ms": 6.383,
+          "median_with_copy_ms": 9.273
+        },
+        "lookout": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [18.167, 20.306, 18.134, 20.818, 19.278, 20.039, 22.38, 25.271, 19.156, 22.051], "median_ms": 20.172},
+        "hot": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [8.479, 11.352, 8.627, 8.501, 8.369, 8.675, 10.295, 9.476, 9.128, 8.464], "median_ms": 8.651},
+        "expand": {"stats": {"gets": 2, "get_bytes": 787256, "puts": 0, "put_bytes": 0, "cache_hits": 10}, "ms": [10.179, 11.768, 9.647, 10.647, 10.655, 10.837, 14.543, 11.749, 10.109, 10.353], "median_ms": 10.651},
+        "district": {"stats": {"gets": 7, "get_bytes": 5523546, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [20.805, 21.078, 21.466, 22.331, 21.41, 24.07, 24.418, 24.427, 21.624, 24.785], "median_ms": 21.977},
+        "prefetch": {"stats": {"gets": 5, "get_bytes": 11819056, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [23.093, 22.213, 21.945, 20.785, 21.416, 22.588, 25.271, 23.74, 23.387, 24.367], "median_ms": 22.84},
+        "prefetched": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 5}, "ms": [14.045, 13.759, 13.859, 13.539, 14.157, 14.027, 14.515, 18.201, 14.736, 15.106], "median_ms": 14.101},
+        "review": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [22.762], "median_ms": 22.762},
+        "replace_outside": {"stats": {"gets": 3, "get_bytes": 15244, "puts": 4, "put_bytes": 801786, "cache_hits": 0}, "ms": [55.143], "median_ms": 55.143},
+        "after_outside": {"stats": {"gets": 2, "get_bytes": 15275, "puts": 0, "put_bytes": 0, "cache_hits": 9}, "ms": [9.1], "median_ms": 9.1},
+        "replace_shared": {"stats": {"gets": 3, "get_bytes": 15339, "puts": 4, "put_bytes": 801786, "cache_hits": 0}, "ms": [46.732], "median_ms": 46.732},
+        "after_shared": {"stats": {"gets": 3, "get_bytes": 801722, "puts": 0, "put_bytes": 0, "cache_hits": 8}, "ms": [9.401], "median_ms": 9.401},
+        "return_to_pin": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [8.028], "median_ms": 8.028}
+      },
+      "unrelated": {"base": "05633688dc2f86b50fabab85501383b0062a40eaa67afb70329ce045c9bcbec9", "changes": [], "status": "clean", "target": "97f4633ef62f084bc1b378a686cb8b68c3392e9c0160f2b4faf62b103d8c888d"},
+      "nested": {
+        "base": "05633688dc2f86b50fabab85501383b0062a40eaa67afb70329ce045c9bcbec9",
+        "changes": [{"after": {"chunks_sha256": "86091ed47b936b871ed0abf545f55b23ca830667e61ceff474dc349e3f3a1f61", "kind": "file", "mode": 384, "size": 786447}, "before": {"chunks_sha256": "e8fd7d625ef53463afb45061ec88865fb90d36e9342bf036276e9666b7ab0f8e", "kind": "file", "mode": 384, "size": 786447}, "op": "read", "path": "textures/beacon.ppm", "reason": "content"}],
+        "status": "stale",
+        "target": "d174e5b61a7787c518826e00f08b040360b242bf9f14e95b9216c8715f0cdd24"
+      },
+      "stale_writer": "conflict",
+      "root_only": {"base": "05633688dc2f86b50fabab85501383b0062a40eaa67afb70329ce045c9bcbec9", "changes": [], "status": "clean", "target": "d174e5b61a7787c518826e00f08b040360b242bf9f14e95b9216c8715f0cdd24"}
+    },
+    {
+      "engine": "ff9e87962c9db38f38cd71d777111244c8e62475",
+      "platform": "Linux x86_64",
+      "python": "3.12.3",
+      "binary_sha256": "9bd5be58d63f84d847695eeb491b88bf52abae66504786aa62beb4dd5c627f16",
+      "version": "Astra FS 0.7.0 (drift, storage v1)",
+      "trials": 10,
+      "pin": "d6325fc24fabaacd5591907e387ad43e1ecc4d44791795b972a79b96e3037b93",
+      "plans": {
+        "lookout": {
+          "cold_total": {"get_bytes": 3162760, "gets": 6},
+          "logical_bytes": 3147580,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/lookout.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 0, "get_bytes": 3147580, "gets": 4, "range_gets": 4},
+          "pin": "d6325fc24fabaacd5591907e387ad43e1ecc4d44791795b972a79b96e3037b93",
+          "status": "preview",
+          "root": "shots/lookout.usda",
+          "planning_ms": 70.648
+        },
+        "district": {
+          "cold_total": {"get_bytes": 5523546, "gets": 7},
+          "logical_bytes": 3934558,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/district.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/12/ground.usda", "tiles/12/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 1, "get_bytes": 5508366, "gets": 5, "range_gets": 4},
+          "pin": "d6325fc24fabaacd5591907e387ad43e1ecc4d44791795b972a79b96e3037b93",
+          "status": "preview",
+          "root": "shots/district.usda",
+          "planning_ms": 79.081
+        }
+      },
+      "measurements": {
+        "push": {"stats": {"gets": 0, "get_bytes": 0, "puts": 12, "put_bytes": 33065071, "cache_hits": 0}, "ms": [197.32], "median_ms": 197.32},
+        "index": {"stats": {"gets": 2, "get_bytes": 15180, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [1.598], "median_ms": 1.598},
+        "full": {"stats": {"gets": 11, "get_bytes": 33065007, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [63.965, 65.925, 55.039, 56.359, 67.803, 60.75, 58.272, 61.541, 61.822, 55.65], "median_ms": 61.145},
+        "prime": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [8.879, 7.887, 7.753, 7.91, 7.597, 7.191, 7.276, 7.909, 10.053, 17.114], "median_ms": 7.898},
+        "delta": {
+          "stats": {"gets": 2, "get_bytes": 787256, "puts": 0, "put_bytes": 0, "cache_hits": 2},
+          "ms": [3.179, 3.459, 2.848, 3.431, 3.281, 2.882, 3.236, 3.35, 2.832, 3.561],
+          "with_copy_ms": [5.013, 5.037, 4.158, 5.475, 5.322, 4.423, 4.838, 4.971, 4.204, 5.571],
+          "median_ms": 3.259,
+          "median_with_copy_ms": 4.992
+        },
+        "lookout": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [8.837, 6.696, 7.828, 9.095, 7.224, 8.02, 7.719, 8.979, 8.298, 8.599], "median_ms": 8.159},
+        "hot": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [6.217, 5.295, 4.645, 6.058, 6.029, 5.224, 5.925, 5.887, 5.414, 5.621], "median_ms": 5.754},
+        "expand": {"stats": {"gets": 2, "get_bytes": 3934872, "puts": 0, "put_bytes": 0, "cache_hits": 6}, "ms": [13.721, 9.33, 10.54, 10.747, 11.177, 10.051, 11.006, 11.053, 10.491, 10.816], "median_ms": 10.782},
+        "district": {"stats": {"gets": 7, "get_bytes": 5523546, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [16.789, 12.626, 11.973, 12.749, 12.804, 13.37, 12.43, 12.468, 11.937, 13.007], "median_ms": 12.688},
+        "prefetch": {"stats": {"gets": 5, "get_bytes": 11819056, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [22.507, 18.06, 21.967, 18.438, 19.094, 18.819, 19.171, 18.31, 18.771, 18.548], "median_ms": 18.795},
+        "prefetched": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 5}, "ms": [14.706, 13.213, 13.878, 14.761, 13.371, 14.155, 15.928, 13.76, 13.814, 12.34], "median_ms": 13.846},
+        "review": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [10.612], "median_ms": 10.612},
+        "replace_outside": {"stats": {"gets": 3, "get_bytes": 15244, "puts": 4, "put_bytes": 801786, "cache_hits": 0}, "ms": [11.543], "median_ms": 11.543},
+        "after_outside": {"stats": {"gets": 2, "get_bytes": 15275, "puts": 0, "put_bytes": 0, "cache_hits": 9}, "ms": [4.881], "median_ms": 4.881},
+        "replace_shared": {"stats": {"gets": 3, "get_bytes": 15339, "puts": 4, "put_bytes": 801785, "cache_hits": 0}, "ms": [8.16], "median_ms": 8.16},
+        "after_shared": {"stats": {"gets": 3, "get_bytes": 801721, "puts": 0, "put_bytes": 0, "cache_hits": 8}, "ms": [5.597], "median_ms": 5.597},
+        "return_to_pin": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [5.187], "median_ms": 5.187}
+      },
+      "unrelated": {"base": "d6325fc24fabaacd5591907e387ad43e1ecc4d44791795b972a79b96e3037b93", "changes": [], "status": "clean", "target": "32dcf46bc945a5561bd70eec694c6a09b7430e17467e5a4d81bf37447d258e96"},
+      "nested": {
+        "base": "d6325fc24fabaacd5591907e387ad43e1ecc4d44791795b972a79b96e3037b93",
+        "changes": [{"after": {"chunks_sha256": "86091ed47b936b871ed0abf545f55b23ca830667e61ceff474dc349e3f3a1f61", "kind": "file", "mode": 384, "size": 786447}, "before": {"chunks_sha256": "e8fd7d625ef53463afb45061ec88865fb90d36e9342bf036276e9666b7ab0f8e", "kind": "file", "mode": 384, "size": 786447}, "op": "read", "path": "textures/beacon.ppm", "reason": "content"}],
+        "status": "stale",
+        "target": "4dda86e66f03e7ef578cb0902a0be0117fe69ce1b427f5a80d8bb98c8190ee01"
+      },
+      "stale_writer": "conflict",
+      "root_only": {"base": "d6325fc24fabaacd5591907e387ad43e1ecc4d44791795b972a79b96e3037b93", "changes": [], "status": "clean", "target": "4dda86e66f03e7ef578cb0902a0be0117fe69ce1b427f5a80d8bb98c8190ee01"}
+    },
+    {
+      "engine": "9f0211e3c66958327bd77832ac0c41e74c890018",
+      "platform": "Linux x86_64",
+      "python": "3.12.3",
+      "binary_sha256": "ad7f774ad9703ea369c5ebb7e4215e25003bc3cf8e70d3a300ccb762f795f8a5",
+      "version": "Astra FS 0.7.0 (drift, storage v1)",
+      "trials": 10,
+      "pin": "de7890205fe85bf8c09b59863203a4efbb22d905c32df00330a5a5fcc43f743d",
+      "plans": {
+        "lookout": {
+          "cold_total": {"get_bytes": 3162760, "gets": 6},
+          "logical_bytes": 3147580,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/lookout.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 0, "get_bytes": 3147580, "gets": 4, "range_gets": 4},
+          "pin": "de7890205fe85bf8c09b59863203a4efbb22d905c32df00330a5a5fcc43f743d",
+          "status": "preview",
+          "root": "shots/lookout.usda",
+          "planning_ms": 48.855
+        },
+        "district": {
+          "cold_total": {"get_bytes": 5523546, "gets": 7},
+          "logical_bytes": 3934558,
+          "metadata": {"get_bytes": 15180, "gets": 2},
+          "paths": ["models/beacon.usda", "shots/district.usda", "textures/beacon.ppm", "tiles/10/ground.usda", "tiles/10/stone.ppm", "tiles/11/ground.usda", "tiles/11/stone.ppm", "tiles/12/ground.usda", "tiles/12/stone.ppm", "tiles/21/ground.usda", "tiles/21/stone.ppm"],
+          "payload": {"full_packs": 1, "get_bytes": 5508366, "gets": 5, "range_gets": 4},
+          "pin": "de7890205fe85bf8c09b59863203a4efbb22d905c32df00330a5a5fcc43f743d",
+          "status": "preview",
+          "root": "shots/district.usda",
+          "planning_ms": 50.467
+        }
+      },
+      "measurements": {
+        "push": {"stats": {"gets": 0, "get_bytes": 0, "puts": 12, "put_bytes": 33065071, "cache_hits": 0}, "ms": [140.362], "median_ms": 140.362},
+        "index": {"stats": {"gets": 2, "get_bytes": 15180, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [1.506], "median_ms": 1.506},
+        "full": {"stats": {"gets": 11, "get_bytes": 33065007, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [64.656, 54.165, 52.172, 53.281, 50.746, 50.104, 51.487, 61.874, 67.525, 52.913], "median_ms": 53.097},
+        "prime": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [9.32, 7.501, 21.245, 5.998, 6.579, 5.554, 6.11, 8.107, 9.297, 5.884], "median_ms": 7.04},
+        "delta": {
+          "stats": {"gets": 2, "get_bytes": 787256, "puts": 0, "put_bytes": 0, "cache_hits": 2},
+          "ms": [2.975, 2.584, 2.38, 2.112, 2.262, 2.218, 2.251, 3.31, 4.266, 2.983],
+          "with_copy_ms": [4.48, 4.174, 3.511, 3.314, 3.366, 3.332, 3.738, 5.054, 6.184, 4.417],
+          "median_ms": 2.482,
+          "median_with_copy_ms": 3.956
+        },
+        "lookout": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [8.732, 7.254, 6.667, 6.229, 5.661, 6.013, 5.669, 7.3, 9.166, 7.346], "median_ms": 6.96},
+        "hot": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [6.154, 5.4, 4.03, 3.728, 3.906, 3.766, 3.75, 4.716, 5.734, 5.381], "median_ms": 4.373},
+        "expand": {"stats": {"gets": 2, "get_bytes": 787256, "puts": 0, "put_bytes": 0, "cache_hits": 10}, "ms": [9.021, 5.225, 4.524, 4.53, 4.506, 5.833, 6.843, 6.774, 6.817, 5.448], "median_ms": 5.641},
+        "district": {"stats": {"gets": 7, "get_bytes": 5523546, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [15.311, 12.415, 18.652, 11.87, 9.227, 10.344, 12.924, 12.378, 12.704, 12.315], "median_ms": 12.396},
+        "prefetch": {"stats": {"gets": 5, "get_bytes": 11819056, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [21.83, 16.819, 23.6, 15.165, 14.634, 14.787, 16.204, 18.698, 18.248, 17.323], "median_ms": 17.071},
+        "prefetched": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 5}, "ms": [15.568, 13.18, 12.286, 13.735, 15.554, 11.141, 16.854, 15.48, 14.09, 13.344], "median_ms": 13.912},
+        "review": {"stats": {"gets": 6, "get_bytes": 3162760, "puts": 0, "put_bytes": 0, "cache_hits": 0}, "ms": [13.479], "median_ms": 13.479},
+        "replace_outside": {"stats": {"gets": 3, "get_bytes": 15244, "puts": 4, "put_bytes": 801786, "cache_hits": 0}, "ms": [6.597], "median_ms": 6.597},
+        "after_outside": {"stats": {"gets": 2, "get_bytes": 15275, "puts": 0, "put_bytes": 0, "cache_hits": 9}, "ms": [5.599], "median_ms": 5.599},
+        "replace_shared": {"stats": {"gets": 3, "get_bytes": 15339, "puts": 4, "put_bytes": 801785, "cache_hits": 0}, "ms": [8.243], "median_ms": 8.243},
+        "after_shared": {"stats": {"gets": 3, "get_bytes": 801721, "puts": 0, "put_bytes": 0, "cache_hits": 8}, "ms": [6.987], "median_ms": 6.987},
+        "return_to_pin": {"stats": {"gets": 0, "get_bytes": 0, "puts": 0, "put_bytes": 0, "cache_hits": 11}, "ms": [5.867], "median_ms": 5.867}
+      },
+      "unrelated": {"base": "de7890205fe85bf8c09b59863203a4efbb22d905c32df00330a5a5fcc43f743d", "changes": [], "status": "clean", "target": "f8b41ed753668caefa2a0567da50de015235f53743d3e50672bfa7e1943a614e"},
+      "nested": {
+        "base": "de7890205fe85bf8c09b59863203a4efbb22d905c32df00330a5a5fcc43f743d",
+        "changes": [{"after": {"chunks_sha256": "86091ed47b936b871ed0abf545f55b23ca830667e61ceff474dc349e3f3a1f61", "kind": "file", "mode": 384, "size": 786447}, "before": {"chunks_sha256": "e8fd7d625ef53463afb45061ec88865fb90d36e9342bf036276e9666b7ab0f8e", "kind": "file", "mode": 384, "size": 786447}, "op": "read", "path": "textures/beacon.ppm", "reason": "content"}],
+        "status": "stale",
+        "target": "2b3c70ad414feb5375d51f18a6c530c6ff63489d783090712653ce80672e7282"
+      },
+      "stale_writer": "conflict",
+      "root_only": {"base": "de7890205fe85bf8c09b59863203a4efbb22d905c32df00330a5a5fcc43f743d", "changes": [], "status": "clean", "target": "2b3c70ad414feb5375d51f18a6c530c6ff63489d783090712653ce80672e7282"}
+    }
+  ]
+}
