@@ -124,6 +124,10 @@ class Retention(unittest.TestCase):
         self.assertEqual(c.lookup(c.root, NAME), original)
         self.assertEqual(fs.status()["received"], 0)
         fs.write(ino, 1, b"b")
+        modified = fs.getattr(ino)["mtime"]
+        c.call(2, opaque(original) + words(1, 0o400, 0, 0, 0, 0, 0, 0))
+        self.assertEqual(fs.getattr(ino)["mode"], 0o400)
+        self.assertEqual(fs.getattr(ino)["mtime"], modified)
         fs.setattr(ino, size=6, mtime=123456)
         fs.fsync(ino)
         self.assertEqual(fs.read(ino, 0, 6), b"abdold")

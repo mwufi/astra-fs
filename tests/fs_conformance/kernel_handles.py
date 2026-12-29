@@ -43,6 +43,13 @@ def edit(root, action, *, pause=False):
         check(os.pwrite(fd, b"past", 0) == 4, "short retained write")
         os.ftruncate(fd, 4)
         os.fsync(fd)
+        modified = os.fstat(fd).st_mtime_ns
+        named = doc.stat()
+        os.fchmod(fd, 0o400)
+        current = os.fstat(fd)
+        check(current.st_mode & 0o777 == 0o400, "fchmod missed retained inode")
+        check(current.st_mtime_ns == modified, "fchmod changed retained mtime")
+        check(doc.stat().st_mode == named.st_mode, "fchmod changed replacement mode")
         check(os.pread(fd, 32, 0) == b"past", "old descriptor lost its edits")
         check(doc.read_bytes() == NEW, "old descriptor modified the new file")
         if pause:

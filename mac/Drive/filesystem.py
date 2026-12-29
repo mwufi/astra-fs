@@ -583,7 +583,10 @@ class FileSystem:
             if size > self.limit:
                 fail(errno.EFBIG)
         mode = node.mode if mode is None else mode & 0o777
-        stamp = mtime if mtime is not None else time.time_ns()
+        stamp = mtime
+        if stamp is None:
+            # Changing permissions alone leaves the data modification time intact.
+            stamp = node.mtime if size is None else time.time_ns()
         if node.path in self.system:
             if size is not None:
                 self._sidecar_limit(node.path, size)

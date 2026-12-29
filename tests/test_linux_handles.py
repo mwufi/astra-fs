@@ -148,6 +148,19 @@ class Handles(unittest.TestCase):
         self.assertIsNone(ops.unlinked.scratch)
         self.assertEqual(ops.read(None, 10, 0, third), b"c")
 
+    def test_fchmod_preserves_dirty_mtime(self):
+        ops = self.ops
+        fd = ops.create("/file", 0o600)
+        ops.write(None, b"first", 0, fd)
+        for mode in (0o640, 0o400):
+            before = ops.getattr(None, fd)["st_mtime"]
+            ops.chmod(None, mode, fd)
+            after = ops.getattr(None, fd)
+            self.assertEqual(after["st_mode"] & 0o777, mode)
+            self.assertEqual(after["st_mtime"], before)
+            if mode == 0o640:
+                ops.unlink("/file")
+
     def test_hidden_descriptor_setattr_uses_retired_inode_only(self):
         ops = self.ops
         old = ops.create("/file", 0o600)
@@ -366,6 +379,9 @@ with note.open("r+b", buffering=0) as old:
 check = unittest.TestCase()
 with path.open("w+b", buffering=0) as old:
     old.write(b"first")
+    modified = os.fstat(old.fileno()).st_mtime_ns
+    os.fchmod(old.fileno(), 0o640)
+    check.assertEqual(os.fstat(old.fileno()).st_mtime_ns, modified)
     path.unlink()
     check.assertEqual(os.fstat(old.fileno()).st_nlink, 0)
     with path.open("w+b", buffering=0) as target:
