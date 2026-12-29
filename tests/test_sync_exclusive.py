@@ -175,6 +175,59 @@ class ExclusiveInstall(unittest.TestCase):
                     self.assertEqual(plan.pull, {NAME})
                     self.assertFalse(plan.remove_there or plan.put or plan.conflicts)
 
+    def test_recovery_retains_foreign_inode_at_staged_new(self):
+        # Even identical bytes do not make an unrelated inode ours to unlink.
+        for point, data in (("before", PEER), ("after", MINE)):
+            with self.subTest(point=point):
+                self.interrupt(point, existing=True)
+                [stage] = self.target.parent.glob(".astra-sync-*")
+                foreign = self.root / "foreign"
+                foreign.write_bytes(data)
+                original = foreign.stat()
+                staged = stage / "new"
+                foreign.replace(staged)
+                with workspace(self.root) as folder:
+                    incoming = folder.ledger.get("local")["incoming"]
+                    self.assertNotEqual(sync.identity(original), incoming["stamp"][:2])
+                    with self.assertRaises(astra.Error):
+                        folder.recover()
+                    self.assertTrue(os.path.samestat(original, staged.stat()))
+                    self.assertEqual(staged.read_bytes(), data)
+                    self.assertIsNotNone(folder.ledger.get("local"))
+
+                    # Once the user rescues the foreign file, recovery can finish.
+                    staged.rename(foreign)
+                    folder.recover()
+                    expected = OLD if point == "before" else PEER
+                    self.clean(folder, expected)
+                    self.assert_baseline(folder, expected)
+
+    def test_first_parent_fsync_failure_leaves_no_untracked_stage(self):
+        self.seed(True)
+        with workspace(self.root) as folder:
+            parent = os.fstat(folder.root)
+            fsync = os.fsync
+            failed = False
+
+            def fail_once(fd):
+                nonlocal failed
+                if not failed and os.path.samestat(parent, os.fstat(fd)):
+                    failed = True
+                    raise OSError(errno.EIO, "simulated first parent sync failure")
+                fsync(fd)
+
+            with patch.object(os, "fsync", fail_once), self.assertRaises(OSError) as raised:
+                install(folder)
+            self.assertTrue(failed)
+            self.assertEqual(raised.exception.errno, errno.EIO)
+        with workspace(self.root) as folder:
+            folder.recover()
+            self.clean(folder, OLD)
+            self.assert_baseline(folder, OLD)
+            install(folder)
+            self.clean(folder, PEER)
+            self.assert_baseline(folder, PEER)
+
     def test_late_save_and_new_peer_version_are_a_conflict(self):
         for existing in (False, True):
             for atomic in (False, True):
