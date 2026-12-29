@@ -55,6 +55,7 @@ class Preload(unittest.TestCase):
             else:
                 self.assertEqual((method, route), ("POST", "/v1/small"))
                 self.assertEqual(headers["Content-Type"], "application/json")
+                self.assertEqual(headers["X-Astra-Report-Layout"], "1")
                 self.assertLessEqual(len(body), 256 << 10)
                 message = live.astra.decode(body)
                 paths = self.paths = message["paths"]
@@ -67,7 +68,8 @@ class Preload(unittest.TestCase):
                 if self.change:
                     status, data, extra = self.change
                     fields.update(extra)
-                fields.setdefault("X-Astra-SHA256", hashlib.sha256(data).hexdigest())
+                if status == 200:
+                    fields.setdefault("X-Astra-SHA256", hashlib.sha256(data).hexdigest())
             fields["Content-Length"] = str(len(data))
             return SimpleNamespace(status=status, getheader=fields.get, read=lambda *args: data)
 
@@ -211,18 +213,21 @@ class Preload(unittest.TestCase):
 
             # The tree exposes sizes but omits locator counts and storage gaps.
             # Check the entire refusal before trying ordinary pinned reads.
-            for pin, path, data, status in [
-                (wide, "p64", bytes([64]), 502),
-                (split, "b", bytes([1, 2]), 400),
+            for pin, path, data in [
+                (wide, "p64", bytes([64])),
+                (split, "b", bytes([1, 2])),
             ]:
                 with self.subTest(path=path), reader(pin) as fs:
                     pages, before = fs.pages, fs.api.json("meter")
-                    with self.assertRaisesRegex(live.astra.Error, f"HTTP {status}"):
+                    with lab.server.origin.view(pin) as view, patch.object(
+                        view.reader, "read_small", side_effect=AssertionError("unexpected native read")
+                    ):
                         fs.api.preload(fs)
                     self.assertIs(fs.pages, pages)
                     self.assertEqual(fs.status()["received"], 0)
                     self.assertEqual(fs.api.json("meter"), before)
                     self.assertEqual(fs.read(fs.paths[path], 0, live.PAGE), data)
+                    self.assertEqual(fs.api.json("meter")["ranges"], before["ranges"] + 1)
 
     def test_only_exact_pin_and_eligible_files_bypass_pages(self):
         files = {"one": b"012345", "empty": b"", "big": bytes(16385), "._ignored": b"omit"}
@@ -259,6 +264,32 @@ class Preload(unittest.TestCase):
                 self.assertEqual(fs.read(fs.paths[miss], 0, size), files[miss])
                 fs.api.read.assert_called_once()
                 self.assertEqual(fs.status()["received"], (n + 1) * size)
+
+    def test_decline_only_an_explicit_layout_refusal_for_this_request(self):
+        fs = self.connect({"a": b"x"})
+        pages = fs.pages
+        request = live.astra.encode({"commit": PIN, "paths": ["a"]})
+        body = live.astra.encode({"error": "unsupported_small_layout"})
+        headers = {"Content-Type": "application/json",
+                   "X-Astra-Request-SHA256": hashlib.sha256(request).hexdigest()}
+        for change in [
+            (400, body, headers), (502, body, headers), (422, b"{}", headers),
+            (422, body, {"Content-Type": "application/json"}),
+            (422, body, headers | {"Content-Type": "text/plain"}),
+            (422, body, headers | {"X-Astra-Commit": OTHER}),
+            (422, body, headers | {"X-Astra-Request-SHA256": "0" * 64}),
+            (422, body, headers | {"X-Astra-SHA256": hashlib.sha256(body).hexdigest()}),
+            (422, body, headers | {"Transfer-Encoding": "chunked"}),
+        ]:
+            self.change = change
+            with self.subTest(change=change), self.assertRaises(live.astra.Error):
+                fs.api.preload(fs)
+            self.assertIs(fs.pages, pages)
+        self.change = 422, body, headers
+        fs.api.preload(fs)
+        self.assertIs(fs.pages, pages)
+        self.assertEqual(fs.read(fs.paths["a"], 0, 1), b"x")
+        fs.api.read.assert_called_once()
 
     def test_reject_entire_batch_even_if_first_item_verified(self):
         fs = self.connect({"a": b"ab", "b": b"cd"})

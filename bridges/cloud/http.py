@@ -221,7 +221,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _small(self):
         fields = self._body(256 << 10)
-        data = self.server.origin.read_small(fields)
+        report_layout = self.one("X-Astra-Report-Layout") == "1"
+        data = self.server.origin.read_small(fields, report_layout=report_layout)
         headers = {
             "X-Astra-Commit": fields["commit"],
             "X-Astra-SHA256": hashlib.sha256(data).hexdigest(),

@@ -42,6 +42,7 @@ ID = re.compile(r"[0-9a-f]{64}")
 MAX_READ = 1 << 20
 MAX_SMALL_FILES = 2048
 MAX_SMALL_SIZE = 16 << 10
+MAX_SMALL_RANGES = 64  # reader_small.blood small_plan
 MAX_FRAMES = 512
 MAX_SCANS = 8
 MAX_INDEX = 512 << 20
@@ -259,6 +260,28 @@ class VerifiedFrames:
             self.blocks.clear()
 
 
+class UnsupportedSmallLayout(Exception):
+    """A valid selection cannot use the native small-file protocol."""
+
+
+def _too_many_small_ranges(chunks):
+    # Count connected spans only. Native planning, reads and verification
+    # stay authoritative. A native zero reply is never a layout signal.
+    if len(chunks) <= MAX_SMALL_RANGES:
+        return False
+    prior = None
+    count = 0
+    for _, size, pack, start, total, _ in sorted(chunks, key=lambda loc: (loc[2], loc[3])):
+        if pack != prior:
+            prior, length, end = pack, total, -1
+        elif total != length:
+            raise OSError(errno.EIO, "inconsistent pack length")
+        if start > end:
+            count += 1
+        end = max(end, start + size)
+    return count > MAX_SMALL_RANGES
+
+
 class Snapshot:
     def __init__(
         self,
@@ -319,13 +342,14 @@ class Snapshot:
             self.reader = _Stream(self.engine, self.id, *self._options)
         return self.reader
 
-    def read_small(self, paths):
+    def read_small(self, paths, *, report_layout=False):
         """Return a verified concatenation without populating the frame cache."""
         if self.reader is None or not self.reader.batch_small:
             raise ValueError("batch reads disabled")
         if not 1 <= len(paths) <= MAX_SMALL_FILES or len(set(paths)) != len(paths):
             raise ValueError("expected distinct paths")
         length = 0
+        chunks = []
         for path in paths:
             entry = self.entries.get(path)
             if not entry or entry["kind"] != "file":
@@ -333,11 +357,18 @@ class Snapshot:
             length += entry["size"]
             if entry["size"] > MAX_SMALL_SIZE or length > MAX_READ:
                 raise OverflowError("batch exceeds size limits")
-            if not entry["size"] or len(entry["chunks"]) != 1:
-                raise ValueError("expected nonempty single-chunk files")
+            if not entry["size"] or not entry["chunks"]:
+                raise ValueError("expected nonempty files")
+            if len(entry["chunks"]) == 1:
+                chunks.append(entry["chunks"][0])
+            elif not report_layout:
+                raise ValueError("expected single-chunk files")
         with self._lock:
             if self._closed:
                 raise OSError(errno.EBADF, "snapshot is closed")
+            # Validate every path and the aggregate size before declining.
+            if report_layout and (len(chunks) != len(paths) or _too_many_small_ranges(chunks)):
+                raise UnsupportedSmallLayout
             return self._stream().read_small(paths, length)
 
     def _fetch(self, path, offset, length):

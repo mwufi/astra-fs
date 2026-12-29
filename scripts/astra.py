@@ -174,7 +174,8 @@ class Gateway:
     def close(self):
         self.conn.close()
 
-    def request(self, method, target, *, body=None, headers=None, limit=METADATA, timeout=90):
+    def request(self, method, target, *, body=None, headers=None, limit=METADATA, timeout=90,
+                error_limits=None):
         if method in ("HEAD", "GET"):
             timeout = min(timeout, self.read_timeout)
         if self.operation_timeout is not None:
@@ -198,7 +199,12 @@ class Gateway:
                 self.conn.sock.settimeout(timeout)
             self.conn.request(method, "/v1/" + target, body, fields)
             response = self.conn.getresponse()
-            if not 200 <= response.status < 300:
+            # Explicit protocol replies use the same strict framing as file
+            # data, with a separate byte limit for each accepted error.
+            accepted = error_limits is not None and response.status in error_limits
+            if accepted:
+                limit = error_limits[response.status]
+            elif not 200 <= response.status < 300:
                 error = {409: Conflict, 412: Conflict}.get(response.status, Error)
                 if response.status in (408, 429, 500, 502, 503, 504):
                     error = Interrupted
@@ -216,7 +222,8 @@ class Gateway:
                 raise failure
             require(
                 response.status == (206 if "Range" in fields else 200)
-                or (method in ("POST", "PUT") and response.status == 201),
+                or (method in ("POST", "PUT") and response.status == 201)
+                or accepted,
                 "unexpected response status",
             )
             length = response.getheader("Content-Length", "")

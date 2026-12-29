@@ -28,7 +28,7 @@ For elastic capacity use a dedicated private `s3://bucket/prefix` as the store. 
 
 ## Protocol
 
-All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not put tokens in URLs. Use percent-encoded query values, including %2B for literal plus. JSON writes use Content-Type application/json and a Content-Length. The local HTTP adapter accepts up to 24 connections, 64 KiB JSON inputs, 32 MiB metadata responses, and 8 MiB binary bodies. The one larger JSON route, `POST /v1/patch`, accepts up to 8 MiB including base64. The service targets trusted, bounded workspaces. Keep the loopback-only transport behind a proxy with connection, timeout, rate, request and log controls. It does not support arbitrary untrusted tenants.
+All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not put tokens in URLs. Use percent-encoded query values, including %2B for literal plus. JSON writes use Content-Type application/json and a Content-Length. The local HTTP adapter accepts up to 24 connections, 64 KiB JSON inputs, 32 MiB metadata responses, and 8 MiB binary bodies. Two JSON routes have larger limits. `POST /v1/patch` accepts up to 8 MiB including base64 and the optional `POST /v1/small` accepts up to 256 KiB. The service targets trusted, bounded workspaces. Keep the loopback-only transport behind a proxy with connection, timeout, rate, request and log controls. It does not support arbitrary untrusted tenants.
 
 | Request | Result |
 | --- | --- |
@@ -40,6 +40,7 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 | GET /v1/log?ref=main&limit=20 | Up to 100 first-parent commits, newest first |
 | HEAD /v1/file?ref=ID&path=PATH | Size, strong ETag and range support, with no body |
 | GET /v1/file?ref=ID&path=PATH | One byte range, verified before responding. Pin the ID returned by tree and keep the ETag stable |
+| POST /v1/small | Read one bounded batch from a fixed commit when `GET /v1/access` advertises `batch_small: true` |
 | GET /v1/meter | Workspace-wide process counters, reset on restart |
 | POST /v1/fork | Create a new branch from an exact base ID, subject to a fork grant |
 | POST /v1/apply | Publish ordered folder, rename, delete or permission changes in one conditional commit |
@@ -52,6 +53,14 @@ All routes under `/v1` require one `Authorization: Bearer TOKEN` header. Do not 
 For each regular file, `content_id` is lowercase SHA-256 hex over the ASCII string `astra-content-v1`, a zero byte, and each ordered chunk’s raw 32-byte digest followed by its 8-byte unsigned big-endian length. It excludes path, mode, time and pack location. It identifies chunk sequences, so a different chunking of identical bytes can produce a different ID. It is distinct from the full-file SHA-256 supplied at upload. [Viewing copies](VIDEO-PUBLISH.md) use this field to avoid showing a stale encode after an edit.
 
 The [HTTP range protocol](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) uses inclusive start and end offsets. A successful range returns 206 and an exact Content-Range. A malformed, multiple or unsatisfiable range gets 416 with the object size. A requested transfer over 8 MiB, including an unbounded GET of a large asset, gets 413. The gateway never silently substitutes an entire large file. A single strong If-Match validator protects subsequent reads. Each response carries X-Astra-SHA256 for its body. The meter counts verified file payload bytes handed to the HTTP layer, including buffered responses that a client might cancel. This excludes metadata, TLS, protocol overhead and server-side storage reads. `--trace` logs offsets and sizes, plus native reader I/O totals on reader shutdown.
+
+### Optional small-file batches
+
+Start the gateway with `--bin ./drift --batch-small`. Send `{"commit":"<full lowercase ID>","paths":["a","b"]}` to `POST /v1/small` with 1–2,048 distinct relative paths. Each must name a nonempty regular file of at most 16 KiB. A batch permits one chunk per file, 1 MiB total and 64 disjoint storage ranges after combining touching and overlapping spans in each pack.
+
+HTTP 200 returns `application/octet-stream` in request order with `X-Astra-Commit` and `X-Astra-SHA256`. Use sizes from the same pinned tree to split the body. Check its length, commit, body digest and every single-chunk `content_id` before caching any bytes. Successful batches increment `small_batches`, `small_files` and `file_bytes`.
+
+A client may send `X-Astra-Report-Layout: 1`. For a valid selection with multiple chunks in a file or more than 64 ranges, the gateway replies before reading packs with HTTP 422, `application/json`, exactly `{"error":"unsupported_small_layout"}`, `X-Astra-Commit` and `X-Astra-Request-SHA256`. The latter is lowercase SHA-256 hex over the request encoded by Python `json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()`. This reply has no file digest. Only this exact refusal for the same commit and request permits the [pinned mount](LIVE-MOUNT.md#choose-a-branch-or-a-fixed-commit) to continue with ordinary reads. Older gateways may ignore the header. Generic errors and failed verification still stop preload.
 
 ### Direct R2 download counters
 

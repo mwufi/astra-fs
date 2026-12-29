@@ -59,8 +59,10 @@ class SmallGateway(unittest.TestCase):
                 self.server.shutdown()
                 thread.join(5)
 
-    def request(self, body=None, *, route="/v1/small", status=200, actor="viewer"):
+    def request(self, body=None, *, route="/v1/small", status=200, actor="viewer", report_layout=False):
         headers = {"Content-Type": "application/json"}
+        if report_layout:
+            headers["X-Astra-Report-Layout"] = "1"
         if actor:
             token = (self.root / f"tokens/{actor}.token").read_text().strip()
             headers["Authorization"] = "Bearer " + token
@@ -149,6 +151,9 @@ class SmallGateway(unittest.TestCase):
                 self.request(dict(valid, paths=["a", absent]), status=404)
             self.request(dict(valid, commit="0"*64), status=404)
             self.request(dict(valid, paths=["large"]), status=413)
+            # A split file cannot turn any other input error into a layout refusal.
+            for path, code in [("missing", 404), ("empty", 400), ("large", 413)]:
+                self.request(dict(valid, paths=["split", path]), status=code, report_layout=True)
             self.request(dict(valid, paths=[str(i) for i in range(2049)]), status=413)
             raw = json.dumps(valid).encode().ljust(256 << 10)
             self.request(raw + b" ", status=413)
@@ -178,9 +183,19 @@ class SmallGateway(unittest.TestCase):
             self.assertTrue(data == b"".join(files[name] for name in names))
             self.request(dict(commit=pin, paths=names[:-1] + ["larger"]), status=413)
             # 65 disjoint ranges trigger a native zero response on a valid request.
-            self.request(dict(commit=pin, paths=names[:130:2]), status=502)
+            sparse = dict(commit=pin, paths=names[:130:2])
+            self.request(sparse, status=502)
             self.assertIs(view.reader.process, proc)
+            headers, body = self.request(sparse, report_layout=True, status=422)
+            self.assertEqual(json.loads(body), {"error": "unsupported_small_layout"})
+            self.assertEqual(headers["X-Astra-Commit"], pin)
+            canonical = json.dumps(sparse, sort_keys=True, separators=(",", ":")).encode()
+            self.assertEqual(headers["X-Astra-Request-SHA256"], hashlib.sha256(canonical).hexdigest())
             self.assertEqual(self.get("/v1/meter")["small_files"], 2048)
+            # Joining two runs makes this larger request fit in 64 ranges.
+            sparse["paths"].append(names[1])
+            _, data = self.request(sparse, report_layout=True)
+            self.assertEqual(data, b"".join(files[n] for n in sparse["paths"]))
             name = names[1]
             self.assertEqual(self.request(route=f"/v1/file?ref={pin}&path={name}")[1], files[name])
 
@@ -225,8 +240,9 @@ class SmallGateway(unittest.TestCase):
         pin = self.publish({"a": file(a), "bad": file(bad)})
         with self.serve(), self.server.origin.view(pin) as view:
             self.request(dict(commit=pin, paths=["a", "bad"]), status=502)
+            self.request(dict(commit=pin, paths=["a", "bad"]), status=502, report_layout=True)
             with patch.object(view.reader, "_receive", return_value=mount.LENGTH.pack(5)):
-                self.request(dict(commit=pin, paths=["a"]), status=502)
+                self.request(dict(commit=pin, paths=["a"]), status=502, report_layout=True)
             self.assertIsNone(view.reader.process)
             self.assertEqual(self.get("/v1/meter")["file_bytes"], 0)
             self.assertEqual(self.request(dict(commit=pin, paths=["a"]))[1], b"good")

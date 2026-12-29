@@ -101,10 +101,22 @@ class PreloadGateway(astra.Gateway):
         if not paths:
             return
 
+        request = astra.encode({"commit": pin, "paths": paths})
+        refusal = astra.encode({"error": "unsupported_small_layout"})
         response, body = self.request(
-            "POST", "small", body=astra.encode({"commit": pin, "paths": paths}),
-            headers={"Content-Type": "application/json"}, limit=total,
+            "POST", "small", body=request, limit=total, error_limits={422: len(refusal)},
+            headers={"Content-Type": "application/json", "X-Astra-Report-Layout": "1"},
         )
+        if response.status == 422:
+            # Only a preflight refusal for this exact selection permits lazy reads.
+            astra.require(
+                response.getheader("Content-Type") == "application/json" and body == refusal
+                and response.getheader("X-Astra-Commit") == pin
+                and response.getheader("X-Astra-SHA256") is None
+                and response.getheader("X-Astra-Request-SHA256") == hashlib.sha256(request).hexdigest(),
+                "invalid small-file layout refusal",
+            )
+            return
         astra.require(
             response.status == 200 and response.getheader("Content-Type") == "application/octet-stream"
             and response.getheader("X-Astra-Commit") == pin and isinstance(body, bytes) and len(body) == total

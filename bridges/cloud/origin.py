@@ -24,7 +24,9 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
-from bridges.mount import MAX_SMALL_FILES, Engine, Snapshot, VerifiedFrames, revision_id
+from bridges.mount import (
+    MAX_SMALL_FILES, Engine, Snapshot, UnsupportedSmallLayout, VerifiedFrames, revision_id,
+)
 from reference.driftfs.cache import Corrupt, digest
 from reference.driftfs.layout import FRAME, MAX_PAGE, Packer, check_path, check_target, encode, key
 from reference.driftfs.repo import Repo
@@ -687,7 +689,7 @@ class Origin:
             self._views.clear()
             self._frames.clear()
 
-    def read_small(self, fields):
+    def read_small(self, fields, *, report_layout=False):
         if not self.batch_small:
             raise Error(404, "unknown operation")
         if fields.keys() != {"commit", "paths"}:
@@ -703,7 +705,12 @@ class Origin:
             raise Error(400, "duplicate path")
         with self.view(pin) as view:
             try:
-                return view.read_small(paths)
+                return view.read_small(paths, report_layout=report_layout)
+            except UnsupportedSmallLayout:
+                raise Error(422, "unsupported_small_layout", **{
+                    "X-Astra-Commit": pin,
+                    "X-Astra-Request-SHA256": hashlib.sha256(encode(fields)).hexdigest(),
+                }) from None
             except FileNotFoundError:
                 raise Error(404, "file unavailable") from None
             except OverflowError:
