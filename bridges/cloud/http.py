@@ -84,6 +84,7 @@ class Gateway(ThreadingHTTPServer):
         self.patch_slots = threading.BoundedSemaphore(2)
         self.meter_lock = threading.Lock()
         self.meter = Counter(file_bytes=0, ranges=0, whole_files=0, upload_bytes=0)
+        self.storage_meter = None
         self.trace = trace
         self.next_gc = time.monotonic() + 60
         super().__init__(address, Handler)
@@ -302,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/v1/meter" and not params:
                 with self.server.meter_lock:
                     snapshot = dict(self.server.meter)
+                if self.server.storage_meter is not None:
+                    snapshot.update(self.server.storage_meter())
                 return self._json(snapshot)
             ref = params.pop("ref", "main")
             if route == "/v1/head" and not params:

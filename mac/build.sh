@@ -3,10 +3,11 @@
 set -euo pipefail
 
 usage() {
-    echo 'Usage: mac/build.sh [--output DIR] [--universal] [--with-finder] [--with-workspace] [--app-only | --zip]'
+    echo 'Usage: mac/build.sh [--output DIR] [--universal] [--with-finder] [--with-workspace] [--with-r2] [--app-only | --zip]'
     echo 'The default build produces an app, a read-only disk image and a SHA-256 file.'
     echo 'Use --with-finder to bundle the live Finder drive.'
     echo 'Use --with-workspace to include a local workspace and the generated sample video.'
+    echo 'Use --with-r2 to include the workspace, private R2 helper and bundled Python S3 SDK.'
     echo 'Use --zip to add an app archive or --app-only to skip all packaging.'
 }
 
@@ -20,6 +21,7 @@ output="$root/test-results/mac"
 mode=dmg
 finder=no
 workspace=no
+r2=no
 arch="$(uname -m)"
 while (($#)); do
     case "$1" in
@@ -31,6 +33,7 @@ while (($#)); do
         --universal) arch=universal ;;
         --with-finder) finder=yes ;;
         --with-workspace) workspace=yes ;;
+        --with-r2) workspace=yes; r2=yes ;;
         --app-only|--zip)
             [[ "$mode" == dmg ]] || fail 'Choose either --app-only or --zip'
             mode="${1#--}" ;;
@@ -101,7 +104,11 @@ cat LICENSE > "$resources/LICENSE.txt"
 xcrun --sdk macosx swift -swift-version 5 mac/Packaging/Icon.swift "$work/Astra.iconset"
 iconutil -c icns "$work/Astra.iconset" -o "$resources/Astra.icns"
 if [[ "$workspace" == yes ]]; then
-    bash mac/Local/package.sh "$resources/Workspace"
+    if [[ "$r2" == yes ]]; then
+        bash mac/Local/package.sh "$resources/Workspace" --with-r2
+    else
+        bash mac/Local/package.sh "$resources/Workspace"
+    fi
     [[ -d "$resources/Workspace" && ! -L "$resources/Workspace" ]] ||
         fail 'Missing workspace directory'
     python3 scripts/media_lab/sample.py "$resources/Workspace/Tide.mp4"

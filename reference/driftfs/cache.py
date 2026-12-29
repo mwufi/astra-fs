@@ -72,6 +72,7 @@ class Cache:
         self.disk = disk
         self.root = Path(root).expanduser().resolve() / "drift-v1" if root and disk else None
         self.size = 0
+        self._hits = 0
         self.new_bytes = 0
         self.hot = OrderedDict()
         self.lock = threading.Lock()
@@ -92,11 +93,18 @@ class Cache:
                     self.size -= len(self.hot.popitem(last=False)[1])
         return data
 
+    @property
+    def hits(self):
+        """Verified cache lookups that returned bytes, including metadata and frames."""
+        with self.lock:
+            return self._hits
+
     def peek(self, key):
         check_id(key)
         with self.lock:
             if key in self.hot:
                 self.hot.move_to_end(key)
+                self._hits += 1
                 return self.hot[key]
         if self.root:
             path = self.root / key
@@ -106,6 +114,8 @@ class Cache:
                 return None
             if digest(data) != key:
                 return None  # The next loader replaces a damaged entry atomically.
+            with self.lock:
+                self._hits += 1
             with contextlib.suppress(FileNotFoundError):
                 os.utime(path, follow_symlinks=False)
             return self._remember(key, data)

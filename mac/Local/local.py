@@ -72,10 +72,44 @@ def sync(path):
         os.close(fd)
 
 
+def create_access(access):
+    from scripts import astra_auth
+
+    if astra_auth.main(
+        ["init", "--auth-file", str(access / "clients.json"), "--output-dir", str(access)]
+    ):
+        raise ValueError("credential setup failed")
+
+
+@contextlib.contextmanager
+def publish_port(access, server):
+    # A crash can leave an obsolete port file. Publish the new port
+    # atomically under the home lock before announcing readiness.
+    port = access / "port"
+    if os.path.lexists(port):
+        check_private(port)
+        with port.open("rb") as stream:
+            previous = stream.read(7)
+        if (
+            not previous.endswith(b"\n")
+            or not previous[:-1].isdigit()
+            or not 1 <= int(previous) <= 65535
+        ):
+            raise ValueError("unexpected port file")
+    fd, temporary = tempfile.mkstemp(dir=access, prefix=".port-")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(f"{server.server_port}\n")
+        os.replace(temporary, port)
+        yield server
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+        port.unlink(missing_ok=True)
+
+
 def prepare(home):
     """Publish the complete seed by rename. A populated directory always wins."""
     from reference.driftfs.repo import Repo
-    from scripts import astra_auth
 
     if os.path.lexists(home):
         check_private(home, directory=True)
@@ -84,13 +118,9 @@ def prepare(home):
     home.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".astra-setup-", dir=home.parent) as tmp:
         ready = Path(tmp) / "workspace"
-        access = ready / "access"
         ready.mkdir(mode=0o700)
         (ready / "state").mkdir(mode=0o700)
-        if astra_auth.main(
-            ["init", "--auth-file", str(access / "clients.json"), "--output-dir", str(access)]
-        ):
-            raise ValueError("credential setup failed")
+        create_access(ready / "access")
         sample = Path(tmp) / "example"
         (sample / "Movies").mkdir(parents=True)
         (sample / "Projects").mkdir()
@@ -163,28 +193,8 @@ def workspace(home):
         )
         with astra_gateway.serve(args) as server:
             server.origin.resolve("main")
-            # A crash can leave an obsolete port file. Publish the new port
-            # atomically under the home lock before announcing readiness.
-            port = access / "port"
-            if os.path.lexists(port):
-                check_private(port)
-                with port.open("rb") as stream:
-                    previous = stream.read(7)
-                if (
-                    not previous.endswith(b"\n")
-                    or not previous[:-1].isdigit()
-                    or not 1 <= int(previous) <= 65535
-                ):
-                    raise ValueError("unexpected port file")
-            fd, temporary = tempfile.mkstemp(dir=access, prefix=".port-")
-            try:
-                with os.fdopen(fd, "w") as stream:
-                    stream.write(f"{server.server_port}\n")
-                os.replace(temporary, port)
+            with publish_port(access, server):
                 yield server
-            finally:
-                Path(temporary).unlink(missing_ok=True)
-                port.unlink(missing_ok=True)
     finally:
         os.close(lock)
 

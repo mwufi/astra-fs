@@ -53,6 +53,21 @@ For each regular file, `content_id` is lowercase SHA-256 hex over the ASCII stri
 
 The [HTTP range protocol](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) uses inclusive start and end offsets. A successful range returns 206 and an exact Content-Range. A malformed, multiple or unsatisfiable range gets 416 with the object size. A requested transfer over 8 MiB, including an unbounded GET of a large asset, gets 413. The gateway never silently substitutes an entire large file. A single strong If-Match validator protects subsequent reads. Each response carries X-Astra-SHA256 for its body. The meter counts verified file payload bytes handed to the HTTP layer, including buffered responses that a client might cancel. This excludes metadata, TLS, protocol overhead and server-side storage reads. `--trace` logs offsets and sizes, plus native reader I/O totals on reader shutdown.
 
+### Direct R2 download counters
+
+The Mac’s direct R2 helper adds an optional `r2` object to authenticated `GET /v1/meter` responses. The existing top-level `file_bytes` still counts data sent toward clients. A 71-byte file read can fetch a 128 KiB verification frame from R2. Reading the same pinned span from a warm cache adds another 71 to `file_bytes` and zero to `r2.pack_bytes`.
+
+| Integer field under `r2` | Scope |
+| --- | --- |
+| `received_bytes` | Sum of pack and metadata response body bytes consumed by the SDK, including repeated transfers |
+| `pack_bytes`, `metadata_bytes` | File data packs, and separately refs, commits, pages and list responses |
+| `get_requests` | Sum of `pack_requests` and `metadata_requests` |
+| `pack_requests`, `metadata_requests` | Successful S3 GET responses in each category |
+| `range_requests`, `list_requests` | Subsets counting 206 object responses and successful list pages respectively |
+| `cache_hits` | Successful verified cache lookups for metadata, packs, chunks and frames. One file read can use several lookups |
+
+These counters cover startup and all clients of one running R2 helper. They reset on reconnect. They exclude uploads, HTTP headers, TLS, failed S3 responses, bytes the SDK never returned, other machines and separate folder import, verification or restore processes. Read the meter before and after an isolated operation for its delta. Collecting the meter itself makes no storage request.
+
 ## Change files and folders
 
 Read `GET /v1/tree?ref=main` and use its exact 64-character lowercase hex commit ID in `base`. For example, if `renders/latest.mp4` is the only item in `renders` and `published` is absent, send this JSON to `POST /v1/apply` after substituting the ID.

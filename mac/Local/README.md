@@ -15,6 +15,23 @@ python3 scripts/media_lab/sample.py "$dest/Tide.mp4"
 
 The sample generation step requires FFmpeg at build time and can be omitted when testing the helper alone. Package only a trusted checkout. The script requires an absent or empty destination and copies an explicit list of Python modules. It creates empty package markers to keep imports local. The app builder supplies the license, sample and signature separately. Finish writing resources before signing the app.
 
+## Optional private R2 workspace
+
+`mac/build.sh --with-r2` includes the local workspace and a separate R2 helper. The build installs hash-pinned, pure Python wheels under `Workspace/SDK`, with licenses and notices in each distribution’s `.dist-info` directory. The app uses an installed Python 3.10+ interpreter and needs no runtime package installation. To prefetch dependencies on a connected build machine and then assemble the bundle offline, run these commands from the repository root.
+
+```sh
+wheels="$(mktemp -d)"
+python3 -IB -m pip download --only-binary=:all: --require-hashes \
+    --dest "$wheels" -r mac/Local/r2-requirements.txt
+ASTRA_R2_WHEELS="$wheels" mac/build.sh --universal --with-finder --with-r2
+```
+
+The desktop launches `python3 -ISB Workspace/r2.py --home PROFILE` with a private stdin pipe. One newline-terminated JSON object supplies the Cloudflare S3 HTTPS endpoint, bucket, prefix, access key ID, secret access key, optional session token and an explicit initialization flag. The helper uses a process-local SDK session, ignores inherited AWS settings and writes only local gateway credentials under `PROFILE/access`. The profile binds its upload state to one endpoint, bucket and prefix. Keep that directory private. Use a dedicated prefix in an existing private bucket. Creation checks that it is empty before publishing the first branch with a conditional write. Reconnect with creation disabled, including after a lost confirmation. Preserve the workspace and the local source if the outcome is uncertain.
+
+On success the helper returns one line with the loopback port and stays alive while the parent holds stdin open. The authenticated [gateway meter](../../docs/GATEWAY.md#direct-r2-download-counters) reports downloads across that process. For a folder action, a separate `--folder` invocation takes the connection object with initialization disabled, followed by a second JSON line describing the action. It requires a previously connected profile and sends progress records followed by one result or error. It leaves the gateway’s staging ledger alone. SIGINT and SIGTERM request cooperative cancellation. Check the branch before retrying an interrupted publication.
+
+To test without a Cloudflare account, use a Python environment with Moto’s server dependencies and boto3. `DRIFT_TEST_MOTO=1 python3 -IB mac/Local/test_r2.py` builds a disposable bundle and runs it against a loopback emulator with synthetic credentials. Set `ASTRA_R2_WHEELS` to the prefetched directory for offline packaging. Only the test launcher permits loopback S3 endpoints.
+
 ## Launch from the app
 
 Use a trusted Python 3.10+ installation with SQLite support. The app bundle supplies the workspace source. No Python package downloads, FUSE drivers, server credentials or network connection are needed. Verify the interpreter version first because Apple's command line tools can supply an older Python.

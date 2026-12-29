@@ -58,7 +58,7 @@ python3 "$client" pull job --only tools/render.py --only assets/sky.exr \
 - `--only` selects an exact file or a complete directory subtree. Repeated selections count once. Missing paths and selected symlinks fail before transfer.
 - Exports use private directories and files, without restoring execute bits or timestamps. They refuse to follow symlinks below the destination or replace existing files. Use a trusted local directory on a filesystem supporting hard links. Each complete file becomes visible individually. A failure can leave earlier files and empty directories.
 - Reads pin the commit first and use [HTTP byte ranges](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2) of at most 8 MiB. The client checks the 206 status, exact span, size, commit, strong ETag and SHA-256 for each response. The gateway supplies the digest and is trusted to verify the origin.
-- `meter` reports gateway-wide payload counters since startup. Isolate other clients when comparing deltas. These counts exclude metadata, transport and the extra bytes needed to verify chunks at the storage service.
+- `meter` reports gateway-wide payload counters since startup. Isolate other clients when comparing deltas. The top-level file counter excludes metadata, transport and the extra bytes needed to verify chunks at the storage service. The Mac’s direct R2 helper also reports [separate R2 download counters](GATEWAY.md#direct-r2-download-counters).
 
 ## Keep the write tied to the inputs
 
