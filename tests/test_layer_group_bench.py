@@ -77,9 +77,37 @@ class Controller(unittest.TestCase):
         self.assertEqual(labels.count("2/2"), 6)
         self.assertEqual(labels.count("Same file"), 3)
         self.assertEqual(labels.count("One each"), 3)
+        self.assertIn("Grouped local fsync on Linux FUSE", labels)
+        limit = "does not test remote publication or recovery after power loss"
+        self.assertIn(limit, " ".join(labels))
+        self.assertIn(limit, root.find("{*}desc").text)
+        with patch.dict(data["scripts"], {"layer_mount.py": bench.sha(b"other")}):
+            with self.assertRaisesRegex(ValueError, "revisions"):
+                chart.render(data)
         data["rows"][0]["observer"].clear()
         with self.assertRaisesRegex(ValueError, "stale observer"):
             chart.render(data)
+
+    def test_chart_units_and_paired_differences(self):
+        data = simulated()
+        data.update(system=dict(platform="linux"), scripts=bench.programs(), worker=bench.sha(b"test"))
+        for row in data["rows"]:
+            pair, n, layout, mode = row["cell"]
+            for writer, samples in enumerate(row["samples"]):
+                for sample in samples:
+                    if n == 1 and layout == "same" and mode == "group":
+                        # One tie and one longer grouped trial. Neither pair favors grouping.
+                        sample[2] += 25 if pair == 0 else 75
+                    if writer == 7 and mode == "single":
+                        sample[2] += 25  # Separate total p95 and finish gap from p50 and start skew.
+                    sample[:] = [t * 100_000 for t in sample]
+        root = ElementTree.fromstring(chart.render(data))
+        labels = [e.text for e in root.iter("{http://www.w3.org/2000/svg}text")]
+        self.assertEqual(labels.count("0/2"), 1)
+        self.assertIn("+10.0 ms", labels)
+        # Eight callers, four rounds. The last writer finishes 3.2 ms after the first.
+        for value in ("52.8", "10.00", "12.50", "3.20", "4/32", "-20.0 ms"):
+            self.assertIn(value, labels)
 
     def test_bad_receipts_and_missing_samples(self):
         baseline = simulated()

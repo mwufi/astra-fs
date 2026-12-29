@@ -19,9 +19,10 @@ def draw(stats, pairs, rounds):
     svg = [
         '<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="866" viewBox="0 0 1240 866" '
         'role="img" aria-labelledby="title desc">',
-        '<title id="title">Grouped file sync on Linux FUSE</title>',
-        '<desc id="desc">Single-threaded and grouped file sync after 4 KiB writes. '
-        'The bars compare median active times across paired mount trials. Lower is faster.</desc>',
+        '<title id="title">Grouped local fsync on Linux FUSE</title>',
+        '<desc id="desc">Single-threaded and grouped fsync after 4 KiB writes. Grouping also enables threaded callbacks. '
+        'Bars compare median active times across paired trials. Lower is faster. '
+        'This measures local completion only. It does not test remote publication or recovery after power loss.</desc>',
         '<rect width="1240" height="866" fill="#fbfcff" rx="18"/>',
         '<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif" '
         'style="font-variant-numeric:tabular-nums">',
@@ -37,7 +38,7 @@ def draw(stats, pairs, rounds):
     def rule(y):
         svg.append(f'<path d="M36 {y}H1204" stroke="#d8dfea"/>')
 
-    text(36, 55, "Grouped file sync on Linux FUSE", 33, weight=710)
+    text(36, 55, "Grouped local fsync on Linux FUSE", 33, weight=710)
     text(36, 89, f"4 KiB write + fsync   ·   {pairs} pairs per case   ·   {rounds} rounds per trial", 18, MUTED)
     for x, label, color in ((810, "Single-threaded", SINGLE), (1032, "Group sync", GROUP)):
         bar(x, 52, 23, color)
@@ -46,7 +47,8 @@ def draw(stats, pairs, rounds):
     text(36, 147, "Writers", 16, MUTED)
     text(127, 147, "Layout", 16, MUTED)
     text(282, 147, "Active time  ·  ms", 16, MUTED)
-    for x, label in ((696, "p50 ms"), (805, "p95 ms"), (932, "Skew p95"), (1065, "Batches"), (1204, "Group lower")):
+    for x, label in ((696, "Total p50"), (805, "Total p95"), (946, "Finish gap p95"),
+                     (1065, "Batches"), (1204, "Group lower")):
         text(x, 147, label, 16, MUTED, "end")
     rule(165)
     for index, case in enumerate(stats):
@@ -61,7 +63,7 @@ def draw(stats, pairs, rounds):
                 (599, f'{row["active"]/1e6:.1f}'),
                 (696, f'{row["total"]["median"]/1e6:.2f}'),
                 (805, f'{row["total"]["p95"]/1e6:.2f}'),
-                (932, f'{row["finish"]["p95"]/1e6:.2f}'),
+                (946, f'{row["finish"]["p95"]/1e6:.2f}'),
                 (1065, f'{row["batches"]:g}/{row["calls"]}'),
             ):
                 text(x, y + dy, value, 17, color, "end", 650)
@@ -71,13 +73,14 @@ def draw(stats, pairs, rounds):
         rule(y + 50)
 
     lines = [
-        "Active time sums round windows from first write to last sync. Bars show trial medians. Lower is faster.",
-        "Caller p50 and p95 include write and sync. Skew is the time between first and last sync returns in a round, in ms.",
-        "Batches show median dirty WAL batches per trial over fsync calls. Group lower counts trials with less active time.",
-        "Signed differences are paired medians of grouped minus single-threaded active time. Negative values favor grouping.",
+        "This measures local completion only. It does not test remote publication or recovery after power loss. All times are in milliseconds.",
+        "Bars show median active time per trial, summing each round from first write start to last fsync return. Lower is faster.",
+        "Total includes each caller’s write and fsync. Finish gap runs from the first to the last fsync return in a round.",
+        "Batches show median dirty WAL batches / fsync calls per trial. Group lower counts pairs with shorter grouped active time.",
+        "Signed values give the median paired difference, grouped minus single-threaded. Grouping also enables threaded callbacks.",
     ]
     for i, line in enumerate(lines):
-        text(36, 752 + i * 28, line, 16, MUTED, weight=500)
+        text(36, 744 + i * 24, line, 16, MUTED, weight=500)
     return "\n".join([*svg, "</g></svg>", ""])
 
 
