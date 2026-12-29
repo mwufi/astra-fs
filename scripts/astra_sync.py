@@ -41,6 +41,10 @@ else:
 require = astra.require
 DIR = "dir"
 MESSAGE = "Astra folder sync"
+UNCERTAIN = (
+    "cannot verify an interrupted upload. Keep this folder and its sync state, "
+    "check the branch history and gateway receipts, then retry"
+)
 PRIVATE = re.compile(rb"astra_v1_[a-f0-9]{64}|-----BEGIN [A-Z ]{0,48}PRIVATE KEY-----")
 SENSITIVE_NAME = re.compile(r"(?:^|[._-])(credentials?|secrets?|tokens?)(?:[._-]|$)")
 
@@ -959,22 +963,92 @@ class Sync:
             "sha256": row["sha"], "size": row["stamp"][2], "message": MESSAGE,
         }
 
+    def upload_id(self, request):
+        # Match Staging.begin's owner-bound ID for this flat v1 request. Persist
+        # only the public receipt suffix in case the grant changes before recovery.
+        owner = hashlib.sha256(self.api.token.encode("ascii")).hexdigest().encode("ascii")
+        body = astra.encode(dict(sorted(request.items())))
+        return hashlib.sha256(owner + b"\0" + body).hexdigest()[:32]
+
+    def upload_history(self):
+        # Share one bounded first-parent walk across all missing receipts.
+        tip = self.pin
+        log = self.api.json(f"log?ref={tip}&limit=64").get("commits")
+        require(isinstance(log, list) and 0 < len(log) <= 64, UNCERTAIN)
+        children = {}
+        for child in log:
+            require(isinstance(child, dict) and child.get("id") == tip
+                    and isinstance(child.get("message"), str), UNCERTAIN)
+            parents = child.get("parents")
+            require(isinstance(parents, list) and len(parents) <= 2
+                    and all(isinstance(p, str) and astra.COMMIT.fullmatch(p) for p in parents),
+                    UNCERTAIN)
+            if not parents:
+                break
+            tip = parents[0]
+            require(tip != self.pin and tip not in children, UNCERTAIN)
+            children[tip] = child
+        return children
+
+    def verify_upload(self, pin, request, entry):
+        # Only the immutable upload revision can vouch for its bytes. A peer
+        # may since have replaced this path with a different file of equal size.
+        size = request["size"]
+        require(entry and entry.get("size") == size, UNCERTAIN)
+        digest = hashlib.sha256(b"astra-content-v1\0")
+        if size:
+            digest.update(bytes.fromhex(request["sha256"]) + size.to_bytes(8, "big"))
+        if digest.hexdigest() != entry["id"]:
+            # A multi-chunk content_id cannot be derived from the file hash.
+            require(self.args.max_file_bytes is None or size <= self.args.max_file_bytes,
+                    "increase the download limit and retry to verify a pending upload")
+            sink = Digest()
+            self.api.read(pin, request["path"], sink, size)
+            require(size and sink.sha.hexdigest() == request["sha256"], UNCERTAIN)
+
+    def upload_receipt(self, request, upload, children):
+        # A missing staging record or a 409 alone does not prove the CAS lost.
+        base = request["base"]
+        with contextlib.suppress(astra.Conflict):
+            state = astra.position(self.api.json("uploads", request), request["size"], upload)
+            if state["commit"]:
+                require(state["commit"] != base, UNCERTAIN)
+                return state["commit"], False
+            upload = state["id"]
+
+        if not children:
+            children.update(self.upload_history())
+        child = children.get(base)
+        require(child is not None, UNCERTAIN)
+        marker = MESSAGE + "\n\nAstra-Upload: "
+        if child["parents"] != [base] or not child["message"].startswith(marker):
+            return None, False
+        winner = child["message"][len(marker):]
+        require(re.fullmatch("[a-f0-9]{32}", winner), UNCERTAIN)
+        # Older ledgers lack the ID. The current grant can prove a match,
+        # but might have replaced the grant used by the original writer.
+        if upload is None:
+            require(winner == self.upload_id(request), UNCERTAIN)
+        elif winner != upload:
+            return None, False
+        return child["id"], True
+
     def recover_uploads(self, remote):
-        # A crash may leave an accepted upload without a local baseline. Inspect
-        # its exact receipt before treating a later edit as a new conflict.
+        children = {}
         for path, pending in self.ledger.rows("U").items():
             base, row = pending["base"], pending["row"]
             receipt = None
             if base != self.pin:
                 request = self.payload(path, base, row)
-                with contextlib.suppress(astra.Conflict):
-                    response = self.api.json("uploads", request)
-                    receipt = astra.position(response, request["size"])["commit"]
-            with self.ledger.db:
+                receipt, historical = self.upload_receipt(request, pending.get("id"), children)
                 if receipt:
                     published = remote
                     if receipt != self.pin:
                         published = remote_files(self.api.tree(receipt), self.args.subtree)[0]
+                    if historical:
+                        self.verify_upload(receipt, request, published.get(path))
+            with self.ledger.db:
+                if receipt:
                     self.remember(path, row, published[path])
                 self.ledger.put("U" + path, None)
 
@@ -1016,7 +1090,9 @@ class Sync:
                 if actual.st_nlink == 0 or stamp(actual) != row["stamp"]:
                     raise astra.Conflict("local file changed before upload, rescanning")
                 with self.ledger.db:
-                    self.ledger.put("U" + path, {"base": self.pin, "row": row})
+                    self.ledger.put("U" + path, {
+                        "base": self.pin, "row": row, "id": self.upload_id(payload),
+                    })
                 self.mutating = True
                 self.pin = astra.transfer(
                     self.api, Source(source, row["stamp"]), payload,
