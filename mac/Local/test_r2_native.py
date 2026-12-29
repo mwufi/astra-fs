@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -259,7 +260,9 @@ class Relay(unittest.TestCase):
                     pos = start + 100 * FRAME
                     size = 12 * FRAME
                     for _ in range(2):  # Cold, then warm with no additional traffic.
-                        self.assertTrue(view.read(path, pos, size) == values[path][pos : pos + size])
+                        self.assertTrue(
+                            view.read(path, pos, size) == values[path][pos : pos + size]
+                        )
                         self.assertEqual((sdk.gets, sdk.size), (2, size))
 
             with contextlib.closing(Snapshot(engine, pin)) as view:
@@ -452,12 +455,38 @@ class Native(unittest.TestCase):
             self.assertEqual([item.status for item in puts], [200, 412, 200])
             self.assertTrue(puts[-1].match)
 
+            # Hold each pack at the HTTP boundary until all four SDK
+            # requests have arrived. A serialized client cannot pass.
+            from bench_r2_upload import fixture
+
+            source = fixture(temp, 4)
+            barrier = threading.Barrier(4, timeout=10)
+            app = wire.app
+
+            def rendezvous(env, start):
+                if env["REQUEST_METHOD"] == "PUT" and "/packs/" in env["PATH_INFO"]:
+                    barrier.wait()
+                return app(env, start)
+
+            with r2_native.transport(store, pack_puts=4), patch.object(wire, "app", rendezvous):
+                pin = run("import", source, "asset", "--base", updated, "-b", "work").strip()
+            writes = [call for call in wire.take() if call.method == "PUT"]
+            self.assertEqual([call.key.split("/")[0] for call in writes[:4]], ["packs"] * 4)
+            self.assertEqual(
+                [call.key for call in writes if call.key.startswith("refs/")], ["refs/work"]
+            )
+            self.assertTrue(writes[-1].match)
+            with r2_native.transport(store):
+                run("verify", pin)
+            wire.take()
+
             # The standalone CLI still uses an SDK worker. Even a working
             # ambient bridge must never rescue a rejected scoped connection.
             with patch.dict(
                 os.environ,
                 PATH=str(Path(sys.executable).parent),
                 DRIFT_S3_BRIDGE=str(ROOT / "store/s3_bridge.py"),
+                ASTRA_R2_PACK_PUTS="invalid-outside-direct-mode",
             ):
                 self.assertEqual(run("head", "main").strip().decode(), base)
                 self.assertEqual([c.key for c in wire.take()], ["refs/main"])
