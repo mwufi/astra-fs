@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_astra_sync as peer
 from bridges.cloud.staging import Staging
-from scripts import astra
+from scripts import astra, astra_auth
 
 
 class Stopped(Exception):
@@ -141,6 +142,46 @@ class SyncReceipts(unittest.TestCase):
                 calls.assert_called_once_with("access")
             self.assertIn(self.name, worker.ledger.rows("U"))
         self.assertEqual(self.local.read_bytes(), b"mine")
+        self.assertEqual(self.lab.api.head("shots"), tip)
+
+    def test_expired_grant_and_receipt_after_peer_delete(self):
+        grant = self.lab.root / "temporary"
+        token = str(grant / "temporary.token")
+        data = hashlib.shake_256(b"phase17-big").digest(8 << 20)
+        # Issue and use the short-lived grant ten minutes before the peer deletion.
+        with patch.object(astra_auth, "time") as clock, contextlib.redirect_stdout(io.StringIO()):
+            clock.time.return_value = time.time() - 600
+            self.assertEqual(astra_auth.main([
+                "add", "--name", "temporary", "--branch", "shots", "--subtree", "work",
+                "--expires-in", "300", "--auth-file", str(self.lab.root / "clients.json"),
+                "--output-dir", str(grant),
+            ]), 0)
+            with patch.dict(self.lab.env, ASTRA_TOKEN_FILE=token):
+                accepted = self.interrupt(data=data)
+        tip = self.delete_at_peer()
+        with (
+            patch.dict(self.lab.env, ASTRA_TOKEN_FILE=token),
+            self.lab.session(self.lab.a) as (worker, api),
+        ):
+            pending = worker.ledger.rows("U")
+            with patch.object(api, "json", wraps=api.json) as calls, self.assertRaisesRegex(
+                astra.Error, "HTTP 401"
+            ):
+                worker.once(api)
+            calls.assert_called_once_with("access")
+            self.assertEqual(worker.ledger.rows("U"), pending)
+        self.assertEqual(self.local.read_bytes(), data)
+        self.assertEqual(self.lab.api.head("shots"), tip)
+
+        # A different grant for the same scope can verify the original upload.
+        with self.lab.session(self.lab.a) as (worker, api):
+            with patch.object(api, "read", wraps=api.read) as reads:
+                result = worker.once(api)
+            reads.assert_called_once()
+            self.assertEqual(reads.call_args.args[:2], (accepted, "work/" + self.name))
+            self.assertFalse(worker.ledger.rows("U"))
+        self.assertEqual((result["uploaded"], result["deleted_local"]), (0, 1))
+        self.assertFalse(self.local.exists())
         self.assertEqual(self.lab.api.head("shots"), tip)
 
     def test_history_gap_preserves_intent_and_local_edit_for_retry(self):
