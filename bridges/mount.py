@@ -36,7 +36,6 @@ from itertools import accumulate
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reference.driftfs import mount as fuse
 from reference.driftfs.layout import FRAME, check_tree
 
 ID = re.compile(r"[0-9a-f]{64}")
@@ -399,6 +398,9 @@ def mount(engine, revision, mountpoint, spool=None, **reader_options):
             raise ValueError("the mount and the store must be separate")
         if spool and Path(spool).resolve().is_relative_to(root):
             raise ValueError("keep the spool outside the store")
+    # The desktop gateway shares the reader without shipping the Linux overlay.
+    from reference.driftfs import mount as fuse
+
     with contextlib.closing(Snapshot(engine, revision, **reader_options)) as view:
         print(f"pinned {view.id}", file=sys.stderr, flush=True)
 
@@ -445,7 +447,9 @@ def main(argv=None):
             info = spool.stat()
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise ValueError("expected a private spool owned by this user")
-            with fuse.recovery(spool):
+            from reference.driftfs.journal import recovery
+
+            with recovery(spool):
                 print(engine.seal(spool, options.branch))
         else:
             mount(

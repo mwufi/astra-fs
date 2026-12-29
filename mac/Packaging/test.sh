@@ -42,7 +42,8 @@ echo "fixture = 'gateway'" > scripts/astra.py
 echo 'do not include' > mac/Drive/test_drive.py
 cat > mac/Local/package.sh <<'SH'
 set -eu
-mkdir "$1"
+mkdir -p "$1/reference/driftfs" "$1/bridges"
+touch "$1/reference/driftfs/"{mount,journal}.py "$1/bridges/mount.py"
 echo 'Workspace fixture' > "$1/manifest"
 SH
 cat > scripts/media_lab/sample.py <<'PY'
@@ -71,6 +72,8 @@ check_bundle() {
         [[ "$("$helper")" == 'Finder fixture' ]]
         for cpu in arm64 x86_64; do xcrun lipo -verify_arch "$cpu" "$helper"; done
         [[ "$(cat "$workspace/Tide.mp4")" == 'Media fixture' ]]
+        [[ -f "$workspace/bridges/mount.py" ]]
+        [[ ! -e "$workspace/reference/driftfs/mount.py" && ! -e "$workspace/reference/driftfs/journal.py" ]]
         local drive="$app/Contents/Resources/Drive"
         for module in drive filesystem journal nfs; do cmp "$drive/$module.py" "mac/Drive/$module.py"; done
         cmp "$drive/astra.py" scripts/astra.py

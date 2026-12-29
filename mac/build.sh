@@ -128,6 +128,9 @@ if [[ "$workspace" == yes ]]; then
     fi
     [[ -d "$resources/Workspace" && ! -L "$resources/Workspace" ]] ||
         fail 'Missing workspace directory'
+    # The gateway uses the shared reader in bridges/mount.py. Only Linux
+    # mount and recovery commands need the reference overlay and spool.
+    rm -f "$resources/Workspace/reference/driftfs/"{mount,journal}.py
     python3 scripts/media_lab/sample.py "$resources/Workspace/Tide.mp4"
     [[ -s "$resources/Workspace/Tide.mp4" ]] || fail 'Missing sample video'
 fi

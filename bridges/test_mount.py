@@ -181,7 +181,7 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(self.repo.head("main")[0], self.initial.id)
 
         output = io.StringIO()
-        with patch.object(bridge.fuse, "_serve", serve), contextlib.redirect_stdout(output):
+        with patch("reference.driftfs.mount._serve", serve), contextlib.redirect_stdout(output):
             bridge.mount(engine, "main", self.mountpoint, self.spool)
         tip = self.repo.snapshot()
         self.assertEqual(tip.id, output.getvalue().strip())
@@ -205,7 +205,7 @@ class BridgeTests(unittest.TestCase):
             fs.release(None, fh)
 
         args = ["--bin", os.environ["DRIFT_BIN"], "--store", str(self.store)]
-        with patch.object(bridge.fuse, "_serve", serve):
+        with patch("reference.driftfs.mount._serve", serve):
             status = bridge.main(
                 [*args, "mount", "main", str(self.mountpoint), "--spool", str(self.spool)]
             )

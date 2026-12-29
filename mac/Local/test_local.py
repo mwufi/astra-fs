@@ -220,6 +220,14 @@ class LocalWorkspace(PackagedWorkspace):
         self.failed()
         self.assertFalse(head.exists())
 
+    def test_gateway_without_linux_overlay_and_spool(self):
+        # Mirror the desktop build's exclusions in this isolated workspace.
+        for leaf in ("mount.py", "journal.py"):
+            (self.package / "reference/driftfs" / leaf).unlink(missing_ok=True)
+        child = self.ready(self.launch())
+        self.assertIn(b"ASTRA_URL", self.cli("get", "Getting Started.md"))
+        self.stop(child)
+
     def test_package_allowlist_and_no_symlinks(self):
         before = self.manifest()
         for path in before:
