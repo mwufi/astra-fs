@@ -192,6 +192,7 @@ class Handler(BaseHTTPRequestHandler):
         return obj
 
     def _patch(self, actor):
+        receipt = self.one("X-Astra-Patch-Receipt") == "1"
         if not self.server.patch_slots.acquire(blocking=False):
             raise Error(503, "patch requests busy", **{"Retry-After": "2"})
         try:
@@ -199,17 +200,21 @@ class Handler(BaseHTTPRequestHandler):
             commit, pack_cost = self.server.origin.patch(
                 spec, actor, self.server.staging.max_file
             )
+            # The write succeeded even if reading its optional receipt fails.
+            count = sum(len(data) for _, data in spec.parts)
+            with self.server.meter_lock:
+                self.server.meter.update(
+                    patches=1,
+                    patch_bytes=count,
+                    upload_bytes=count,
+                    **pack_cost,
+                )
+            reply = {"commit": commit}
+            if receipt:
+                reply["receipt"] = self.server.origin.patch_receipt(spec, commit)
         finally:
             self.server.patch_slots.release()
-        count = sum(len(data) for _, data in spec.parts)
-        with self.server.meter_lock:
-            self.server.meter.update(
-                patches=1,
-                patch_bytes=count,
-                upload_bytes=count,
-                **pack_cost,
-            )
-        self._json({"commit": commit})
+        self._json(reply)
 
     def _file(self, ref, path):
         file_path(path)

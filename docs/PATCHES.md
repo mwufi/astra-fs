@@ -36,7 +36,7 @@ With `--bin`, the gateway writes a private manifest and invokes [Blood](../patch
 
 The manifest is one regular file. It starts with the seven ASCII characters `PATCH/1` and one LF byte. All integers are unsigned 64-bit little-endian values. Write `size`, `keep` and the part count, then repeat `offset`, `length` and exactly `length` raw bytes for each part. The maximum encoded size is 4,198,432 bytes. Empty parts, overlap, out-of-order ranges, trailing bytes, invalid lengths and truncated records fail before any pack I/O. The target path and base are separate CLI arguments.
 
-Success prints one JSON object with `commit`, `patch_read_bytes`, `patch_write_bytes`, `patch_pack_gets` and `patch_pack_puts`. The optional stderr stats include metadata. A conflict exits 3. Check the current head after any uncertain result before retrying. The HTTP response still contains only `commit`. The gateway adds the four pack counters to its meter after success.
+Success prints one JSON object with `commit`, `patch_read_bytes`, `patch_write_bytes`, `patch_pack_gets` and `patch_pack_puts`. The optional stderr stats include metadata. A conflict exits 3. Check the current head after any uncertain result before retrying. The HTTP response contains only `commit` unless the caller requests an [optional patch receipt](GATEWAY.md#optional-patch-receipt). The gateway adds the four pack counters to its meter after success.
 
 ## Repeat the measurement
 

@@ -1,0 +1,39 @@
+namespace drift
+
+test "a patch receipt needs only the file's content ID and timestamp" {
+    provide {std.sys.Host, std.os.Libc} {
+        let t = std.r#test.TempDir.with_prefix("drift-receipt")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.join("objects")?
+        let source = t.join("source")?
+        std.sys.Fs.create_dir_mode(source, 448)?
+        std.sys.Fs.create_dir_mode(at_path(source, "dir"), 448)?
+        std.sys.Fs.write_atomic(at_path(source, "dir/file"), "abc")?
+        std.sys.Fs.write_atomic(at_path(source, "dir/peer"), "other")?
+        let client = store.connect(root)?
+        let s = Session { root, cache:"", client }
+        defer close_session(move s)
+        let base = s.push_tree("main", "", source, "start")?
+        let parent = s.commit(base)?
+        let before = s.tree(parent)?
+        let manifest = t.join("patch")?
+        let raw = patch_header(3, 3, 1)
+        raw.push_u64_le(1)
+        raw.push_u64_le(1)
+        raw.push_str("Z")
+        std.sys.Fs.write_atomic(manifest, raw.view_of())?
+        let _ = s.patch_file("main", base, "dir/file", manifest, "save")?
+        let pin = s.head("main")?
+        let child = s.commit(pin)?
+        assert child.parents.len() == 1 && child.parents[0] == base
+        assert child.message == "save"
+        let after = s.tree(child)?
+        let i = file_index(after, "dir/file")?
+        assert after[i].chunks.len() == 1 && after[i].chunks[0].id == digest("aZc")
+        // Restoring these two fields must reproduce the entire original tree,
+        // including the sibling, parent and root timestamps.
+        after[i].mtime = before[i].mtime
+        after[i].chunks = before[i].chunks.clone()
+        assert std.bytes.eq(format.encode_page(before)?, format.encode_page(after)?)
+    }
+}

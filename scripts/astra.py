@@ -239,15 +239,15 @@ class Gateway:
             self.close()
             raise
 
-    def json(self, target, payload=None, *, repeat=True, timeout=90):
+    def json(self, target, payload=None, *, repeat=True, timeout=90, headers=None):
         def once():
             if payload is None:
-                return self.request("GET", target)
+                return self.request("GET", target, headers=headers)
             return self.request(
                 "POST",
                 target,
                 body=encode(payload),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", **(headers or {})},
                 timeout=timeout,
             )
 

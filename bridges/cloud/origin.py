@@ -829,6 +829,22 @@ class Origin:
             commit = self.repo.publish(spec.branch, spec.base, entries, {}, spec.message).id
             return commit, pack_cost
 
+    def patch_receipt(self, spec, commit):
+        """Read just the published descriptor and target page, even if a peer advanced the ref."""
+        saved = self.repo.snapshot(commit)
+        if saved.commit["parents"] != [spec.base] or saved.commit["message"] != spec.message:
+            raise Corrupt("inconsistent patch commit")
+        row = saved.entry(spec.path)
+        if row["kind"] != "file" or row["size"] != spec.size:
+            raise Corrupt("inconsistent patch target")
+        # Bind both changed fields to the exact request, including the same
+        # part hashes Drive retains for lost-ACK recovery. No pack rereads.
+        content = content_id(row)
+        checks = [(offset, len(data), digest(data)) for offset, data in spec.parts]
+        binding = [1, spec.branch, spec.base, commit, spec.message, spec.path, spec.keep,
+                   row["size"], row["mode"], row["mtime"], content, checks]
+        return {"v": 1, "mtime": row["mtime"], "content_id": content, "binding": digest(encode(binding))}
+
     def publish(self, spec, actor, upload_id, data):
         with self._publication():
             ops = self.plan(spec, actor)

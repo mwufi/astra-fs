@@ -116,10 +116,24 @@ Check `GET /v1/access` for `patch_max` before using `POST /v1/patch`. A server w
 Set `size` to the final length in bytes. Set `keep` to the smallest of the original length, the final length and every intervening truncate length. The server starts with the first `keep` original bytes, fills the remaining space up to `size` with zeros, then overlays the supplied parts. For example, shrinking to 10 bytes and later extending to 20 requires `keep: 10`, even if the original file was larger. This prevents discarded bytes from reappearing.
 
 - Send up to 256 parts in ascending offset order. Each part has a nonnegative integer offset and nonempty canonical standard base64 with required padding. Parts must fit inside the final length and cannot overlap. Exact byte spans and complete 128 KiB dirty pages both work. Clip the final page at EOF. An empty array is valid for a resize or truncate followed by regrowth.
-- The path, grant, message and exact base checks from `/v1/apply` apply here. The target must be an existing regular file. The commit preserves its permission bits, updates its modification time and returns HTTP 200 with `{"commit":"<new ID>"}`. A stale base or missing file returns 409. After an uncertain reply, check the branch head and inspect the pinned changes before retrying. There is no separate patch receipt.
+- The path, grant, message and exact base checks from `/v1/apply` apply here. The target must be an existing regular file. The commit preserves its permission bits, updates its modification time and returns HTTP 200 with `{"commit":"<new ID>"}` by default. A stale base or missing file returns 409. After an uncertain reply, check the branch head and inspect the pinned changes before retrying.
 - The final length must fit `max_upload`. Decoded data and the new suffix length (`size - keep`) must each fit `patch_max`, currently 4 MiB. Before any pack I/O, the gateway charges the full lengths of affected original chunks against a 64 MiB limit. Exceeding a size limit returns 413. Reconsider the edit or use a conditional whole-file upload if the complete data is available. Never turn a conflict into an unconditional overwrite.
 
 Both gateway modes use the [v1 frame patch writer](PATCHES.md). It verifies touched 128 KiB frames directly at storage, joins adjacent source reads and carries forward unaffected data from the pinned index. Dense edits and files near the metadata budget can require whole-chunk reads and writes. Appends can extend a short tail. Identical overwrites retain their chunk sequence. A fresh ingest of the same bytes with different boundaries can produce a different `content_id`. The gateway admits two patch requests at a time and shares publication capacity with uploads.
+
+### Optional patch receipt
+
+Send `X-Astra-Patch-Receipt: 1` to request a `receipt` object alongside `commit`. It contains `v` (1), the file's signed nanosecond `mtime`, its `content_id` and a `binding` checksum. The gateway reads the published commit and target metadata page by immutable ID, even if another writer has already advanced the branch. An older gateway can ignore the header. If the field is absent, fetch the tree at the returned commit as usual.
+
+To check `binding`, compute the lowercase hexadecimal SHA-256 of the following array encoded as compact ASCII JSON with Python's `json.dumps(values, ensure_ascii=True, separators=(",", ":"))`. Use the file's permission bits from the exact base and one `[offset, decoded_length, lowercase_sha256_of_decoded_data]` triple per part, in request order.
+
+```text
+[1, branch, base, commit, message, path, keep, size, mode, mtime, content_id, triples]
+```
+
+The checksum detects a mismatched reply. It relies on the same trusted gateway and transport as a tree response. Drive uses it for in-place overwrites with unchanged size and permissions, preserving directory timestamps and inode identities. A malformed or missing reply after publication still requires normal history and byte checks before retiring an uncertain edit. There is no separate receipt lookup.
+
+### Patch counters
 
 After the first successful patch, `GET /v1/meter` reports cumulative counters for this gateway process.
 

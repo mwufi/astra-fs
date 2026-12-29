@@ -778,6 +778,11 @@ class FileSystem:
         return any(r["path"] == edit.source and r.get("content_id") == edit.expected
                    for r in original["entries"])
 
+    @dataclass(frozen=True)
+    class _PatchReceipt:
+        attempt: Attempt
+        row: dict
+
     def _patch(self, frozen, base, message):
         edit = frozen.edit
         if (not self.patch_max or edit.expected is None or edit.pin is None
@@ -808,13 +813,57 @@ class FileSystem:
                    "keep": edit.keep, "size": edit.size, "parts": parts}
         attempt = Attempt(edit, base, message, checks=tuple(checks))
         self._record(attempt)
+        # An old gateway ignores the header and answers with just the commit.
+        overwrite = (edit.original == edit.keep == edit.size
+                     and not (edit.mode_changed or edit.mtime_version))
+        headers = {"X-Astra-Patch-Receipt": "1"} if overwrite else None
         try:
-            reply = self.remote.json("patch", payload, repeat=False, timeout=300)
+            reply = self.remote.json("patch", payload, repeat=False, timeout=300, headers=headers)
         except astra.Error as error:
             if not str(error).startswith("gateway returned HTTP 413"):
                 raise
             return None
-        return replace(attempt, commit=astra.commit(reply["commit"]))
+        attempt = replace(attempt, commit=astra.commit(reply["commit"]))
+        if not overwrite or "receipt" not in reply:
+            return attempt
+        # A malformed ACK is uncertain. Keep the pre-CAS evidence for _recover.
+        receipt = reply["receipt"]
+        astra.require(
+            isinstance(receipt, dict) and type(receipt.get("v")) is int and receipt["v"] == 1
+            and attempt.commit != base and type(receipt.get("mtime")) is int
+            and -(1 << 63) <= receipt["mtime"] < 1 << 63, "Invalid patch receipt",
+        )
+        content = astra.commit(receipt.get("content_id"))
+        binding = [1, self.ref, base, attempt.commit, message, edit.path, edit.keep,
+                   edit.size, edit.mode, receipt["mtime"], content, checks]
+        astra.require(receipt.get("binding") == hashlib.sha256(astra.encode(binding)).hexdigest(),
+                      "Inconsistent patch receipt")
+        row = {"path": edit.path, "kind": "file", "mode": edit.mode, "size": edit.size,
+               "mtime": receipt["mtime"], "content_id": content}
+        return self._PatchReceipt(attempt, row)
+
+    def _patch_settle(self, receipt, edit):
+        """Under the inode lock, advance only the file changed by this direct child."""
+        attempt, row = receipt.attempt, receipt.row
+        old = self.entries.get(edit.path, {})
+        if (self.pin != attempt.base or self.writing != edit.key or attempt.edit != edit
+                or old.get("content_id") != edit.expected
+                or old.get("size") != edit.size or old.get("mode") != edit.mode):
+            raise astra.Conflict("Patch base changed")
+        node = self._node(self.paths[edit.path])
+        if node.edit != edit:
+            return False
+        with self.journal.db:
+            self._settle(edit, edit, attempt.commit, row, False, False)
+            self.journal.clear_renames(attempt.commit)
+        # Neither patch writer changes directory timestamps or child names.
+        self.entries[edit.path] = row
+        node.mtime, node.edit = row["mtime"], None
+        self.pin = attempt.commit
+        self.publications += 1
+        self.last_change.pop(edit.key, None)
+        self.journal.reclaim()
+        return True
 
     def _publish(self, frozen, base):
         edit = frozen.edit
@@ -828,7 +877,11 @@ class FileSystem:
             # Recovery may leave just the requested metadata pending.
             result = base
         else:
-            attempt = self._patch(frozen, base, message) if same_source else None
+            patch = self._patch(frozen, base, message) if same_source else None
+            if isinstance(patch, self._PatchReceipt):
+                self._record(patch.attempt)
+                return patch
+            attempt = patch
             if attempt is None:
                 attempt = Attempt(edit, base, message, sha256=frozen.digest())
                 self._record(attempt)
@@ -1023,6 +1076,12 @@ class FileSystem:
             self.journal.rebase(current, edit, updated)
 
     def _acknowledge(self, tree, edit):
+        if isinstance(tree, self._PatchReceipt):
+            if self._patch_settle(tree, edit):
+                return
+            # A later local generation needs normal overlay and rebase handling.
+            tree = {"commit": tree.attempt.commit,
+                    "entries": (self.entries | {edit.path: tree.row}).values()}
         row = next(row for row in tree["entries"] if row["path"] == edit.path)
         current = self._node(self.paths[edit.path]).edit
         if current is None or current.key != edit.key:
