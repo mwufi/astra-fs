@@ -44,7 +44,7 @@ class Objects:
     def boundary(self, step):
         if self.fault == step:
             os.kill(os.getpid(), signal.SIGKILL)
-        if self.fault == "hold" and step == "before-ref":
+        if (self.fault, step) in (("hold", "before-ref"), ("refresh-hold", "after-rename")):
             print("ready", flush=True)
             if sys.stdin.buffer.read(1) != b"+":
                 raise AssertionError("missing test release")
@@ -75,6 +75,15 @@ def child(root, database, fault):
     def checkpoint(directory, record):
         if not record["pending"]:
             store.boundary("refresh-before-ack")
+        if fault == "refresh-hold" and not record["pending"]:
+            replace = os.replace
+
+            def pause(*args, **kwargs):
+                replace(*args, **kwargs)
+                store.boundary("after-rename")  # Before the directory fsync.
+
+            with patch.object(coordinator.os, "replace", pause):
+                return save(directory, record)
         save(directory, record)
         step = "after-intent" if record["pending"] else "after-ack"
         store.boundary("refresh-" + step if fault.startswith("refresh-") else step)
@@ -353,6 +362,84 @@ class Outbox(unittest.TestCase):
         new = self.open(self.a).refresh(LAYER, expected=second.digest)
         self.assertEqual(new, self.open(self.a).publish_next())
         self.assertEqual(new.sequence, 2)
+
+    def test_descendant_during_receipt_rename_survives_receiver_death(self):
+        b, first = self.peer()
+        with self.worker("refresh-hold") as worker:
+            try:
+                self.assertTrue(select.select([worker.stdout], [], [], 10)[0])
+                self.assertEqual(worker.stdout.readline(), b"ready\n")
+                self.write(b, 1, b"B")
+                second = self.open(b).publish_next()
+            finally:
+                worker.kill()
+                _, err = worker.communicate(timeout=20)
+            self.assertEqual(worker.returncode, -signal.SIGKILL, err)
+
+        live = mirror(self.store).load()
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).refresh(LAYER, expected=first.digest)
+        ack = self.open(self.a).refresh(LAYER, expected=second.digest)
+        self.assertEqual((ack.digest, ack.sequence, ack.behind), (second.digest, 2, False))
+        self.assertEqual(ack.cursor, (self.a / "layer.wal").stat().st_size)
+        self.assertEqual(mirror(self.store).load(), live)
+        self.write(self.a, 2, b"C")
+        self.assertEqual(self.open(self.a).publish_next().sequence, 3)
+        self.assertEqual(self.replay(), [(2, 0, b"A"), (2, 1, b"B"), (2, 2, b"C")])
+
+    def test_successive_crashes_crossing_two_descendants_do_not_duplicate_a_batch(self):
+        b, first = self.peer()
+        self.kill_at("refresh-after-intent")
+        self.write(b, 1, b"B")
+        second = self.open(b).publish_next()
+        # The first target moved before local staging. Recovery may clear only
+        # its untouched intent, leaving the original empty cursor intact.
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).refresh(LAYER, expected=first.digest)
+        wal = self.a / "layer.wal"
+        self.assertEqual(wal.stat().st_size, self.initial.cursor)
+        self.kill_at("refresh-before-ack")
+        synced = wal.read_bytes()
+        self.assertEqual(synced.count(b"BATCH/1\n"), 1)
+        self.write(b, 2, b"C")
+        third = self.open(b).publish_next()
+        live = mirror(self.store).load()
+        self.store.calls.clear()
+        recovered = self.open(self.a).refresh(LAYER, expected=second.digest)
+        self.assertEqual(recovered, coordinator.Progress(second.digest, 2, len(synced), True))
+        self.assertEqual(wal.read_bytes(), synced)
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        current = self.open(self.a).refresh(LAYER, expected=third.digest)
+        self.assertEqual((current.digest, current.sequence, current.behind), (third.digest, 3, False))
+        self.assertEqual(self.open(self.a).publish_next(), current)
+        self.assertEqual(wal.read_bytes().count(b"BATCH/1\n"), 2)
+        with Layer(LAYER, self.a, readonly=True) as reader:
+            self.assertEqual(reader.read(2, 0, 3), b"ABC")
+        self.assertEqual(mirror(self.store).load(), live)
+        self.assertFalse(any(method == "put" for method, _ in self.store.calls))
+
+    def test_later_local_writes_block_recovery_without_losing_either_branch(self):
+        b, first = self.peer()
+        self.kill_at("refresh-before-ack")
+        self.write(self.a, 1, b"X")
+        self.write(b, 1, b"B")
+        second = self.open(b).publish_next()
+        live = mirror(self.store).load()
+        paths = (self.a / "layer.wal", self.a / coordinator._STATE)
+        before = [p.read_bytes() for p in paths]
+        for head in (first, second):
+            with self.assertRaises(publish.Conflict):
+                self.open(self.a).refresh(LAYER, expected=head.digest)
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        self.assertEqual([p.read_bytes() for p in paths], before)
+        with Layer(LAYER, self.a, readonly=True) as reader:
+            self.assertEqual(reader.read(2, 0, 2), b"AX")
+        self.assertEqual(mirror(self.store).load(), live)
+        self.assertEqual(self.replay(), [(2, 0, b"A"), (2, 1, b"B")])
 
     def test_unproven_head_after_sync_cannot_clear_receive_intent(self):
         _, head = self.peer()
