@@ -11,6 +11,7 @@ pub struct Packer {
     known: Map<str, format.Locator>
     reused: Set<str>
     data: Vec<u8> = []
+    single_id: Option<str> = .None
     batches: Vec<Batch> = []
 }
 
@@ -25,7 +26,12 @@ pub fn Packer.start(old: [format.Entry]) -> Packer {
 pub fn Packer.flush(mut p: Packer, mut s: Session) needs { std.sys.Fs, std.sys.Process }
     fails { format.Invalid, store.Problem } {
     if p.data.is_empty() { return }
-    let id = digest(p.data)
+    // A pack containing just one chunk is byte-for-byte that chunk. If put
+    // fails, a retry can still compute the digest from the retained data.
+    let id = match move p.single_id.take() {
+        .Some(value) => value,
+        .None => digest(p.data)
+    }
     s.put("packs", id, p.data)?
     p.batches.push(Batch { id, size:p.data.len() })
     p.data.clear()
@@ -52,6 +58,8 @@ pub fn Packer.add(mut p: Packer, mut s: Session, bytes: [u8]) -> format.Locator 
         id: id.clone(), size: bytes.len(), pack: "", offset: p.data.len(),
         total: p.batches.len(), frames
     }
+    // Only an actual append changes the pack. Deduplication returns above.
+    p.single_id = if p.data.is_empty() { .Some(id.clone()) } else { .None }
     p.known.insert(move id, loc.clone())
     p.data.push_bytes(bytes)
     if p.data.len() >= PACK_BYTES { p.flush(mut s)? }

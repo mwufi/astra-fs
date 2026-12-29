@@ -1,0 +1,47 @@
+namespace drift
+
+test "pack IDs cover the exact bytes after deduplication, concatenation and rollover" {
+    provide {std.sys.Host, std.os.Libc} {
+        let t = std.r#test.TempDir.with_prefix("drift-pack-digest")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.join("objects")?
+        let client = store.connect(root)?
+        let s = Session {root, cache:"", client}
+        defer close_session(move s)
+        let p = Packer.start([])
+        let first = p.add(mut s, "one")?
+        let _ = p.add(mut s, "one")?
+        assert p.single_id is .Some(_)
+        p.flush(mut s)?
+        assert p.single_id.is_none()
+        assert p.batches[0].id == first.id
+        assert first.id == digest("one")
+
+        let _ = p.add(mut s, "two")?
+        let _ = p.add(mut s, "three")?
+        let _ = p.add(mut s, "one")?
+        assert p.single_id.is_none()
+        // This forces a flush on both sides of the full-sized chunk.
+        let full = std.text.repeat("x", PACK_BYTES)
+        let _ = p.add(mut s, full)?
+        assert p.batches.len() == 3
+        assert p.batches[1].id == digest("twothree")
+        assert p.batches[2].id == digest(full)
+        let _ = p.add(mut s, "last")?
+        // Losing the cached ID on a failed put must leave a retryable pack.
+        let blocked = t.join("blocked")?
+        std.sys.Fs.write_atomic(blocked, "blocked")?
+        let broken = Session {root:blocked.clone(), cache:"", client:store.connect(blocked)?}
+        defer close_session(move broken)
+        let rejected = false
+        p.flush(mut broken) catch {
+            store.Problem {..} => { rejected = true },
+            _ => ?
+        }
+        assert rejected
+        assert p.batches.len() == 3
+        p.flush(mut s)?
+        assert p.batches[3].id == digest("last")
+        assert s.puts == 4
+    }
+}
