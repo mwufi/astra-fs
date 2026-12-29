@@ -14,7 +14,7 @@ The first sync caller closes write admission. Writes already admitted finish in 
 
 A separate sync still goes to the worker so [the native clean-barrier checks](layer.blood) can detect marker or WAL changes. A close waits for admitted writes and any active barrier, then uses normal STOP semantics. A failed exchange terminates the worker. All joined callers, including a waiting close, get the same error. No retry or STOP can publish a later write on the failed worker. A storage failure can still leave an uncertain batch as described in the [recovery contract](README.md).
 
-The [FUSE adapter](../../scripts/layer_mount.py) stays single-threaded. Making it concurrent would also require coordinating its handle table, dirty tracking, close and sync operations.
+The [FUSE adapter](../../scripts/layer_mount.py) defaults to single-threaded callbacks. `--group-sync` enables threaded callbacks and grouped barriers. In the [mounted Linux comparison](../../docs/benchmarks/boat-group-7affd72.md), grouping helped four writers sharing a file in all four pairs, but helped eight writers sharing a file in only one pair.
 
 ## Reproduce
 

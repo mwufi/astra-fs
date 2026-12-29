@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="866" viewBox="0 0 1240 866" role="img" aria-labelledby="title desc">
+<title id="title">Grouped local fsync on Linux FUSE</title>
+<desc id="desc">Single-threaded and grouped fsync after 4 KiB writes. Grouping also enables threaded callbacks. Bars compare median active times across paired trials. Lower is faster. This measures local completion only. It does not test remote publication or recovery after power loss.</desc>
+<rect width="1240" height="866" fill="#fbfcff" rx="18"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif" style="font-variant-numeric:tabular-nums">
+<text x="36" y="55" font-size="33" font-weight="710" fill="#172132" text-anchor="start">Grouped local fsync on Linux FUSE</text>
+<text x="36" y="89" font-size="18" font-weight="550" fill="#536073" text-anchor="start">4 KiB write + fsync   ·   4 pairs per case   ·   32 rounds per trial</text>
+<rect x="810" y="52" width="23.00" height="11" rx="4" fill="#5944b4"/>
+<text x="842" y="64" font-size="18" font-weight="650" fill="#5944b4" text-anchor="start">Single-threaded</text>
+<rect x="1032" y="52" width="23.00" height="11" rx="4" fill="#006f64"/>
+<text x="1064" y="64" font-size="18" font-weight="650" fill="#006f64" text-anchor="start">Group sync</text>
+<path d="M36 112H1204" stroke="#d8dfea"/>
+<text x="36" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="start">Writers</text>
+<text x="127" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="start">Layout</text>
+<text x="282" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="start">Active time  ·  ms</text>
+<text x="696" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="end">Total p50</text>
+<text x="805" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="end">Total p95</text>
+<text x="946" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="end">Finish gap p95</text>
+<text x="1065" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="end">Batches</text>
+<text x="1204" y="147" font-size="16" font-weight="550" fill="#536073" text-anchor="end">Group lower</text>
+<path d="M36 165H1204" stroke="#d8dfea"/>
+<text x="60" y="218" font-size="22" font-weight="700" fill="#172132" text-anchor="middle">1</text>
+<text x="127" y="217" font-size="17" font-weight="550" fill="#172132" text-anchor="start">Same file</text>
+<rect x="282" y="190" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="190" width="35.90" height="11" rx="4" fill="#5944b4"/>
+<text x="599" y="201" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">51.1</text>
+<text x="696" y="201" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">1.36</text>
+<text x="805" y="201" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">3.15</text>
+<text x="946" y="201" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">0.00</text>
+<text x="1065" y="201" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">32/32</text>
+<rect x="282" y="218" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="218" width="32.91" height="11" rx="4" fill="#006f64"/>
+<text x="599" y="229" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">46.8</text>
+<text x="696" y="229" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">1.24</text>
+<text x="805" y="229" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">2.96</text>
+<text x="946" y="229" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">0.00</text>
+<text x="1065" y="229" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">32/32</text>
+<text x="1204" y="201" font-size="17" font-weight="650" fill="#172132" text-anchor="end">2/4</text>
+<text x="1204" y="229" font-size="16" font-weight="550" fill="#536073" text-anchor="end">-4.0 ms</text>
+<path d="M36 257H1204" stroke="#d8dfea"/>
+<text x="60" y="310" font-size="22" font-weight="700" fill="#172132" text-anchor="middle">1</text>
+<text x="127" y="309" font-size="17" font-weight="550" fill="#172132" text-anchor="start">One each</text>
+<rect x="282" y="282" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="282" width="49.18" height="11" rx="4" fill="#5944b4"/>
+<text x="599" y="293" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">70.0</text>
+<text x="696" y="293" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">1.98</text>
+<text x="805" y="293" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">3.85</text>
+<text x="946" y="293" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">0.00</text>
+<text x="1065" y="293" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">32/32</text>
+<rect x="282" y="310" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="310" width="35.30" height="11" rx="4" fill="#006f64"/>
+<text x="599" y="321" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">50.2</text>
+<text x="696" y="321" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">1.09</text>
+<text x="805" y="321" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">6.75</text>
+<text x="946" y="321" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">0.00</text>
+<text x="1065" y="321" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">32/32</text>
+<text x="1204" y="293" font-size="17" font-weight="650" fill="#172132" text-anchor="end">3/4</text>
+<text x="1204" y="321" font-size="16" font-weight="550" fill="#536073" text-anchor="end">-13.3 ms</text>
+<path d="M36 349H1204" stroke="#d8dfea"/>
+<text x="60" y="402" font-size="22" font-weight="700" fill="#172132" text-anchor="middle">4</text>
+<text x="127" y="401" font-size="17" font-weight="550" fill="#172132" text-anchor="start">Same file</text>
+<rect x="282" y="374" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="374" width="228.00" height="11" rx="4" fill="#5944b4"/>
+<text x="599" y="385" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">324.4</text>
+<text x="696" y="385" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">5.78</text>
+<text x="805" y="385" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">20.96</text>
+<text x="946" y="385" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">16.74</text>
+<text x="1065" y="385" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">78/128</text>
+<rect x="282" y="402" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="402" width="126.07" height="11" rx="4" fill="#006f64"/>
+<text x="599" y="413" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">179.4</text>
+<text x="696" y="413" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">3.75</text>
+<text x="805" y="413" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">9.69</text>
+<text x="946" y="413" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">8.27</text>
+<text x="1065" y="413" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">85/128</text>
+<text x="1204" y="385" font-size="17" font-weight="650" fill="#172132" text-anchor="end">4/4</text>
+<text x="1204" y="413" font-size="16" font-weight="550" fill="#536073" text-anchor="end">-116.1 ms</text>
+<path d="M36 441H1204" stroke="#d8dfea"/>
+<text x="60" y="494" font-size="22" font-weight="700" fill="#172132" text-anchor="middle">4</text>
+<text x="127" y="493" font-size="17" font-weight="550" fill="#172132" text-anchor="start">One each</text>
+<rect x="282" y="466" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="466" width="73.99" height="11" rx="4" fill="#5944b4"/>
+<text x="599" y="477" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">105.3</text>
+<text x="696" y="477" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">2.50</text>
+<text x="805" y="477" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">5.17</text>
+<text x="946" y="477" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">1.54</text>
+<text x="1065" y="477" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">33.5/128</text>
+<rect x="282" y="494" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="494" width="73.71" height="11" rx="4" fill="#006f64"/>
+<text x="599" y="505" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">104.9</text>
+<text x="696" y="505" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">2.46</text>
+<text x="805" y="505" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">6.34</text>
+<text x="946" y="505" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">2.52</text>
+<text x="1065" y="505" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">36/128</text>
+<text x="1204" y="477" font-size="17" font-weight="650" fill="#172132" text-anchor="end">2/4</text>
+<text x="1204" y="505" font-size="16" font-weight="550" fill="#536073" text-anchor="end">+5.2 ms</text>
+<path d="M36 533H1204" stroke="#d8dfea"/>
+<text x="60" y="586" font-size="22" font-weight="700" fill="#172132" text-anchor="middle">8</text>
+<text x="127" y="585" font-size="17" font-weight="550" fill="#172132" text-anchor="start">Same file</text>
+<rect x="282" y="558" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="558" width="171.34" height="11" rx="4" fill="#5944b4"/>
+<text x="599" y="569" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">243.8</text>
+<text x="696" y="569" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">5.03</text>
+<text x="805" y="569" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">13.26</text>
+<text x="946" y="569" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">12.28</text>
+<text x="1065" y="569" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">122.5/256</text>
+<rect x="282" y="586" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="586" width="215.76" height="11" rx="4" fill="#006f64"/>
+<text x="599" y="597" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">307.0</text>
+<text x="696" y="597" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">6.62</text>
+<text x="805" y="597" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">17.52</text>
+<text x="946" y="597" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">16.78</text>
+<text x="1065" y="597" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">131/256</text>
+<text x="1204" y="569" font-size="17" font-weight="650" fill="#172132" text-anchor="end">1/4</text>
+<text x="1204" y="597" font-size="16" font-weight="550" fill="#536073" text-anchor="end">+63.2 ms</text>
+<path d="M36 625H1204" stroke="#d8dfea"/>
+<text x="60" y="678" font-size="22" font-weight="700" fill="#172132" text-anchor="middle">8</text>
+<text x="127" y="677" font-size="17" font-weight="550" fill="#172132" text-anchor="start">One each</text>
+<rect x="282" y="650" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="650" width="96.78" height="11" rx="4" fill="#5944b4"/>
+<text x="599" y="661" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">137.7</text>
+<text x="696" y="661" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">2.94</text>
+<text x="805" y="661" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">7.36</text>
+<text x="946" y="661" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">4.64</text>
+<text x="1065" y="661" font-size="17" font-weight="650" fill="#5944b4" text-anchor="end">40.5/256</text>
+<rect x="282" y="678" width="228.00" height="11" rx="4" fill="#e6ebf2"/>
+<rect x="282" y="678" width="125.03" height="11" rx="4" fill="#006f64"/>
+<text x="599" y="689" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">177.9</text>
+<text x="696" y="689" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">4.55</text>
+<text x="805" y="689" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">8.91</text>
+<text x="946" y="689" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">3.24</text>
+<text x="1065" y="689" font-size="17" font-weight="650" fill="#006f64" text-anchor="end">35/256</text>
+<text x="1204" y="661" font-size="17" font-weight="650" fill="#172132" text-anchor="end">2/4</text>
+<text x="1204" y="689" font-size="16" font-weight="550" fill="#536073" text-anchor="end">+15.4 ms</text>
+<path d="M36 717H1204" stroke="#d8dfea"/>
+<text x="36" y="744" font-size="16" font-weight="500" fill="#536073" text-anchor="start">This measures local completion only. It does not test remote publication or recovery after power loss. All times are in milliseconds.</text>
+<text x="36" y="768" font-size="16" font-weight="500" fill="#536073" text-anchor="start">Bars show median active time per trial, summing each round from first write start to last fsync return. Lower is faster.</text>
+<text x="36" y="792" font-size="16" font-weight="500" fill="#536073" text-anchor="start">Total includes each caller’s write and fsync. Finish gap runs from the first to the last fsync return in a round.</text>
+<text x="36" y="816" font-size="16" font-weight="500" fill="#536073" text-anchor="start">Batches show median dirty WAL batches / fsync calls per trial. Group lower counts pairs with shorter grouped active time.</text>
+<text x="36" y="840" font-size="16" font-weight="500" fill="#536073" text-anchor="start">Signed values give the median paired difference, grouped minus single-threaded. Grouping also enables threaded callbacks.</text>
+</g></svg>
