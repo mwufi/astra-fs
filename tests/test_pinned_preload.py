@@ -174,6 +174,56 @@ class Preload(unittest.TestCase):
                 self.assertEqual(fs.read(fs.paths["work/.gitignore"], 0, 5), b"out/\n")
                 self.assertEqual(peer.api.json("meter")["small_batches"], 2)
 
+    @unittest.skipUnless(os.getenv("DRIFT_BIN"), "requires native DRIFT_BIN")
+    def test_native_preload_layout_refusal_keeps_pinned_reads_intact(self):
+        from reference.driftfs.layout import Packer
+        from test_gateway_small import SmallGateway, file
+
+        lab = SmallGateway()
+        self.addCleanup(lab.doCleanups)
+        lab.setUp()
+        pack = Packer({}, lab.repo.io.put)
+        locs = []
+        for i in range(65):
+            locs.append(pack.add(bytes([i])))
+            pack.flush()  # One verified byte per pack.
+        rows = {f"p{i:02}": file(loc) for i, loc in enumerate(locs)}
+        wide = lab.publish(rows)
+        del rows["p64"]
+        limit = lab.repo.publish("main", wide, lab.base.entries | rows, {}).id
+        split = lab.repo.publish("main", limit, lab.base.entries | {
+            "a": file(locs[0]), "b": file(locs[1], locs[2]),
+        }, {}).id
+
+        with lab.serve():
+            def reader(pin):
+                url = f"http://127.0.0.1:{lab.server.server_port}"
+                api = live.PreloadGateway(url, lab.root / "tokens/viewer.token")
+                return closing(live.FileSystem(api, pin, lab.root / pin, writable=False))
+
+            with reader(lab.base.id) as fs:
+                fs.api.preload(fs)
+                self.assertEqual(fs.api.json("meter")["small_batches"], 0)
+            with reader(limit) as fs:
+                fs.api.preload(fs)
+                self.assertEqual(fs.api.json("meter")["small_files"], 64)
+                self.assertEqual(fs.read(fs.paths["p63"], 0, 1), bytes([63]))
+
+            # The tree exposes sizes but omits locator counts and storage gaps.
+            # Check the entire refusal before trying ordinary pinned reads.
+            for pin, path, data, status in [
+                (wide, "p64", bytes([64]), 502),
+                (split, "b", bytes([1, 2]), 400),
+            ]:
+                with self.subTest(path=path), reader(pin) as fs:
+                    pages, before = fs.pages, fs.api.json("meter")
+                    with self.assertRaisesRegex(live.astra.Error, f"HTTP {status}"):
+                        fs.api.preload(fs)
+                    self.assertIs(fs.pages, pages)
+                    self.assertEqual(fs.status()["received"], 0)
+                    self.assertEqual(fs.api.json("meter"), before)
+                    self.assertEqual(fs.read(fs.paths[path], 0, live.PAGE), data)
+
     def test_only_exact_pin_and_eligible_files_bypass_pages(self):
         files = {"one": b"012345", "empty": b"", "big": bytes(16385), "._ignored": b"omit"}
         fs = self.connect(files)
