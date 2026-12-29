@@ -23,12 +23,13 @@ touch "$contents/Resources/Workspace/"{local,r2}.py "$contents/Helpers/astra-fin
 chmod 700 "$contents/Helpers/astra-finder"
 
 # Give the test extensions file-private access only inside this throwaway build.
-cat mac/App/{Workspace,FolderTransferForm}.swift mac/Tests/DesktopPresentationChecks.swift > "$work/Fixture.swift"
-sed '/^@main$/d' mac/App/Desktop.swift > "$work/Desktop.swift"
-sources=("$work/Fixture.swift" "$work/Desktop.swift" mac/Playback/Sources/*.swift mac/Tests/AccountSignInChecks.swift)
+cat mac/App/{Workspace,FolderTransferForm,Files}.swift > "$work/Fixture.swift"
+sed '/^@main$/d' mac/App/Desktop.swift >> "$work/Fixture.swift"
+cat mac/Tests/DesktopPresentationChecks.swift >> "$work/Fixture.swift"
+sources=("$work/Fixture.swift" mac/Playback/Sources/*.swift mac/Tests/AccountSignInChecks.swift)
 for source in mac/App/*.swift; do
     case "$source" in
-        mac/App/Desktop.swift|mac/App/Workspace.swift|mac/App/FolderTransferForm.swift) continue ;;
+        mac/App/Desktop.swift|mac/App/Files.swift|mac/App/Workspace.swift|mac/App/FolderTransferForm.swift) continue ;;
     esac
     sources+=("$source")
 done

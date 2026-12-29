@@ -37,6 +37,13 @@ extension Workspace {
         tree = try FileTree(commit: pin, entries: empty ? [] : files).validated(ref: branch)
     }
 
+    fileprivate func simulateAgent(_ writableBranch: String?, scope: String? = nil) {
+        local = nil
+        r2 = nil
+        r2Traffic = nil
+        access = Access(branch: writableBranch, subtree: scope, fork: false, max_upload: 1048576)
+    }
+
     fileprivate func simulateDrive(pending: Int) {
         let url = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("Fake drive/Files", isDirectory: true)
@@ -46,11 +53,11 @@ extension Workspace {
                             received: 0, favorite: "clear")
     }
 
-    fileprivate func simulateSync(_ phase: OfflineStatus.Phase?) {
+    fileprivate func simulateSync(_ phase: OfflineStatus.Phase?, skipped: Int = 2) {
         guard let phase else { offline = nil; return }
         let copy = OfflineSelection(branch: branch, subtree: folder, commit: pin, fileLimit: 32 << 20)
-        let status = OfflineStatus(key: pin, commit: pin, phase: phase, skipped: 2, conflicts: 0,
-                                   deferredConflicts: phase == .ready ? 1 : 0,
+        let status = OfflineStatus(key: pin, commit: pin, phase: phase, skipped: skipped, conflicts: 0,
+                                   deferredConflicts: phase == .ready ? min(1, skipped) : 0,
                                    deletesHere: phase == .review ? 2 : nil, deletesThere: phase == .review ? 1 : nil)
         offline = OfflineCopy(selection: copy, status: status, resume: !status.paused)
     }
@@ -58,6 +65,13 @@ extension Workspace {
     fileprivate func advanceBranch() {
         tree = FileTree(commit: String(repeating: "c", count: 64), entries: entries)
         navigate()
+    }
+}
+
+extension OfflineFolderForm {
+    @MainActor fileprivate init(sample model: Workspace, limit: Int64) {
+        self.init(model: model)
+        _limit = State(initialValue: limit)
     }
 }
 
@@ -118,6 +132,71 @@ struct DesktopPresentationChecks {
         let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ASTRA_PRESENTATION_DIR"]!, isDirectory: true)
         try data.write(to: output.appendingPathComponent(name + ".png"), options: .withoutOverwriting)
         print(name, frame.size)
+    }
+
+    static func checkWorkingFolder(_ profile: R2Location) async throws {
+        let model = Workspace()
+        try model.populate(profile)
+        let delegate = AstraDelegate()
+        delegate.workspace = model
+        var reopened = 0
+        delegate.showWorkspace = { reopened += 1 }
+
+        // Host the menu content without inserting a status item or invoking a command.
+        func menu(_ name: String) throws {
+            try render(VStack(alignment: .leading) { WorkingFolderMenu(model: model) }
+                .padding(16).frame(width: 300), name)
+        }
+        for (limit, deferred) in [(Int64(1 << 30), 1), (0, 0)] {
+            let selection = OfflineSelection(branch: model.branch, subtree: "", commit: pin, fileLimit: limit)
+            let plan = selection.estimate(model.tree!)
+            precondition(plan.deferred == deferred && plan.files + deferred == 5)
+            precondition(plan.bytes == (deferred == 1 ? 50_629_228 : 2_200_922_569))
+            try render(OfflineFolderForm(sample: model, limit: limit), limit == 0 ? "sync-unlimited" : "sync-1gib")
+        }
+
+        model.simulateAgent(nil)
+        precondition(!model.canUpload && !model.canSyncFolder)
+        try render(Desktop(model: model).frame(width: 940, height: 610), "sync-readonly")
+        model.simulateAgent("other")
+        precondition(!model.canSync(folderName))
+        model.simulateAgent(model.branch, scope: folderName)
+        precondition(!model.canSyncFolder && !model.canSync(folderName + "-old"))
+        precondition(model.canSync(folderName) && model.canSync(folderName + "/child"))
+        try render(OfflineFolderForm(model: model), "sync-outside-scope")
+        model.navigate(folderName)
+        precondition(model.canSyncFolder)
+        try render(OfflineFolderForm(model: model), "sync-in-scope")
+
+        model.navigate()
+        model.simulateAgent(model.branch)
+        model.simulateSync(.ready)
+        try menu("sync-menu-active")
+        let identity = model.api!.origin.url.absoluteString
+        SavedWorkingFolder(key: pin, branch: model.branch, subtree: "", fileLimit: 32 << 20).save(identity)
+        precondition(SavedWorkingFolder.read(identity)?.key == pin)
+        let paused = await model.pauseOffline()
+        precondition(paused && SavedWorkingFolder.read(identity) == nil && model.offline == nil)
+
+        // A paused working copy can belong to an older revision than the browser.
+        model.advanceBranch()
+        model.navigate(folderName)
+        let phases: [OfflineStatus.Phase] = [.blocked, .moved, .space, .changed, .review]
+        for phase in phases {
+            model.simulateSync(phase, skipped: 0)
+            precondition(model.offline?.status.commit != model.tree?.commit)
+            precondition(model.offline?.status.paused == true && model.offline?.status.attention == true)
+            precondition(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+            precondition(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+            if phase == .blocked {
+                try render(Desktop(model: model).frame(width: 940, height: 610), "sync-paused")
+            }
+            if phase == .moved { try render(OfflineFolderForm(model: model), "sync-moved") }
+        }
+        precondition(reopened == phases.count)
+        try menu("sync-menu-review")
+        let stopped = await model.pauseOffline()
+        precondition(stopped && model.offline == nil && delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
     }
 
     static func checkMeters() throws {
@@ -283,6 +362,7 @@ struct DesktopPresentationChecks {
         precondition(model.canCopyFolder && model.mountedItem(folder)?.lastPathComponent == folderName)
         try desktop("mounted")
         try await AccountSignInChecks.connectedDrive(model)
+        try await checkWorkingFolder(profile)
         try checkMeters()
     }
 }
