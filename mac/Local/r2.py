@@ -292,6 +292,7 @@ def workspace(home, config, store, stopping):
                 import r2_native
 
                 relay.enter_context(r2_native.transport(server.origin.repo.io.store))
+                server.origin.engine.stream_reads = True
             with local.publish_port(home / "access", server):
                 yield server
     finally:

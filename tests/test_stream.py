@@ -174,6 +174,52 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(view.read("asset", FRAME, 1), b"\x01")
             fetch.assert_called_once_with("asset", FRAME, FRAME)
 
+    def test_only_continuous_full_pages_batch_after_two_misses(self):
+        data = b"".join(bytes([i]) * FRAME for i in range(32))
+        other = b"".join(bytes([i + 72]) * FRAME for i in range(32))
+        self.push(asset=data, other=other)
+        self.assertEqual(len(self.index["asset"]["chunks"]), 1)
+        self.engine.stream_reads = True
+        view = self.view()
+        with patch.object(view, "_fetch", wraps=view._fetch) as fetch:
+            for i in range(16):
+                pos = i * FRAME
+                self.assertEqual(view.read("asset", pos, FRAME), data[pos:pos + FRAME])
+            self.assertEqual([c.args[1:] for c in fetch.call_args_list], [
+                (0, FRAME), (FRAME, FRAME), (2 * FRAME, 6 * FRAME), (MAX, MAX),
+            ])
+            # Jumping away, an isolated probe and a new path break the sequence.
+            for name, at, n in [("asset", 20, FRAME), ("asset", 21, FRAME),
+                                ("asset", 22, 4096), ("asset", 23, FRAME),
+                                ("asset", 24, FRAME), ("other", 25, FRAME)]:
+                source = data if name == "asset" else other
+                pos = at * FRAME
+                self.assertEqual(view.read(name, pos, n), source[pos:pos + n])
+                self.assertEqual(fetch.call_args.args, (name, pos, FRAME))
+        self.engine.stream_reads = False
+        ordinary = self.view()
+        with patch.object(ordinary, "_fetch", wraps=ordinary._fetch) as fetch:
+            for i in range(8):
+                ordinary.read("asset", i * FRAME, FRAME)
+            self.assertEqual([c.args[2] for c in fetch.call_args_list], [FRAME] * 8)
+
+    def test_contiguous_scan_with_unaligned_chunk_boundaries(self):
+        data = hashlib.shake_256(b"long native stream").digest(4 * MAX)
+        self.push(asset=data)
+        self.assertTrue(any(c[1] % FRAME for c in self.index["asset"]["chunks"][:-1]))
+        costs = []
+        for stream in (False, True):
+            self.engine.stream_reads = stream
+            view = self.view()
+            with patch.object(view, "_fetch", wraps=view._fetch) as fetch:
+                for pos in range(0, len(data), FRAME):
+                    self.assertEqual(view.read("asset", pos, FRAME), data[pos:pos + FRAME])
+                sizes = [c.args[2] for c in fetch.call_args_list]
+                self.assertEqual(sum(sizes), len(data))
+                self.assertLessEqual(max(sizes), MAX)
+                costs.append(len(sizes))
+        self.assertLess(costs[1], costs[0])
+
     def test_dense_pack_reuse_and_sparse_large_asset(self):
         files = {f"h{i:03}.h": bytes([i]) * 128 for i in range(32)}
         self.push(**files, large=bytes(5 * MAX))

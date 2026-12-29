@@ -57,6 +57,7 @@ def revision_id(raw: bytes) -> str:
 
 class Engine:
     reader_stderr = None
+    stream_reads = False
 
     def __init__(self, binary, store):
         self.binary = Path(binary).expanduser().resolve(strict=True)
@@ -252,6 +253,7 @@ class Snapshot:
         else:
             self.reader = _Stream(engine, revision, *self._options)
             self.id, self.entries = self.reader.id, self.reader.entries
+        self._scan = None
         self._own_frames = frames is None
         self._frames = VerifiedFrames() if frames is None else frames
         self._on_frame_hit = getattr(engine, "on_frame_hit", None)
@@ -301,6 +303,21 @@ class Snapshot:
         digest = chunk[5][offset // FRAME] if chunk[5] else chunk[0]
         return digest, min(FRAME, chunk[1] - offset)
 
+    def _window(self, path, offset, end, size):
+        # A Mac volume asks for logical pages. Storage frame boundaries
+        # restart at each content-defined chunk and can fall between pages.
+        if not getattr(self.engine, "stream_reads", False) or size < MAX_READ:
+            return end
+        with self._frames.lock:
+            prev, self._scan = self._scan, None
+            if end - offset != FRAME or offset % FRAME:
+                return end
+            consecutive = prev[2] + 1 if prev and prev[:2] == (path, offset) else 1
+            self._scan = path, end, consecutive
+        # Demand only on seeks and short runs. For a continuing scan fill to
+        # the next MiB boundary, stopping at cached data or the end of a chunk.
+        return end if consecutive < 3 else min(size, offset + MAX_READ - offset % MAX_READ)
+
     def _fill(self, path, start, end, chunk_start, chunk_end):
         """Read adjacent missing frames in one bounded, verified native reply."""
         count = min(MAX_READ // FRAME, (end - start + FRAME - 1) // FRAME)
@@ -341,6 +358,7 @@ class Snapshot:
         if self._closed:
             raise OSError(errno.EBADF, "snapshot is closed")
         end = min(size, offset + length)
+        window = self._window(path, offset, end, size)
         # The immutable index and verified cache need no access to the reader pipe.
         # A warm read can finish while an unrelated range is waiting for storage.
         bounds = self._bounds(path)
@@ -356,7 +374,7 @@ class Snapshot:
                         raise OSError(errno.EBADF, "snapshot is closed")
                     frame = self._frames.get(key)
                     if frame is None:
-                        frame = self._fill(path, pos, end, bounds[index], bounds[index + 1])
+                        frame = self._fill(path, pos, window, bounds[index], bounds[index + 1])
             elif self._on_frame_hit is not None:
                 self._on_frame_hit()
             result.extend(frame[offset - pos:end - pos])
