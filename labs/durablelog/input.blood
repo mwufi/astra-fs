@@ -1,0 +1,16 @@
+namespace durablelog
+
+// Read only canonical immutable names from a trusted local fixture.
+priv fn load_items(source: str, keys: [str]) -> Vec<Item>
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if keys.is_empty() || keys.len() > MAX_RECORDS { fail bad("invalid record count") }
+    let remaining = MAX_BATCH - HEADER - FOOTER - keys.len() * RECORD
+    let items: Vec<Item> = []
+    for key in keys {
+        let _ = tag(key)?
+        let data = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(source, key), remaining)?
+        remaining -= data.len()
+        items.push(Item {key:key.clone(), data:std.bytes.Bytes.into_vec(move data)})
+    }
+    items
+}

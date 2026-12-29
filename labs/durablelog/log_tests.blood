@@ -1,0 +1,217 @@
+namespace durablelog
+
+priv fn object(kind: str, bytes: [u8]) -> Item {
+    let id = digest(bytes)
+    Item {key:"$kind/${id[0..2]}/$id", data:std.slice.to_vec(bytes)}
+}
+
+priv fn batch(value: str) -> Vec<Item> {
+    [object("packs", "data\0$value"), object("pages", "page$value"), object("commits", value)]
+}
+
+priv fn probe(root: str, required: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let log = open_log(root, false, required)?
+    close_log(move log)
+}
+
+priv fn rejection(mut log: Log, base: str, items: [Item]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    log.publish(base, items) catch { Problem {reason} => return reason, _ => ? }
+    "accepted"
+}
+
+test "writer exclusion, create-only and stale CAS, immutable historical reads" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let a = batch("A")
+        let b = batch("B")
+        assert (try { probe(root, "")?; false } catch { std.sys.IoError {kind:.NotFound,..} => true, _ => ? })
+        let (first, last) = {
+            let log = open_log(root, true, "")?
+            defer close_log(move log)
+            assert (try { probe(root, "")?; false } catch { std.sys.IoError {kind:.WouldBlock,..} => true, _ => ? })
+            log.publish("", a)?
+            let first = log.index.receipt()
+            assert rejection(mut log, "", b)? == "conflict"
+            assert rejection(mut log, digest("stale"), b)? == "conflict"
+            assert log.index.receipt() == first && std.sys.Fs.stat_fd(log.fd)?.len == log.index.end
+            log.publish(digest("A"), b)?
+            (first, log.index.receipt())
+        }
+        let recovered = open_log(root, false, first)?
+        defer close_log(move recovered)
+        assert recovered.index.receipt() == last && recovered.index.head == digest("B")
+        assert recovered.index.objects.len() == 6
+        for item in a { assert std.bytes.eq(recovered.get(item.key)?, item.data) }
+        for item in b { assert std.bytes.eq(recovered.get(item.key)?, item.data) }
+        assert rejection(mut recovered, digest("A"), batch("C"))? == "conflict"
+    }
+}
+
+test "reject malformed keys, missing commit, inconsistent bytes and damaged immutable reuse" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let log = open_log(tmp.path(), true, "")?
+        defer close_log(move log)
+        let a = batch("A")
+        let invalid = batch("B")
+        invalid[0].key = a[0].key.clone()
+        for key in ["", "../abc", "refs/main", "pages/x/bad", "packs/ab/${digest("abc")}"] {
+            assert (try tag(key)).is_err()
+        }
+        assert rejection(mut log, "", [])? != "accepted"
+        assert rejection(mut log, "", a[0..2])? != "accepted"
+        assert rejection(mut log, "", invalid)? == "wrong object digest"
+        assert log.index.objects.len() == 0 && std.sys.Fs.stat_fd(log.fd)?.len == 8
+        log.publish("", [object("packs", "data\0A"), object("packs", "data\0A"), object("commits", "A")])?
+        log.publish(digest("A"), a)?
+        assert log.index.objects.len() == 3
+        assert rejection(mut log, digest("A"), invalid)? != "accepted"
+        let offset = FILE_MAGIC.len() + HEADER + RECORD
+        let _ = std.sys.Fs.write_at(log.fd, offset, "X")?
+        assert (try { let _ = log.get(a[0].key)?; false } catch { Problem {..} => true, _ => ? })
+        assert rejection(mut log, digest("A"), a)? == "immutable object mismatch"
+    }
+}
+
+test "every on-disk cut of the last batch yields only the verified prefix" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let log = open_log(tmp.path(), true, "")?
+        defer close_log(move log)
+        log.publish("", batch("A"))?
+        let first = log.index.end
+        let receipt = log.index.receipt()
+        log.publish(digest("A"), batch("B"))?
+        let last = log.index.end
+        let acknowledged = log.index.receipt()
+        for cut in 1..last-first+1 {
+            let length = last-cut
+            std.sys.Fs.truncate(log.fd, length)?
+            log.index = Index {}
+            log.torn = 0
+            replay(mut log, length, receipt)?
+            assert log.index.head == digest("A") && log.index.end == first
+            assert log.index.objects.len() == 3 && log.torn == length-first
+            assert (try { let _ = log.get(object("commits", "B").key)?; false } catch { Problem {..} => true, _ => ? })
+        }
+        log.index = Index {}
+        assert (try { replay(mut log, first, acknowledged)?; false } catch { Problem {reason:"missing acknowledged batch"} => true, _ => ? })
+        std.sys.Fs.truncate(log.fd, 0)?
+        assert (try { replay(mut log, 0, "")?; false } catch { Problem {..} => true, _ => ? })
+    }
+}
+
+test "reopen a torn suffix, refuse append, repair only at precise receipt, and reopen again" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let (first, last) = {
+            let log = open_log(tmp.path(), true, "")?
+            defer close_log(move log)
+            log.publish("", batch("A"))?
+            let first = log.index.receipt()
+            log.publish(digest("A"), batch("B"))?
+            let last = log.index.receipt()
+            std.sys.Fs.truncate(log.fd, log.index.end - 1)?
+            assert rejection(mut log, digest("B"), batch("C"))? != "accepted"
+            (first, last)
+        }
+        assert (try { probe(tmp.path(), last)?; false } catch { Problem {reason:"missing acknowledged batch"} => true, _ => ? })
+        let saved = {
+            let next = open_log(tmp.path(), false, first)?
+            defer close_log(move next)
+            assert next.torn > 0 && next.index.head == digest("A")
+            assert rejection(mut next, digest("A"), batch("C"))? == "repair required"
+            assert (try { next.repair(last)?; false } catch { Problem {..} => true, _ => ? })
+            next.repair(first)?
+            next.publish(digest("A"), batch("C"))?
+            next.index.receipt()
+        }
+        let final = open_log(tmp.path(), false, saved)?
+        defer close_log(move final)
+        assert final.torn == 0 && final.index.head == digest("C") && final.index.objects.len() == 6
+    }
+}
+
+priv fn damaged(mut log: Log, start: u64, bytes: [u8], length: u64) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.write_at(log.fd, start, bytes)?
+    log.index = Index {}
+    log.torn = 0
+    replay(mut log, length, "") catch { Problem {reason} => return reason, _ => ? }
+    "accepted"
+}
+
+test "corruption before a later good batch and invalid resealed records cannot advance the prefix" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let log = open_log(tmp.path(), true, "")?
+        defer close_log(move log)
+        log.publish("", batch("A"))?
+        let start = log.index.end
+        log.publish(digest("A"), batch("B"))?
+        let size = log.index.end - start
+        log.publish(digest("B"), batch("C"))?
+        let length = log.index.end
+        let original = std.sys.Fs.read_exact_at(log.fd, start, size)?
+        for i in 0..size {
+            let changed = original.clone()
+            changed[i] = changed[i] ^ 1
+            assert damaged(mut log, start, changed, length)? != "accepted"
+            assert log.index.end == start && log.index.head == digest("A") && log.index.objects.len() == 3
+        }
+        // Recompute both checksums. The structural, CAS and per-object
+        // checks must still reject these independent fault cases.
+        let positions: Vec<u64> = [8, 16, 24, 32, 64, HEADER, HEADER+1, HEADER+9, HEADER+RECORD]
+        for i in positions {
+            let changed = original.clone()
+            if i == 8 || i == 16 || i == HEADER+1 {
+                for j in i..i+8 { changed[j] = 255 }
+            } else { changed[i] = changed[i] ^ 1 }
+            let header = std.crypto.sha256(changed[0..128])
+            changed.copy_from_slice(128, header, 0, 32)
+            let seal = std.crypto.sha256(changed[0..size-FOOTER])
+            changed.copy_from_slice(size-FOOTER, seal, 0, FOOTER)
+            let reason = damaged(mut log, start, changed, length)?
+            assert reason != "accepted"
+            if i == 64 { assert reason == "conflict" }
+            if i == 24 || i == 32 { assert reason == "out of order batch" }
+            assert log.index.end == start && log.index.objects.len() == 3
+        }
+    }
+}
+
+test "failed OS append poisons the handle even if the length did not change" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        close_log(open_log(tmp.path(), true, "")?)
+        let fd = std.sys.Fs.open(tmp.join("main.wal")?, .ReadNonBlockNoFollow)?
+        let log = Log {fd}
+        defer close_log(move log)
+        assert (try rejection(mut log, "", batch("A"))).is_err()
+        assert log.poisoned && log.index.head.is_empty() && std.sys.Fs.stat_fd(log.fd)?.len == 8
+        assert rejection(mut log, "", batch("A"))? == "reopen log"
+    }
+}
+
+test "a second link or symlink cannot alias the private log" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        close_log(open_log(tmp.path(), true, "")?)
+        let path = tmp.join("main.wal")?
+        let other = tmp.join("other")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str(other))?
+        assert (try { probe(tmp.path(), "")?; false } catch { Problem {..} => true, _ => ? })
+        std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
+        std.sys.Fs.symlink(other, path)?
+        assert (try { probe(tmp.path(), "")?; false } catch { Problem {..} => true, _ => ? })
+        assert std.sys.Fs.read_text(other)? == FILE_MAGIC
+    }
+}

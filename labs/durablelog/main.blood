@@ -1,0 +1,50 @@
+namespace durablelog
+
+@derive(std.Json)
+priv struct Status {
+    head: str
+    receipt: str
+    valid_bytes: u64
+    torn_bytes: u64
+    objects: u64
+}
+
+priv fn run(args: [str]) needs { std.sys.Host } fails { Problem, std.sys.IoError } {
+    let usage = "init DIR | inspect DIR [RECEIPT] | repair DIR RECEIPT | append DIR BASE|- SOURCE KEY... | get DIR KEY"
+    if args.len() < 2 { fail bad(usage) }
+    let op = args[0]
+    let required = match op {
+        "init" if args.len() == 2 => "",
+        "inspect" if args.len() == 2 => "",
+        "inspect" | "repair" if args.len() == 3 => args[2].clone(),
+        "append" if args.len() >= 5 => "",
+        "get" if args.len() == 3 => "",
+        _ => fail bad(usage)
+    }
+    let log = open_log(args[1], op == "init", required)?
+    defer close_log(move log)
+    if op == "get" {
+        std.sys.Stdio.write_out(log.get(args[2])?)?
+        return
+    }
+    if op == "repair" { log.repair(required)? }
+    if op == "append" {
+        let items = load_items(args[3], args[4..args.len()])?
+        log.publish(if args[2] == "-" { "" } else { args[2].clone() }, items)?
+    }
+    let status = Status {
+        head:log.index.head.clone(), receipt:log.index.receipt(), valid_bytes:log.index.end,
+        torn_bytes:log.torn, objects:log.index.objects.len()
+    }
+    std.sys.Stdio.write_out("${std.json.encode(status)}\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        run(std.os.args())?
+        0
+    } catch {
+        Problem {reason} => { std.sys.Stdio.eprintln(reason); 1 },
+        std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("$kind $path"); 1 }
+    }
+}

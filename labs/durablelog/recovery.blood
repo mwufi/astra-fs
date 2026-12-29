@@ -1,0 +1,87 @@
+namespace durablelog
+
+priv fn replay(mut log: Log, length: u64, required: str)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if length < FILE_MAGIC.len() ||
+       !std.bytes.eq(std.sys.Fs.read_exact_at(log.fd, 0, FILE_MAGIC.len())?, FILE_MAGIC) {
+        fail bad("missing or corrupt log signature")
+    }
+    let found = required.is_empty() || required == log.index.receipt()
+    while log.index.end < length {
+        let start = log.index.end
+        let left = length - start
+        let raw = std.bytes.Bytes.new()
+        let n = std.num.min(left, HEADER)
+        if std.sys.Fs.read_at(log.fd, start, n, mut raw)? != n { fail bad("short read") }
+        if left < HEADER {
+            let prefix = std.num.min(left, BATCH_MAGIC.len())
+            if !std.bytes.eq(raw.view_range(0, prefix), BATCH_MAGIC[0..prefix]) {
+                fail bad("invalid tail")
+            }
+            log.torn = left
+            break
+        }
+        let size = batch_size(log.index, raw.view_of())?
+        if left < size { log.torn = left; break }
+        if std.sys.Fs.read_at(log.fd, start + HEADER, size - HEADER, mut raw)? != size - HEADER {
+            fail bad("short read")
+        }
+        let body = raw.view_range(0, size - FOOTER)
+        let seal = std.crypto.sha256(body)
+        if !std.bytes.eq(raw.view_range(size - FOOTER, size), seal) { fail bad("corrupt batch") }
+        let delta = validate(log, body)?
+        apply(mut log.index, move delta, size, seal)
+        if !found && required == log.index.receipt() { found = true }
+    }
+    if !found { fail bad("missing acknowledged batch") }
+}
+
+priv fn check_file(st: std.sys.Stat) fails { Problem } {
+    if !(st.kind is .File) || st.nlink != 1 || st.mode.to_u64() & 63 != 0 {
+        fail bad("expected private regular file")
+    }
+}
+
+// The caller owns a stable, private directory. Creation is exclusive, and
+// reopening a missing log never silently initializes a new history.
+priv fn open_log(root: str, create: bool, required: str) -> Log from {}
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let dir = std.sys.Fs.lstat(root)?
+    if !(dir.kind is .Dir) || dir.mode.to_u64() & 63 != 0 { fail bad("expected private directory") }
+    let path = std.path.join(root, "main.wal")
+    let how: std.sys.OpenHow = if create { .ReadWriteCreateNew } else { .ReadWriteNoFollow }
+    if create && !required.is_empty() { fail bad("cannot create from receipt") }
+    if !create { check_file(std.sys.Fs.lstat(path)?)? }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 384)?
+    let log = Log {fd}
+    errdefer close_log(move log)
+    std.sys.Fs.lock(log.fd, .ExclusiveNonBlocking)?
+    let st = std.sys.Fs.stat_fd(log.fd)?
+    check_file(st)?
+    if create {
+        std.sys.Fs.write_all(log.fd, FILE_MAGIC)?
+    } else {
+        replay(mut log, st.len, required)?
+    }
+    // A valid batch can have survived an interrupted flush. Stabilize it
+    // and the directory entry before returning any recovered state.
+    std.sys.Fs.sync(log.fd, .Stable)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
+    log
+}
+
+priv fn close_log(move log: Log) needs { std.sys.Fs } {
+    let Log {fd, ..} = move log
+    std.sys.Fs.close_quiet(move fd)
+}
+
+// Explicit action only. Never skip a failed checksum or search for a later frame.
+pub fn Log.repair(mut log: Log, receipt: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    check_length(log)?
+    if log.torn == 0 || receipt != log.index.receipt() { fail bad("wrong repair boundary") }
+    log.poisoned = true
+    std.sys.Fs.truncate(log.fd, log.index.end)?
+    std.sys.Fs.sync(log.fd, .Stable)?
+    log.torn = 0
+    log.poisoned = false
+}
