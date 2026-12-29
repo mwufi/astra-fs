@@ -1,6 +1,12 @@
 # Astra and LSVD on Boat
 
-Start with the [four-path comparison](benchmarks/lsvd-layer.md) and [architecture diagrams](ARCHITECTURE.md). LSVD completed 63 of 64 single edits faster through file `fsync` than the experimental Blood log. Through a subsequent guest-wide `syncfs` the log finished first in 54 of 64. The experiment requires a local original plus its journal. A published v1 workspace and an LSVD image have separate recovery requirements. Keep these clocks separate when setting performance targets.
+Start with [the syscall trace, all 432 samples and replay scripts](../scripts/lsvd_lab/flush/README.md) and the [architecture diagrams](ARCHITECTURE.md). Stock LSVD was faster in all 144 pairs on the local file backend. Its traced flush returned after writing and closing the backing files, with no backing-file `fsync`. Astra's local Blood log issued a barrier. Including a guest-wide `syncfs` also flushes unrelated work.
+
+![Stock LSVD, LSVD with added barriers and Astra's local log](../scripts/lsvd_lab/flush/matched-file.svg)
+
+The closer comparison adds file and directory syncs to the LSVD adapter. Astra trailed at 4 KiB, 3.581 ms versus 3.141 ms. At 16 KiB the paired interval includes zero. Astra's p95 was worse at both sizes. The extra syncs change the adapter and cannot make the failure models identical. These experiments compare single edits to fixed-size local images. They do not measure durable cloud publication, namespace throughput or survival of physical power loss.
+
+The earlier [four-path experiment](benchmarks/lsvd-layer.md) helps locate publication costs in the v1 drive. Its file-flush and guest-wide rankings measure different endpoints.
 
 ## Smaller overwrites on Boat
 

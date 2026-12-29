@@ -31,11 +31,13 @@ The [rotating run](benchmarks/lsvd-alternating-45ef7a9.json) used 32 addresses p
 
 ### Which system finishes first?
 
-[Four paths on the same Boat guest](benchmarks/lsvd-layer.md) isolate the extra work. Through file `fsync` after a 4 KiB write, the LSVD adapter took 0.514 ms, the local Blood log took 1.402 ms and the v1 local journal took 1.520 ms. Forcing a v1 branch update took 21.492 ms including the write. LSVD won 63 of 64 paired file flushes across both sizes. Adding a guest-wide `syncfs` reversed 54 of 64 comparisons in favor of the Blood experiment. The device, flush policy and recovery inputs differ. Treat these as separate clocks. A crash test after a successful call checks process recovery. Testing power failure requires additional evidence.
+[Four paths on one guest](benchmarks/lsvd-layer.md) exposed two very different costs. Through file `fsync` after a 4 KiB edit, the stock LSVD adapter took 0.514 ms and the local Blood log took 1.402 ms. Forcing a v1 branch update took 21.492 ms. Guest-wide sync reversed many rankings because it included other work. The endpoints needed closer inspection.
 
-![Which path completes a single file flush first](benchmarks/lsvd-layer-cd561f3-endpoints.svg)
+![File flushes with the backing barriers identified](../scripts/lsvd_lab/flush/matched-file.svg)
 
-A longer batch amortizes the constant cost of synchronization. Keep a benchmark for single saves alongside throughput and tail latency. Speeding up the journal alone cannot close the v1 publication gap.
+[Tracing the backing writes](../scripts/lsvd_lab/flush/README.md) found no backing-file sync in the stock LSVD file adapter path. The Blood experiment spent about 69% of its measured time in the log sync. With extra file and directory barriers around LSVD, Astra still trailed on 4 KiB edits, 3.581 versus 3.141 ms. The 16 KiB result was inconclusive and both p95s favored the modified LSVD adapter. Those added barriers approximate a more similar completion point. They cannot establish equivalent error propagation or power-loss survival.
+
+The [grouped writer](../labs/layer/group.md) can share one sync among concurrent requests. Keep a single-writer test and tail latency alongside throughput. A faster local journal still leaves metadata, network transfer and publication to pay for.
 
 ## A smaller contract for the storage engine
 
@@ -55,8 +57,15 @@ An ordering number, the latest pointer, per-file identity and recovery state rem
 - [Portable transfer](../labs/layer_sync). The raw local log includes device and inode identities. Export logical edits into a separate object bound to a content fingerprint. The receiver verifies the bytes, ranges, parent sequence and base before replay. The publisher uses conditional object updates. These pieces are experimental and separate from the ordinary Mac R2 path.
 - [Optional version pins](../labs/layer_sync/history.md) name already published content. Normal synchronization requires no calls to the pin namespace. The immutable chain still needs a bounded checkpoint and garbage collection protocol. Keep the lab separate from user data until every accepted head can be reconstructed from a cold start.
 
+- [Two-way exchange](benchmarks/layer-exchange.md) demonstrates A → B → A publication from two enrolled peers, including recovery after interrupted receive. [Offline checkpoint creation](../labs/layer_sync/checkpoint.md) verifies a standalone new base while leaving the prior chain intact. [Replay](benchmarks/replay-cost.md) and [history cost](benchmarks/history-cost.md) isolate the cost of reopening and naming states.
 - [Checkpoint experiment](../labs/durablelog/RESTART.md). Measures recovery from a sealed prefix and a verified tail independently of the drive.
 - **Limits.** The prototype covers existing fixed-length files. Current limits are 4 MiB per I/O, 65,536 edits and 128 MiB per log. The production address space, directories, truncate, locks, cross-machine fencing, log rotation, compaction and full crash recovery need separate qualification. Detection of a damaged suffix does not establish detection of a rollback of the entire workspace.
+
+### Why the filesystem still needs identity
+
+Two editors can observe exactly the same bytes, name, mode and timestamp before and after a peer removes and recreates a file. In v1, comparing just the endpoints let an older draft overwrite the new file. [Release tests](../tests/test_collaborative_edits.py) now require a fresh handle and a separate recoverable conflict copy. The shared Mac and Linux engine uses parent information on the ordinary head request and checks intermediate metadata after missed updates. A reconnect longer than 32 first-parent steps can conservatively retire unchanged handles. A replacement that leaves no observable difference in a single snapshot still needs durable per-file generations.
+
+The [experimental identity model](../labs/layer/identity/README.md) separates a name, an open inode and a content revision. These are mandatory for safe replacement and peer sync. User-visible commits, review notes and retention policies can sit above them. The shipping v1 still writes snapshots for published changes.
 
 ## Fit by workload
 
@@ -67,6 +76,9 @@ An ordering number, the latest pointer, per-file identity and recovery state rem
 | Sharing video | Put originals in [private R2](PRIVATE-R2.md), fetch ranges through Finder and use a [viewing copy](VIDEO-PUBLISH.md) when needed. Keep live editing databases, indexes, render caches and scratch space local. Give one editor ownership of each mutable project. | Cold seek latency, repeated scrubs, parallel readers, dropped frames and bytes per seek. Bound read-ahead, stop abandoned reads and verify ranges before reuse. |
 
 ### Measurements behind these choices
+
+- **Package checkout.** In [five local trials](benchmarks/worktree-cost.md), opening one package from a 5,185-file repository read 112,224 bytes compared with 5,210,176 for the full checkout. Returning to the package issued no store GETs. On a separate [immutable Linux mount](benchmarks/monorepo-v2-git.md), warm `git status` improved from 95.1 to 12.9 ms. The writable mount keeps cache timeouts at zero.
+- **Worldbuilding.** The [Git LFS and Blender test](../examples/worldbuild/README.md) fetched the three dependencies of a linked scene and omitted a fourth file. All 49,152 pixels matched the full render. The next revision needed 103,075 store bytes with a warm LFS cache and 326,939 cold. Always supply the complete dependency set. [A separate private R2 test](benchmarks/r2-git-lfs.json) fetched 128 KiB of packed data and 4,761 metadata bytes for a 4 KiB read near the end of a dense object. Git LFS hydrates entire selected files. An [explicit range read](../examples/lfs-range/README.md) can inspect part of a pinned asset.
 
 - **Code.** [A 1,026-file monorepo](benchmarks/monorepo-ed66df8.md) took 2.79 seconds on the first `git status`. A second status took 207 ms with no file payload, versus 9 ms on ext4. One fully mounted Git metadata trial returned `EAGAIN`. A [10,005-file generated dependency tree](benchmarks/r2-mac-folder.json) copied to private R2 in 30.9 seconds and restored to a fresh location in 6.7 seconds. This establishes an archival use case. It leaves a large gap for active builds.
 - **Scenes.** [Selecting the nine dependencies](benchmarks/workset-ed66df8.md) of a synthetic shot cut logical store bytes by 90.4%. A repeat used the cache. [Git LFS](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage) provides object pointers. A project still needs dependency discovery, object availability and a way to read the selected assets. Actual Blender behavior depends on the file layout and renderer.

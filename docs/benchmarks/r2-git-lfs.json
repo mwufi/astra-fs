@@ -1,0 +1,79 @@
+{
+  "test": "Synthetic Git LFS exchange through a private Cloudflare R2 binding on macOS arm64",
+  "binary": "Astra FS 0.7.1 (22be804)",
+  "git_lfs": "3.8.1",
+  "transport": "Blood native store socket with a bounded test adapter to a temporary Wrangler remote R2 binding. No public gateway. The production S3 credential path is separate.",
+  "workload": "Two temporary Git worktrees with filtered checkout, independent changes, fsck and a bare Git remote. Full checkout at both ends. Then a dense 12 MiB + 387 B synthetic object, one seek, a full read and history verification.",
+  "counters": "Response body bytes at the R2 binding. The partial step isolates one cat operation, excluding the full validation. HTTP 206 indicates the test adapter validated a returned R2 range.",
+  "events": [
+    {
+      "phase": "conditional guards passed",
+      "stats": {
+        "get_404": 1,
+        "put_200": 3,
+        "sent": 324,
+        "get_200": 1,
+        "metadata_bytes": 64,
+        "put_412": 2
+      }
+    },
+    {
+      "phase": "First checkout",
+      "objects": 2,
+      "all_bytes_match": true
+    },
+    {
+      "phase": "Final checkout",
+      "objects": 4,
+      "all_bytes_match": true
+    },
+    {
+      "phase": "partial",
+      "source_bytes": 12583299,
+      "offset": 11324969,
+      "requested_bytes": 4096,
+      "stats": {
+        "get_200": 2,
+        "metadata_bytes": 4761,
+        "get_206": 1,
+        "pack_bytes": 131072
+      },
+      "verified": true
+    },
+    {
+      "phase": "verified history and full LFS object",
+      "stats": {
+        "get_404": 1,
+        "put_200": 26,
+        "sent": 12787880,
+        "get_200": 197,
+        "metadata_bytes": 49103,
+        "put_412": 2,
+        "get_206": 21,
+        "pack_bytes": 27649522
+      }
+    },
+    {
+      "completed": true,
+      "objects": 21
+    }
+  ],
+  "scratch_cleanup": {
+    "objects_in_this_run": 21,
+    "remaining_in_this_run": 0,
+    "across_five_private_test_prefixes": {
+      "scope": "synthetic test runs",
+      "objects": 849,
+      "bytes": 2233725869,
+      "before": true,
+      "deleted": 849,
+      "remaining": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}
