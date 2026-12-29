@@ -47,14 +47,14 @@ class WorktreePlan(unittest.TestCase):
         self.commit = self.git("rev-parse", "HEAD")
         self.pin, _ = self.drift("push", self.work)
 
-    def invoke(self, *extra, status=0, limits=(1 << 20, 1 << 20, 1000), git_pin=None, pin=None):
+    def invoke(self, *extra, status=0, limits=(1 << 20, 1 << 20, 1000), git_pin=None, pin=None, binary=None):
         trap = str(self.root / "unwanted")
         env = dict(self.env, GIT_DIR=trap, GIT_WORK_TREE=trap, GIT_INDEX_FILE=trap, DRIFT_STORE=trap,
                    DRIFT_CACHE=trap, DRIFT_CACHE_BYTES="invalid", ASTRA_R2_SOCKET=trap)
         logical, size, gets = map(str, limits)
         p = subprocess.run(
             [sys.executable, "-IB", SCRIPT, "--git-dir", self.repo, "--git-pin", git_pin or self.commit,
-             "--bin", BINARY, "--store", self.store, "--pin", pin or self.pin, "--include", A,
+             "--bin", binary or BINARY, "--store", self.store, "--pin", pin or self.pin, "--include", A,
              "--require-root", "README.md", "--max-logical-bytes", logical,
              "--max-get-bytes", size, "--max-gets", gets, *extra],
             env=env, cwd=self.work, capture_output=True, text=True, timeout=30,
@@ -125,6 +125,9 @@ class WorktreePlan(unittest.TestCase):
     def test_inclusive_limits_and_no_payload_reads(self):
         self.seed()
         (self.store / "packs").rename(self.root / "detached")
+        # A tree-only Git pack must also work without any local file payloads.
+        for oid in {entry.split()[1] for entry in self.git("ls-files", "--stage").splitlines()}:
+            (self.repo / "objects" / oid[:2] / oid[2:]).unlink()
         report = self.invoke()
         _, scan = self.drift("index", self.pin)
         for key in ("gets", "get_bytes"):
@@ -137,6 +140,24 @@ class WorktreePlan(unittest.TestCase):
             result = self.invoke(limits=lower, status=3)
             self.assertEqual(result["status"], "rejected")
             self.assertEqual(result["exceeded"], [key])
+
+    def test_metadata_growth_stops_before_helper_exit(self):
+        self.seed()
+        producer = self.root / "producer"
+        blocked = self.root / "blocked"
+        # Probe the temporary file size limit with a sparse resize, without writing 64 MiB.
+        producer.write_text(
+            f"#!{sys.executable}\n"
+            "import errno, os, sys\n"
+            f"if '--version' in sys.argv: os.execv({str(BINARY)!r}, [{str(BINARY)!r}, '--version'])\n"
+            "try: os.ftruncate(1, (64 << 20) + 2)\n"
+            "except OSError as exc:\n"
+            f"    if exc.errno == errno.EFBIG: open({str(blocked)!r}, 'x').close()\n"
+            "sys.exit(1)\n"
+        )
+        producer.chmod(0o700)
+        self.invoke(binary=producer, status=1)
+        self.assertTrue(blocked.exists())
 
     def test_rejects_additions_and_missing_files_inside_cone(self):
         self.seed()
@@ -159,16 +180,37 @@ class WorktreePlan(unittest.TestCase):
         pin, _ = self.drift("push", self.work, "--base", self.pin)
         self.assertIn("Astra link", self.invoke(pin=pin, status=1))
 
-    def test_skips_links_and_gitlinks_explicitly(self):
+    def seed_unsupported(self):
         (self.work / A / "alias").symlink_to("main.ts")
         self.seed()
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.commit},{A}/vendor")
         self.git("commit", "-qm", "gitlink")
         self.commit = self.git("rev-parse", "HEAD")
+
+    def test_skips_links_and_gitlinks_explicitly(self):
+        self.seed_unsupported()
         result = self.invoke(status=4)
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["skipped"], {f"{A}/alias": "symlink", f"{A}/vendor": "submodule"})
         self.assertEqual(result["paths"], sorted([*ROOTS, f"{A}/main.ts", f"{A}/src/a.ts"]))
+
+    def test_skipped_git_paths_cannot_hide_different_astra_kinds(self):
+        alias, vendor = self.work / A / "alias", self.work / A / "vendor"
+        self.seed_unsupported()
+        vendor.mkdir()
+        (vendor / "nested").write_text("submodule contents")
+        self.pin, _ = self.drift("push", self.work, "--base", self.pin)
+        self.assertNotIn(f"{A}/vendor/nested", self.invoke(status=4)["paths"])
+        shutil.rmtree(vendor)
+        vendor.write_text("ordinary file")
+        self.pin, _ = self.drift("push", self.work, "--base", self.pin)
+        self.assertIn("types disagree", self.invoke(status=1))
+        vendor.unlink()
+        alias.unlink()
+        alias.mkdir()
+        (alias / "extra").write_text("untracked subtree")
+        self.pin, _ = self.drift("push", self.work, "--base", self.pin)
+        self.assertIn("types disagree", self.invoke(status=1))
 
     def test_pins_inclusions_and_roots_are_literal_and_required(self):
         self.seed()

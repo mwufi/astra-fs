@@ -4,7 +4,9 @@ import argparse
 import json
 import os
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,16 @@ import checkout_plan as costs
 
 require = costs.require
 UNSUPPORTED = {"120000": "symlink", "160000": "submodule"}
+MAX_REPORT = 64 << 20
+
+
+def limit_report():
+    # A tiny tree pack can expand into a huge recursive listing. Bound writes in
+    # the child and reserve one byte to detect overflow even on a short write.
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    if soft == resource.RLIM_INFINITY or soft > MAX_REPORT + 1:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_REPORT + 1, hard))
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 
 
 def safe(path):
@@ -82,9 +94,9 @@ def plan(args, temp):
     def run(cmd, message, data=b"", **extra):
         with tempfile.TemporaryFile(dir=temp) as out:
             p = subprocess.run(cmd, cwd=temp, env=dict(env, **extra), input=data,
-                               stdout=out, stderr=subprocess.PIPE, timeout=120)
+                               stdout=out, stderr=subprocess.PIPE, timeout=120, preexec_fn=limit_report)
+            require(os.fstat(out.fileno()).st_size <= MAX_REPORT, "metadata report exceeds 64 MiB")
             require(p.returncode == 0, message)
-            require(out.tell() <= 64 << 20, "metadata report exceeds 64 MiB")
             out.seek(0)
             return out.read(), p.stderr
 
@@ -113,10 +125,14 @@ def plan(args, temp):
     rows = json.loads(raw, object_pairs_hook=costs.unique)
     parents = {d.as_posix() for path in args.include for d in Path(path).parents}
     cones = tuple(d + "/" for d in args.include)
-    omitted = tuple(p + "/" for p in skipped)
+    omitted = tuple(p + "/" for p, reason in skipped.items() if reason == "submodule")
     selected = set()
     for p, row in rows.items():
-        if row["kind"] == "dir" or p in skipped or p.startswith(omitted):
+        if p in skipped:
+            expected = "link" if skipped[p] == "symlink" else "dir"
+            require(row["kind"] == expected, "Astra and Git cone file types disagree")
+            continue
+        if row["kind"] == "dir" or p.startswith(omitted):
             continue
         if (p.rpartition("/")[0] or ".") in parents or p.startswith(cones):
             require(row["kind"] == "file", "unsupported Astra link in selection")
