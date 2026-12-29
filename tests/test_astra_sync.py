@@ -448,6 +448,69 @@ sys.exit(astra_sync.main())
             os.fsync(stream.fileno())
         os.replace(temp, path)
 
+    def test_save_between_upload_check_and_open_replans(self):
+        self.seed()
+        note = self.a / "note.txt"
+        for save, final in ((self.editor_save, b"atomic"), (Path.write_bytes, b"in place")):
+            with self.subTest(save=save.__name__), self.session(self.a) as (sync, api):
+                note.write_bytes(b"draft")
+                before = self.meter()["upload_bytes"]
+                unchanged = sync.folder.unchanged
+                saved = False
+
+                def race(path, row):
+                    nonlocal saved
+                    unchanged(path, row)
+                    if path == note.name and not saved:
+                        saved = True
+                        save(note, final)
+
+                with patch.object(sync.folder, "unchanged", race):
+                    result = sync.once(api)
+                self.assertTrue(saved)
+                self.assertEqual(result["conflicts"], [])
+                self.assertEqual(self.meter()["upload_bytes"] - before, len(final))
+                self.invoke(self.b)
+                self.assertEqual((self.b / note.name).read_bytes(), final)
+
+    def test_upload_open_distinguishes_disappearance_from_errors_and_links(self):
+        with self.session(self.a) as (sync, api):
+            sync.once(api)
+            note = self.a / "note.txt"
+            note.write_bytes(b"draft")
+            regular = astra.regular
+            for change, error in (
+                (lambda: os.link(note, self.root / "alias"), astra.Error),
+                (note.unlink, astra.Conflict),
+            ):
+                local, _ = sync.folder.scan({}, api.token_stat)
+
+                def race(*args, **kwargs):
+                    change()
+                    return regular(*args, **kwargs)
+
+                with patch.object(astra, "regular", race), self.assertRaises(error) as caught:
+                    sync.publish({note.name}, local)
+                self.assertIs(type(caught.exception), error)
+                (self.root / "alias").unlink(missing_ok=True)
+
+            note.write_bytes(b"draft")
+            local, _ = sync.folder.scan({}, api.token_stat)
+            for error in PermissionError, FileNotFoundError, OSError:
+                with patch.object(astra, "regular", side_effect=error), self.assertRaises(error):
+                    sync.publish({note.name}, local)
+
+            @contextlib.contextmanager
+            def replaced_after_open(*args, **kwargs):
+                with regular(*args, **kwargs) as stream:
+                    self.editor_save(note, b"latest")
+                    yield stream
+
+            with patch.object(astra, "regular", replaced_after_open), self.assertRaises(astra.Conflict):
+                sync.publish({note.name}, local)
+            self.assertEqual(sync.ledger.rows("U"), {})
+            self.assertEqual(self.meter()["upload_bytes"], 0)
+
     def test_offline_atomic_saves_keep_both_versions_and_editor_metadata(self):
         self.seed()
         hidden = self.a / ".DS_Store"

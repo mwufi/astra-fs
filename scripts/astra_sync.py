@@ -726,14 +726,24 @@ class Sync:
             row = local[path]
             payload = self.payload(path, self.pin, row)
             self.folder.unchanged(path, row)
-            with self.folder.parent(path) as fd, astra.regular(
-                path.rpartition("/")[2], directory=fd
-            ) as source:
+            with contextlib.ExitStack() as stack:
+                try:
+                    fd = stack.enter_context(self.folder.parent(path))
+                    name = path.rpartition("/")[2]
+                    source = stack.enter_context(astra.regular(name, directory=fd))
+                except FileNotFoundError:
+                    # A save may have moved the path since unchanged(). Only
+                    # replan a confirmed change, never an unrelated I/O error.
+                    self.folder.unchanged(path, row)
+                    raise
                 actual = os.fstat(source.fileno())
                 require(
-                    stamp(actual) == row["stamp"] and actual.st_nlink == 1
-                    and not same(actual, self.api.token_stat), "unsafe or changed upload source",
+                    actual.st_dev == row["stamp"][0] and actual.st_uid == os.geteuid()
+                    and actual.st_nlink <= 1 and not same(actual, self.api.token_stat),
+                    "unsafe upload source",
                 )
+                if actual.st_nlink == 0 or stamp(actual) != row["stamp"]:
+                    raise astra.Conflict("local file changed before upload, rescanning")
                 with self.ledger.db:
                     self.ledger.put("U" + path, {"base": self.pin, "row": row})
                 self.mutating = True
