@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import stat
 import subprocess
 import sys
@@ -15,6 +16,9 @@ import tempfile
 OID = re.compile(r"[0-9a-f]{64}")
 MAX_LINE = 65536
 BLOCK = 1 << 20
+# Allow cold metadata requests and SDK retries. Active multi-GiB reads have no total deadline.
+CAT_IDLE_MS = 300_000
+CAT_EXIT_SECONDS = 30
 ERROR = {"code": 1, "message": "Astra could not verify or transfer this LFS object."}
 
 
@@ -104,20 +108,38 @@ class Store:
         digest, used = hashlib.sha256(), 0
         with subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, env=self.env,
+            stderr=subprocess.DEVNULL, env=self.env, bufsize=0,
         ) as proc:
             try:
-                while data := proc.stdout.read(BLOCK):
-                    used += len(data)
+                # A blocking read(BLOCK) can hang even after poll reports one byte.
+                # Drain short writes immediately, keeping writes and progress at block granularity.
+                os.set_blocking(proc.stdout.fileno(), False)
+                ready = select.poll()
+                ready.register(proc.stdout, select.POLLIN)
+                block = memoryview(bytearray(min(BLOCK, size + 1)))
+                filled = 0
+                while True:
+                    count = proc.stdout.readinto(block[filled:])
+                    if count is None:
+                        if not ready.poll(CAT_IDLE_MS):
+                            raise TimeoutError("Blood cat stalled")
+                        continue
+                    used += count
                     require(used <= size)
-                    digest.update(data)
-                    if destination is not None:
-                        destination.write(data)
-                        progress(oid, used, len(data))
-                require(proc.wait(timeout=30) == 0)
+                    filled += count
+                    if filled and (filled == BLOCK or count == 0):
+                        digest.update(block[:filled])
+                        if destination is not None:
+                            destination.write(block[:filled])
+                            progress(oid, used, filled)
+                        filled = 0
+                    if count == 0:
+                        break
+                require(proc.wait(timeout=CAT_EXIT_SECONDS) == 0)
             finally:
                 if proc.poll() is None:
                     proc.kill()
+                    proc.wait()
         require(used == size and digest.hexdigest() == oid)
 
     def upload(self, req):
