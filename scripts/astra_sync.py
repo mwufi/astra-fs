@@ -1215,7 +1215,7 @@ class Sync:
             plan.put.add(copy)
             self.copies.add(copy)
 
-    def reconcile(self):
+    def reconcile(self, *, probe=False):
         grant = self.api.json("access")
         subtree, branch = self.args.subtree, self.args.branch
         scope = grant["subtree"]
@@ -1226,6 +1226,10 @@ class Sync:
         )
         if self.tree is None or self.tree["commit"] != self.api.head(branch):
             self.tree = self.api.tree(branch)
+        elif probe:
+            # Granted scope and the branch head still match. No mutations
+            # are allowed on this path, so no second head check is needed.
+            return None
         self.pin = self.tree["commit"]
         remote, guarded_remote, missing = remote_files(self.tree, subtree)
         self.recover_uploads(remote)
@@ -1357,16 +1361,24 @@ class Sync:
             **({"busy": sorted(plan.busy)} if plan.busy else {}),
         }
 
-    def once(self, api):
+    def _can_probe(self):
+        # A retry, an incomplete local install or an outstanding upload must
+        # run all recovery and reconciliation even if the branch is unchanged.
+        return (self.tree is not None and self.tree["commit"] == self.pin
+                and self.ledger.get("local") is None and not self.ledger.rows("U"))
+
+    def once(self, api, *, probe=False):
+        """A bounded idle poll may return None instead of scanning local files."""
         self.api = api
         self.copies = set()
         for attempt in range(4):
             self.mutating = False
             self.folder.check_root()
+            probe = probe and attempt == 0 and self._can_probe()
             self.folder.recover()
             self.checkpoint()
             try:
-                return self.reconcile()
+                return self.reconcile(probe=probe)
             except (astra.Conflict, astra.Interrupted, FileExistsError) as exc:
                 if attempt == 3 or isinstance(exc, astra.Interrupted) and not self.mutating:
                     raise

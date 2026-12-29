@@ -57,6 +57,13 @@ def location(home, key, *, existing=False):
     return root
 
 
+def quiet(result):
+    return not any(result[key] for key in (
+        "uploaded", "downloaded", "renamed", "deleted_local", "deleted_remote",
+        "created_local_dirs", "created_remote_dirs", "conflicts", "deferred_conflicts",
+    ))
+
+
 def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
     origin = config["origin"]
     token = config["token"]
@@ -147,21 +154,30 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
         worker = sync.Sync(args, folder, before_apply=check_plan, checkpoint=checkpoint,
                            batch_small=config["personal"] is True)
         failures = 0
+        watched = False
+        probes = 0
         while not stopped():
             try:
                 with contextlib.closing(astra.Gateway.session(origin, token)) as api:
                     api.read_attempts = 1
                     api.read_timeout = 12
-                    result = worker.once(api)
-                check_deletions = False
-                busy = set(result.get("busy", ()))
-                send(phase="retrying" if busy else "ready", commit=result["commit"],
-                     skipped=len(result["skipped"]) - len(busy),
-                     deferredConflicts=len(set(result["deferred_conflicts"]) - busy),
-                     conflicts=state["conflicts"] + len(result["conflicts"]),
-                     **({"busyCount": len(busy)} if busy else {}))
+                    result = worker.once(api, probe=probes > 0)
+                if result is None:
+                    probes -= 1
+                else:
+                    # A missing event (even a silently dead watch) can skip at
+                    # most three scans. Keep checking access and head each tick.
+                    busy = set(result.get("busy", ()))
+                    probes = 3 if watched and not busy and quiet(result) else 0
+                    check_deletions = False
+                    send(phase="retrying" if busy else "ready", commit=result["commit"],
+                         skipped=len(result["skipped"]) - len(busy),
+                         deferredConflicts=len(set(result["deferred_conflicts"]) - busy),
+                         conflicts=state["conflicts"] + len(result["conflicts"]),
+                         **({"busyCount": len(busy)} if busy else {}))
                 failures = 0
             except (astra.Conflict, astra.Interrupted):
+                probes = 0
                 failures = min(failures + 1, 4)
                 send(phase="retrying")
             except Paused as exc:
@@ -182,8 +198,16 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 # One byte wakes a complete scan, regardless of how many paths
                 # changed. Give atomic saves a moment to finish. Never interrupt
                 # a network retry backoff in response to local activity.
-                if not os.read(notify_fd, 4096):
+                signals = os.read(notify_fd, 4096)
+                if not signals:
                     return
+                # 1 = change, 2 = watcher started, 0 = watcher lost. Loss
+                # wins a coalesced batch. Every signal forces a complete scan.
+                probes = 0
+                if b"\x00" in signals:
+                    watched = False
+                elif b"\x02" in signals and config.get("quietPolling") is True:
+                    watched = True
                 stop.wait(0.12)
 
 
