@@ -102,7 +102,9 @@ struct FolderChecks {
         let destination = root.appendingPathComponent("Fresh recovery", isDirectory: true)
         let workspace = root.appendingPathComponent("Astra FS.app/Contents/Resources/Workspace")
         let home = root.appendingPathComponent("Profile")
-        let python = URL(fileURLWithPath: env["ASTRA_TEST_PYTHON"]!)
+        guard let interpreter = env["ASTRA_TEST_PYTHON"], env["CFFIXED_USER_HOME"] == root.path
+        else { throw Failure("launch from test_folder_desktop.py in a disposable home") }
+        let python = URL(fileURLWithPath: interpreter)
         let profile = try locationChecks()
         let cloud = CommandLine.arguments.contains("--loopback")
         let secret = try R2Secret(id: "ephemeral-id", secret: "ephemeral-secret", session: "ephemeral-session")
@@ -170,6 +172,9 @@ struct FolderChecks {
                                   home: home, profile: nil, secret: nil)
         try await rejected("wrong revision in helper receipt") {
             _ = try await broken.run(.verify(source: source, revision: fakeID), path: path)
+        }
+        try await rejected("wrong manifest in copy receipt", containing: "receipt differs") {
+            _ = try await broken.run(copy, path: path)
         }
         print(revision)
     }

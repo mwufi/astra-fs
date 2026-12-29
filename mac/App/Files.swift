@@ -327,7 +327,9 @@ struct ConnectionInfo: View {
                 }
             }
             Divider()
-            if model.localMode {
+            if let r2 = model.r2, let api = model.api {
+                R2Details(profile: r2, api: api)
+            } else if model.localMode {
                 Text("This workspace uses local storage. Agents on this Mac can connect while the workspace is open.")
             } else {
                 Text("Paste the setup first. It clears any previous token path and pins this version. Then set ASTRA_TOKEN_FILE to the agent’s own private token file.")
@@ -338,7 +340,7 @@ struct ConnectionInfo: View {
                 }
             }
             HStack {
-                Button("Copy agent setup") { model.copyAgent(); model.sheet = nil }
+                Button(model.personal ? "Copy local agent setup" : "Copy agent setup") { model.copyAgent(); model.sheet = nil }
                 Spacer()
                 Button("Done") { model.sheet = nil }.keyboardShortcut(.defaultAction)
             }

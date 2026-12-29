@@ -20,6 +20,13 @@ struct AstraDesktopApp: App {
                     .disabled(!model.connected || model.locked)
                 Button("Upload File…") { model.chooseUpload() }.keyboardShortcut("u")
                     .disabled(!model.canUpload || model.locked)
+                if model.personal {
+                    Button("Copy Folder to Workspace…") { model.sheet = .folderCopy }
+                        .keyboardShortcut("u", modifiers: [.command, .shift])
+                        .disabled(!model.canCopyFolder || model.sheet != nil)
+                    Button("Restore Folder to Mac…") { model.sheet = .folderRestore }
+                        .disabled(model.restorePath == nil || model.locked || model.sheet != nil)
+                }
                 Button("Download Copy…") { if let item = model.selected { model.save(item) } }
                     .keyboardShortcut("s").disabled(model.selected?.isFile != true || model.locked)
                 Divider()
@@ -92,6 +99,8 @@ struct Desktop: View {
             case .location: LinkForm(model: model)
             case .drive: FinderDriveForm(model: model)
             case .offline: OfflineFolderForm(model: model)
+            case .folderCopy: FolderTransferForm(model: model, restoring: false)
+            case .folderRestore: FolderTransferForm(model: model, restoring: true)
             }
         }
     }
@@ -138,6 +147,8 @@ struct OrbitalArt: View {
 
 struct Welcome: View {
     @ObservedObject var model: Workspace
+    @State private var tab = Companion.r2 == nil ? 1 : 0
+
     var body: some View {
         HStack(spacing: 0) {
             ZStack {
@@ -153,78 +164,94 @@ struct Welcome: View {
                         .foregroundStyle(.white.opacity(0.83)).padding(.top, 14)
                 }
             }.frame(maxWidth: .infinity)
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Open a workspace").font(.system(size: 26, weight: .semibold))
-                    Text(model.pendingLink.isEmpty ? "Connect to a private Astra gateway." :
-                            "Connect to your workspace to review the agent link.").foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("Server address").fontWeight(.medium)
-                        Spacer()
-                        if !model.savedAddresses.isEmpty {
-                            Menu("Saved workspaces") {
-                                ForEach(model.savedAddresses, id: \.self) { address in
-                                    Button(address) { model.address = address }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Open a workspace").font(.system(size: 26, weight: .semibold))
+                        if !model.pendingLink.isEmpty {
+                            Text("Connect to your workspace to review the agent link.").foregroundStyle(.secondary)
+                        }
+                    }
+                    if Companion.r2 != nil {
+                        Picker("Storage", selection: $tab) {
+                            Text("Cloudflare R2").tag(0)
+                            Text("Gateway").tag(1)
+                            Text("This Mac").tag(2)
+                        }.pickerStyle(.segmented).labelsHidden().controlSize(.regular)
+                    }
+                    if tab == 0 {
+                        R2SignIn(model: model)
+                    } else if tab == 1 {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text("Server address").fontWeight(.medium)
+                                Spacer()
+                                if !model.savedAddresses.isEmpty {
+                                    Menu("Saved workspaces") {
+                                        ForEach(model.savedAddresses, id: \.self) { address in
+                                            Button(address) { model.address = address }
+                                        }
+                                    }.fixedSize()
                                 }
-                            }.fixedSize()
+                            }
+                            TextField("https://astra.example.com", text: $model.address)
+                                .onChange(of: model.address) { model.token = ""; model.remember = false }
+                                .accessibilityLabel("Server address")
                         }
-                    }
-                    TextField("https://astra.example.com", text: $model.address)
-                        .onChange(of: model.address) { model.token = ""; model.remember = false }
-                        .accessibilityLabel("Server address")
-                }
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("Access token").fontWeight(.medium)
-                        Spacer()
-                        Button("Choose file…") { model.chooseToken() }.buttonStyle(.link)
-                    }
-                    SecureField("Paste a token or choose a token file", text: $model.token)
-                        .accessibilityLabel("Access token")
-                    if model.hasKey && model.token.isEmpty {
-                        HStack {
-                            Button("Use saved token") { Task { await model.connect(useKeychain: true) } }.buttonStyle(.link)
-                            Spacer()
-                            Button("Forget") { model.forget() }.buttonStyle(.link)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text("Access token").fontWeight(.medium)
+                                Spacer()
+                                Button("Choose file…") { model.chooseToken() }.buttonStyle(.link)
+                            }
+                            SecureField("Paste a token or choose a token file", text: $model.token)
+                                .accessibilityLabel("Access token")
+                            if model.hasKey && model.token.isEmpty {
+                                HStack {
+                                    Button("Use saved token") { Task { await model.connect(useKeychain: true) } }.buttonStyle(.link)
+                                    Spacer()
+                                    Button("Forget") { model.forget() }.buttonStyle(.link)
+                                }
+                            } else if model.address.lowercased().hasPrefix("https://") {
+                                Toggle(model.hasKey ? "Replace saved token" : "Remember in Keychain", isOn: $model.remember)
+                                    .controlSize(.regular)
+                            }
                         }
-                    } else if model.address.lowercased().hasPrefix("https://") {
-                        Toggle(model.hasKey ? "Replace saved token" : "Remember in Keychain", isOn: $model.remember)
-                            .controlSize(.regular)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("Branch").fontWeight(.medium)
+                            TextField("main", text: $model.branch).accessibilityLabel("Branch")
+                        }
+                        Button { Task { await model.connect() } } label: {
+                            Text("Connect").fontWeight(.medium).frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                            .disabled(model.address.isEmpty || model.token.isEmpty || !validBranch(model.branch))
+                    }
+                    if Companion.workspace != nil && (Companion.r2 == nil || tab == 2) {
+                        Divider()
+                        Button {
+                            model.branch = "main"
+                            Task { await model.connect(localMode: true) }
+                        } label: {
+                            Label("Open local workspace", systemImage: "internaldrive").frame(maxWidth: .infinity)
+                        }
+                        if model.autoMountLocal && Companion.finder != nil {
+                            Button("Open without mounting the drive") {
+                                Task { await model.connect(localMode: true, skipMount: true) }
+                            }.buttonStyle(.link).controlSize(.regular)
+                        }
+                        Text("Try the sample movie or add files on this Mac. Local files use Mac storage.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let busy = model.busy {
+                        HStack { ProgressView().controlSize(.small); Text(busy).foregroundStyle(.secondary) }
                     }
                 }
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("Branch").fontWeight(.medium)
-                    TextField("main", text: $model.branch).accessibilityLabel("Branch")
-                }
-                Button { Task { await model.connect() } } label: {
-                    Text("Connect").fontWeight(.medium).frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(model.address.isEmpty || model.token.isEmpty || !validBranch(model.branch))
-                if Companion.workspace != nil {
-                    Divider()
-                    Button {
-                        model.branch = "main"
-                        Task { await model.connect(localMode: true) }
-                    } label: {
-                        Label("Open local workspace", systemImage: "internaldrive").frame(maxWidth: .infinity)
-                    }
-                    if model.autoMountLocal && Companion.finder != nil {
-                        Button("Open without mounting the drive") {
-                            Task { await model.connect(localMode: true, skipMount: true) }
-                        }.buttonStyle(.link).controlSize(.regular)
-                    }
-                    Text("Try the sample movie or add files on this Mac. Local files use Mac storage.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                if let busy = model.busy {
-                    HStack { ProgressView().controlSize(.small); Text(busy).foregroundStyle(.secondary) }
-                }
+                .frame(width: 364).padding(.vertical, 32).frame(maxWidth: .infinity)
             }
+            .defaultScrollAnchor(.center)
             .disabled(model.locked)
             .textFieldStyle(.roundedBorder).controlSize(.large)
-            .frame(width: 364).padding(.horizontal, 62).frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -301,6 +328,13 @@ struct Browser: View {
                         .help("Eject Astra FS").accessibilityLabel("Eject Astra FS")
                 }
             }
+            if model.personal && model.library == .files {
+                Menu {
+                    Button("Copy Folder to Workspace…") { model.sheet = .folderCopy }.disabled(!model.canCopyFolder)
+                    Button("Restore Folder to Mac…") { model.sheet = .folderRestore }.disabled(model.restorePath == nil)
+                } label: { Image(systemName: "folder.badge.plus") }
+                    .fixedSize().help("Copy or restore a folder").accessibilityLabel("Copy or restore a folder")
+            }
             if model.canUpload {
                 Button { model.chooseUpload() } label: {
                     Label("Upload", systemImage: "arrow.up").font(.callout.weight(.medium))
@@ -344,7 +378,7 @@ struct Sidebar: View {
                     Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 37, height: 37)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(model.title).lineLimit(1).font(.headline)
-                        Label(model.localMode ? "Local" : "Connected", systemImage: model.localMode ? "internaldrive" : "cloud")
+                        Label(model.r2 != nil ? "Cloudflare R2" : model.localMode ? "Local" : "Connected", systemImage: model.localMode ? "internaldrive" : "cloud")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -421,7 +455,7 @@ struct FinderDriveForm: View {
 
     init(model: Workspace) {
         self.model = model
-        _automatic = State(initialValue: model.autoMountLocal)
+        _automatic = State(initialValue: model.automaticDrive)
     }
 
     private var writable: Bool {
@@ -477,8 +511,8 @@ struct FinderDriveForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-            if !model.connected || model.localMode {
-                Toggle("Mount automatically when I open this local workspace", isOn: $automatic)
+            if !model.connected || model.localMode || model.r2.map(model.savedR2.contains) == true {
+                Toggle("Mount automatically when I open this workspace", isOn: $automatic)
                     .disabled(!model.canOpenDrive)
                 if automatic {
                     Text("Eject to pause. Reopen the workspace to reconnect.")

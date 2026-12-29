@@ -15,7 +15,7 @@ enum Library: String, CaseIterable, Identifiable {
 }
 
 enum Dialog: String, Identifiable {
-    case history, fork, endpoint, location, drive, offline
+    case history, fork, endpoint, location, drive, offline, folderCopy, folderRestore
     var id: String { rawValue }
 }
 
@@ -61,6 +61,26 @@ final class Workspace: ObservableObject {
     @Published var notice: String?
     private var job: Task<Void, Never>?
     private var local: Companion?
+    @Published private(set) var r2: R2Location?
+    @Published private(set) var savedR2 = SavedR2().all
+    private var r2Secret: R2Secret?
+    var personal: Bool { local != nil }
+    var automaticDrive: Bool {
+        guard let r2 else { return autoMountLocal }
+        return UserDefaults.standard.string(forKey: "mountR2Drive") == r2.id
+    }
+    var folderClient: FolderClient? {
+        guard let python = local?.python, let resources = Companion.workspace else { return nil }
+        return FolderClient(python: python, workspace: resources.deletingLastPathComponent(),
+                            home: r2?.home ?? Companion.home, profile: r2, secret: r2Secret)
+    }
+    var canCopyFolder: Bool { personal && canSyncFolder && (drive?.pending ?? 0) == 0 && !driveClosing }
+    var restorePath: String? {
+        guard personal, connected, library == .files else { return nil }
+        if let selected, selected.isFolder { return selected.path }
+        return folder.isEmpty ? nil : folder
+    }
+
     private var volume: (any DriveConnection)?
     private let shortcutVerifier = DriveShortcutVerifier()
     @Published private(set) var ejectRequested = false
@@ -100,10 +120,10 @@ final class Workspace: ObservableObject {
 
     var savedAddresses: [String] { SavedGateways().all }
     var hasKey: Bool { SavedGateways().contains(address) }
-    var localMode: Bool { local != nil }
+    var localMode: Bool { personal && r2 == nil }
     var connected: Bool { api != nil && tree != nil }
     var locked: Bool { busy != nil || transfer != nil }
-    var title: String { localMode ? "On My Mac" : api?.origin.url.host ?? "Workspace" }
+    var title: String { r2?.bucket ?? (localMode ? "On My Mac" : api?.origin.url.host ?? "Workspace") }
     var revision: String { String((tree?.commit ?? "").prefix(10)) }
     var selected: RemoteFile? { tree?.entries.first { $0.path == selection } }
     var canUpload: Bool { !isPast && access?.writable(branch) == true && library == .files }
@@ -215,6 +235,49 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func connectR2(_ profile: R2Location, secret: R2Secret? = nil, rememberKey: Bool = false,
+                   initialize: Bool = false, skipMount: Bool = false) async {
+        guard !locked, !connected else { return }
+        busy = initialize ? "Creating an R2 workspace…" : "Opening R2…"
+        defer {
+            busy = nil
+            if connected && !pendingLink.isEmpty { sheet = .location }
+        }
+        do {
+            let key = try secret ?? R2Keychain.load(profile)
+            let child = Companion(local: true)
+            let source = try await child.openR2(profile, secret: key, initialize: initialize)
+            let client = WorkspaceAPI(origin: source)
+            try await load(client, ref: "main", newBranch: "main")
+            local = child
+            r2 = profile
+            r2Secret = key
+            api = client
+            token = ""
+            remember = false
+            if rememberKey || secret == nil {
+                if secret != nil { try R2Keychain.save(key, for: profile) }
+                try SavedR2().update(profile, keep: true)
+                savedR2 = SavedR2().all
+            }
+            if automaticDrive && !skipMount && !uncertainDrive && Companion.finder != nil {
+                await reconnectDrive()
+            }
+        } catch { report(error) }
+    }
+
+    func forgetR2(_ profile: R2Location) {
+        guard !locked, !connected else { return }
+        do {
+            try R2Keychain.remove(profile)
+            try SavedR2().update(profile, keep: false)
+            savedR2 = SavedR2().all
+            if UserDefaults.standard.string(forKey: "mountR2Drive") == profile.id {
+                UserDefaults.standard.removeObject(forKey: "mountR2Drive")
+            }
+        } catch { report(error) }
+    }
+
     @discardableResult
     func disconnect() async -> Bool {
         guard !locked else { return false }
@@ -227,6 +290,8 @@ final class Workspace: ObservableObject {
         transfer = nil
         local?.stop()
         local = nil
+        r2Secret = nil
+        r2 = nil
         tree = nil
         api = nil
         access = nil
@@ -336,7 +401,7 @@ final class Workspace: ObservableObject {
         }
         let ref = isPast ? tree.commit : branch
         let bridge = Companion(local: false)
-        let (mount, first) = try await bridge.mountDrive(api.origin, ref: ref, personal: localMode)
+        let (mount, first) = try await bridge.mountDrive(api.origin, ref: ref, personal: personal)
         guard !Task.isCancelled, self.tree?.commit == tree.commit, self.api != nil, volume == nil else {
             bridge.stop()
             throw CancellationError()
@@ -423,7 +488,7 @@ final class Workspace: ObservableObject {
         defer { busy = nil }
         let helper = Companion(local: false)
         do {
-            let first = try await helper.startOffline(selection, origin: api.origin, personal: localMode)
+            let first = try await helper.startOffline(selection, origin: api.origin, personal: personal)
             copier = helper
             offline = OfflineCopy(selection: selection, status: first)
             copyMonitor = Task { [weak self, weak helper] in
@@ -542,9 +607,17 @@ final class Workspace: ObservableObject {
             } else {
                 mount = try await attachDrive()
             }
-            if localMode, let automatic {
+            if let r2, let automatic {
+                let defaults = UserDefaults.standard
+                if automatic && savedR2.contains(r2) {
+                    defaults.set(r2.id, forKey: "mountR2Drive")
+                } else if defaults.string(forKey: "mountR2Drive") == r2.id {
+                    defaults.removeObject(forKey: "mountR2Drive")
+                }
+            } else if localMode, let automatic {
                 autoMountLocal = automatic
                 UserDefaults.standard.set(automatic, forKey: "mountLocalDrive")
+                if automatic { UserDefaults.standard.removeObject(forKey: "mountR2Drive") }
             }
             if pin {
                 notify("In Finder, press ⌃⌘T to add Astra FS to Favorites.")
@@ -585,7 +658,14 @@ final class Workspace: ObservableObject {
                     error = "Open the Connect to Astra FS shortcut inside the Astra FS Favorites folder after the drive has finished ejecting."
                     return
                 }
-                if !connected && autoMountLocal && Companion.workspace != nil {
+                if !connected, let savedID = UserDefaults.standard.string(forKey: "mountR2Drive") {
+                    guard let profile = savedR2.first(where: { $0.id == savedID }) else {
+                        error = "Choose a saved R2 workspace before reopening this drive."
+                        return
+                    }
+                    await connectR2(profile)
+                    if r2 == profile, mounted != nil { await showInFinder() }
+                } else if !connected && autoMountLocal && Companion.workspace != nil {
                     await connect(localMode: true)
                     if localMode, mounted != nil { await showInFinder() }
                 } else if connected || Companion.workspace != nil {
@@ -695,7 +775,7 @@ final class Workspace: ObservableObject {
         var worker: LocalAgent?
         if let python = local?.python, let resources = Companion.workspace {
             let client = resources.deletingLastPathComponent().appendingPathComponent("scripts/astra.py")
-            worker = LocalAgent(home: Companion.home, python: python, client: client)
+            worker = LocalAgent(home: r2?.home ?? Companion.home, python: python, client: client)
         }
         clipboard(agentCommands(url: api.origin.url, commit: tree.commit, branch: isPast ? nil : branch, local: worker))
         notify(worker == nil ? "Copied setup. Set ASTRA_TOKEN_FILE after pasting." : "Copied local setup")

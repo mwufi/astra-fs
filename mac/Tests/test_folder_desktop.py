@@ -28,7 +28,7 @@ SWIFT = ROOT / "mac/App"
 MALFORMED = """
 import json, sys
 request = json.loads(sys.stdin.readline())
-print(json.dumps({"result": {"action": "verify", "path": request["path"],
+print(json.dumps({"result": {"action": request["action"], "path": request["path"],
     "manifest": "b" * 64, "commit": "b" * 64, "files": 1,
     "directories": 1, "links": 0, "bytes": 3}}))
 """
@@ -38,6 +38,12 @@ print(json.dumps({"result": {"action": "verify", "path": request["path"],
 LOOPBACK = """
 import os, sys
 from pathlib import Path
+def require_loopback(event, args):
+    if event == "socket.getaddrinfo" and args[0] != "127.0.0.1":
+        raise AssertionError("Unexpected DNS request")
+    if event == "socket.connect" and args[1][0] != "127.0.0.1":
+        raise AssertionError("Unexpected outbound connection")
+sys.addaudithook(require_loopback)
 sys.path.insert(0, str(Path(__file__).parent))
 import test_subject as helper
 

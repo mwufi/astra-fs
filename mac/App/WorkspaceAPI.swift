@@ -142,6 +142,15 @@ struct FileTree: Decodable, Sendable {
     }
 }
 
+struct R2Traffic: Decodable, Sendable {
+    let received_bytes: Int64
+    let pack_bytes: Int64
+    let metadata_bytes: Int64
+    let get_requests: Int64
+    let range_requests: Int64
+    let cache_hits: Int64
+}
+
 struct Access: Codable, Sendable {
     let branch: String?
     let subtree: String?
@@ -358,6 +367,12 @@ struct WorkspaceAPI: Sendable {
     }
 
     func access() async throws -> Access { try await json("access") }
+
+    func r2Traffic() async throws -> R2Traffic? {
+        struct Record: Decodable { let r2: R2Traffic? }
+        let record: Record = try await json("meter")
+        return record.r2
+    }
 
     func head(_ ref: String) async throws -> String {
         guard validBranch(ref) || validID(ref) else { throw AstraError("Invalid reference.") }
