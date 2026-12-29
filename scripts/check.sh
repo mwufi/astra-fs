@@ -22,6 +22,7 @@ python3 -IB tests/test_astra_sync.py
 python3 -IB tests/test_astra_mount.py
 # Journal recovery and concurrent editors use the same engine on Linux and Mac.
 python3 -IB mac/Drive/test_filesystem.py
+python3 -IB mac/Drive/test_eject_recovery.py
 python3 -IB mac/Drive/test_rename_recovery.py
 python3 -IB mac/Local/test_restart.py
 python3 -IB tests/drive_contention.py --bin "$DRIFT_BIN" --clients 3 --rounds 2

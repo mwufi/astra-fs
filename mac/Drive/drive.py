@@ -162,21 +162,29 @@ def serve(root, api, ref, personal, stop, report, parent):
         try:
             volume.mount(point)
             sync.thread.start()
-            while not volume.detached():
+            while True:
                 if parent != os.getppid():
                     stop.set()
+                stopping = stop.is_set()
+                try:
+                    if volume.detached():
+                        break
+                    ejecting = stopping or not volume.mounted()
+                except OSError:
+                    # Failed mount-table inspection is not evidence of detach.
+                    time.sleep(2)
+                    continue
                 now = time.monotonic()
-                if stop.is_set() and now >= retry_at:
+                if stopping and now >= retry_at:
                     try:
                         if volume.poll_eject():
                             break
                         busy = False
                     except OSError as error:
-                        if error.errno != errno.EBUSY:
-                            raise
-                        busy = True
+                        # Failure to start umount leaves the volume live too.
+                        busy = error.errno == errno.EBUSY
                         retry_at = now + 2
-                ejecting = not busy and (stop.is_set() or not volume.mounted())
+                ejecting = not busy and ejecting
                 if not busy and not ejecting and now >= check_at:
                     favorite = favorite_state(favorite_fd)
                     check_at = now + 3
@@ -195,12 +203,14 @@ def serve(root, api, ref, personal, stop, report, parent):
                 else:
                     stop.wait(0.4)
         finally:
-            volume.close()
-            if last is not None:
-                with contextlib.suppress(OSError):
-                    report(dict(fs.status(), path=str(point), ref=ref,
-                                retrying=sync.retrying, busy=False, ejecting=False, draining=True))
-            clean = sync.finish()
+            volume.close(wait_for_eject=True)
+            try:
+                if last is not None:
+                    with contextlib.suppress(OSError):
+                        report(dict(fs.status(), path=str(point), ref=ref,
+                                    retrying=sync.retrying, busy=False, ejecting=False, draining=True))
+            finally:
+                clean = sync.finish()
         return clean
 
 

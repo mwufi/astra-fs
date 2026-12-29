@@ -659,6 +659,9 @@ class Volume:
             and entry.source == self._source
             and self._fsid in (None, entry.fsid)
         ):
+            # Cleanup after a failed mount command may be our first proof
+            # that the kernel has already attached this exact volume.
+            self._fsid = entry.fsid
             return entry
         return None
 
@@ -728,7 +731,6 @@ class Volume:
                 entry = self._own_mount()
                 if rc or entry is None or protocol.mounting:
                     raise OSError(errno.EIO, "macOS could not mount the private Astra drive")
-                self._fsid = entry.fsid
                 # MNT_RDONLY, SYNCHRONOUS, NOEXEC, NOSUID, NODEV, DONTBROWSE.
                 expected = 0x1E | int(not self.writable) | (0 if self.browse else 0x100000)
                 if (entry.flags & 0x10001F) != expected:
@@ -762,13 +764,24 @@ class Volume:
                 return False
             return self.detached()
 
-    def close(self) -> None:
+    def close(self, *, wait_for_eject=False) -> None:
         """Leave a busy mount running, so the user can close files and retry."""
         with self._lifecycle:
             if self._socket is None:
                 return
-            while not self.poll_eject():
-                time.sleep(0.05)
+            while True:
+                try:
+                    if self.poll_eject():
+                        break
+                except OSError:
+                    # The helper must keep serving a confirmed mount even
+                    # when unwinding another error. A failed startup has no
+                    # confirmed fsid and must still return to its caller.
+                    if not wait_for_eject or self._fsid is None:
+                        raise
+                    time.sleep(2)
+                else:
+                    time.sleep(0.05)
             if self._server is not None:
                 if self._thread.ident is None:
                     self._server.server_close()

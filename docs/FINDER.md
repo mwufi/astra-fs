@@ -61,7 +61,7 @@ An uncertain file save blocks renaming or deleting the affected entry until the 
 
 Build 9 keeps a pending-save reminder after an incomplete disconnect. Reopen the same workspace, branch and credential to retry. If the helper exits unexpectedly and ejection cannot be confirmed, the app blocks remounting for that session.
 
-If macOS reports an eject in progress, leave the helper open. Close editors, Quick Look previews and Finder windows on this volume. The helper keeps serving any final kernel writes and waits for ejection to finish. A [stalled eject](RESULTS.md#desktop-and-production-limits) occurred during desktop qualification. Save your work on a different volume and follow [Apple’s guidance for a disk that will not eject](https://support.apple.com/guide/mac-help/mchlp1285/mac) if it persists. Avoid another mount over the same path.
+If macOS reports an eject in progress, leave the helper open. Close editors, Quick Look previews and Finder windows on this volume. The helper keeps serving any final kernel writes and waits for ejection to finish. On a confirmed mount it also retries if it cannot start the eject command or temporarily cannot read the mount table. A [stalled eject](RESULTS.md#desktop-and-production-limits) occurred during desktop qualification. Save your work on a different volume and follow [Apple’s guidance for a disk that will not eject](https://support.apple.com/guide/mac-help/mchlp1285/mac) if it persists. Avoid another mount over the same path.
 
 For video use an indexed movie with short keyframe spacing. For a slower connection the [Mac player](MAC.md) can open a matching compact viewing copy and show transfer counters. A player or an editor can choose to read an entire file, even on a seekable volume.
 
@@ -74,6 +74,7 @@ python3 -IB mac/Local/test_offline.py
 python3 -IB mac/Local/test_restart.py
 python3 -IB mac/Drive/test_filesystem.py
 python3 -IB mac/Drive/test_rename_recovery.py
+python3 -IB mac/Drive/test_eject_recovery.py
 python3 -IB mac/Drive/test_nfs.py --mount
 python3 -IB mac/Drive/test_mounted.py --mount
 python3 -IB mac/Drive/test_drive.py --mount
