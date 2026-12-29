@@ -14,9 +14,59 @@ For 128 scattered 4 KiB reads from a 64 MiB asset, the drive received **512 KiB*
 
 The gateway still verifies authorization for each request. The client checks the commit, ETag, exact range, length and SHA-256. [Blood](../read.blood) checks the complete storage verification unit. Frames restart at chunk boundaries. A small range can avoid touching extra frames when a file-aligned page straddles a boundary. At an aligned frame, the same 4 KiB range can still cost 128 KiB from storage.
 
+## Native gateway cache
+
+**Version scope.** The 0.7.2 release supports the adaptive single-file reads above and a separate frame cache per snapshot. The shared cache, Mac R2 read-ahead and optional batches below describe source revision `90bdb90`. They postdate that release. The storage format remains v1.
+
+A gateway started with `--bin` shares one [verified frame cache](../bridges/mount.py) across clients and pinned views of the same [origin](../bridges/cloud/origin.py) by default. Each request still needs authorization, a resolved pin and its index. The reader looks up the expected SHA-256 and length in that index. It checks every slice of a native reply before admitting any of them. The cache holds up to 512 frames of at most 128 KiB each, or 64 MiB of payload across all pins. Closing a reader leaves its frames available until the cache evicts them or the origin closes.
+
+- A rename, copy or new pack layout can reuse the same verified bytes. Changing the digest or length rules out a hit on the old entry. Opening another pin can still fetch metadata. Branch lookups still resolve the current head.
+- A warm frame can bypass a blocked reader pipe. [The contention probe](../tests/bench_read_contention.py) still observed waits in the drive filesystem and NFS handler. Concurrent cold misses on one reader serialize.
+- The drive page cache, gateway frame cache and [optional disk cache](CACHE.md) have separate budgets. `DRIFT_CACHE_BYTES=0` bypasses disk caching. It leaves the in-memory frames enabled. A gateway cache hit still counts toward HTTP `file_bytes` when it serves the client.
+
+In a [synthetic Moto test](../tests/test_streaming_cost.py), a 512 KiB range spanned four warm frames. After a 4 KiB edit in one frame, the next pin needed 128 KiB of pack payload to serve the same range. The next 512 KiB and the original pin's repeat needed zero pack bytes. [Two-client checks](../tests/test_bench_reuse_frames.py) also cover a repacked copy and edits inside and outside the requested frame.
+
+### Read-ahead in the Mac R2 helper
+
+Only the [Mac R2 workspace helper](../mac/Local/r2.py) enables the internal `stream_reads` setting with Blood. A standalone gateway, including one using an S3 store, keeps demand reads. The helper watches consecutive, aligned 128 KiB requests for the same path in one view of a file at least 1 MiB long. Starting with the third, a miss can fill toward the next logical MiB boundary or EOF. Isolated probes and short runs stay narrow. Cached frames and chunk boundaries can shorten a fill. Storage verification can still require more bytes than the requested range.
+
+In the [aligned scan test](../tests/test_stream.py), 16 consecutive pages of one 4 MiB chunk took four native requests of 128, 128, 768 and 1,024 KiB. These are pipe requests. The underlying store can split or combine transfers. The helper does this work during a read and can fetch unused bytes if the scan stops.
+
+## Optional small-file batches
+
+For a read-only Linux workload that opens many tiny files, enable `--batch-small` on [`scripts/astra_gateway.py`](../scripts/astra_gateway.py) alongside `--bin`. The default is off. `--reference` rejects the option. The Mac helpers leave it off. Use a matching native build whose `drift --help` lists `serve` with `--batch-small` (introduced in `640ac3e`). Development binaries can still report `0.7.2`. Check the binary first. The gateway passes the flag to every reader it starts and advertises its configuration without probing the binary.
+
+With the [Linux live client](LIVE-MOUNT.md) configured, check for `"batch_small": true` in the output of `access` (authenticated `GET /v1/access`). A gateway with batching disabled omits the field. Use a fixed commit and a dedicated, empty mountpoint.
+
+```sh
+python3 -IB scripts/astra.py access
+pin=$(python3 -IB scripts/astra.py head) &&
+    python3 -IB scripts/astra_mount.py "$HOME/Astra-review" --read-only --pin "$pin" --preload-small
+```
+
+[`--preload-small`](../scripts/astra_mount.py) requires both `--read-only` and a full `--pin`. It loads the tree and sends at most one batch before mounting. It walks visible regular files in sorted path order, skips empty files and files over 16 KiB, and stops at the first candidate that would exceed any count or byte limit below. No candidates means no POST. Preloaded bytes stay separate from the page cache for this pin. Other files use ordinary reads.
+
+The tree omits physical locators. A small file with several chunks or a fragmented selection can cause the whole preload to fail. A missing capability or invalid reply also stops startup. Omit `--preload-small` to mount the same pin on demand.
+
+### HTTP contract
+
+Send an authenticated `POST /v1/small` with no query, `Content-Type: application/json` and a fixed-length UTF-8 JSON object containing exactly `commit` and `paths`. A viewer token suffices. The capability is independent of `small_ranges`.
+
+| Field or limit | Requirement |
+| --- | --- |
+| `commit` | Full 64-character lowercase hexadecimal ID. Branch names are rejected. |
+| `paths` | Array of 1–2,048 distinct, valid relative path strings in the desired response order |
+| File | One whole regular file per path, 1–16,384 bytes, exactly one chunk |
+| Request and response | Up to 256 KiB of encoded JSON and 1 MiB of file bytes |
+| Physical layout | At most 64 contiguous runs after combining touching or overlapping spans within each pack |
+
+A successful response is HTTP 200 with `application/octet-stream`, `Content-Length`, `X-Astra-Commit` and `X-Astra-SHA256` over the concatenated bytes. There are no separators. The client checks the pin, length and body digest, splits by pinned tree sizes in request order and verifies every file's `content_id` before installing any bytes. Successful batches increment `small_batches`, `small_files` and `file_bytes` in `/v1/meter`. They bypass the shared frame cache.
+
+Malformed selections, duplicate paths, empty files and multi-chunk files return HTTP 400. A disabled route, unknown commit or unavailable file returns 404. Exceeding the JSON, file count or byte limits returns 413. More than 64 runs or a failed native integrity check returns 502 without a partial batch. See the [pipe protocol](STREAM.md#optional-small-file-request), [gateway tests](../tests/test_gateway_small.py) and [preload tests](../tests/test_pinned_preload.py).
+
 ## Results
 
-The [raw paired trials](benchmarks/gateway-ranges.json) use eight pairs per workload on each machine. Each timing is the median of the eight per-run means in microseconds per application read. The left value uses full pages and the right value uses adaptive reads. Both variants enable TCP_NODELAY. Each pass issues 128 application reads except the 16 MiB scan in 4 KiB units, which issues 4,096. All repeat passes transferred zero file bytes.
+The following measurements compare the two drive page policies before the shared cache and batch changes. The [raw paired trials](benchmarks/gateway-ranges.json) use eight pairs per workload on each machine. Each timing is the median of the eight per-run means in microseconds per application read. The left value uses full pages and the right value uses adaptive reads. Both variants enable TCP_NODELAY. Each pass issues 128 application reads except the 16 MiB scan in 4 KiB units, which issues 4,096. All repeat passes transferred zero file bytes.
 
 | Workload | Boat x86-64, µs | Mac arm64, µs | HTTP response body | HTTP requests |
 | --- | ---: | ---: | ---: | ---: |

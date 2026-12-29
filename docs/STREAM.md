@@ -1,6 +1,6 @@
 # Pinned range reader
 
-A foreground mount starts one native `drift serve REV` process. Blood resolves the branch once, validates the tree and sends its commit ID and index over a private pipe. The same reader serves every cache miss until unmount. For an S3 store this also reuses one SDK worker and its connection pool. Sealing a writable mount runs a separate conditional publication.
+By default, the [standalone Linux mount](../bridges/mount.py) starts one native `drift serve REV` process. Blood resolves the branch once, validates the tree and sends its commit ID and index over a private pipe. The same reader serves every cache miss until unmount. For standalone S3 access this also reuses one SDK worker and its connection pool. The [Mac R2 helper](R2-NATIVE.md) uses a private socket to its existing SDK session. Sealing a writable mount runs a separate conditional publication.
 
 ```sh
 mkdir "$work/mnt"
@@ -10,9 +10,25 @@ python3 bridges/mount.py --bin ./drift --store "$DRIFT_STORE" \
 fusermount3 -u "$work/mnt"
 ```
 
-The per-mount memory cache holds up to 512 verified buffers of at most 128 KiB each. All reads share the same verification frames relative to each chunk, including a shorter tail. The adapter batches contiguous misses in up to 1 MiB native requests. A repeat of a warm range can still count as a full response at the HTTP gateway even when it causes zero new reads from object storage. The adapter builds cumulative chunk offsets on demand, retaining at most 64 arrays for binary search. The engine still walks the file’s locators for a native request. The default strategy reads ranges, which suits scattered reads in large assets. For a compiler opening adjacent headers, add `--prefetch-packs` to the mount command. On first access to a shared pack up to 4 MiB, Blood fetches and verifies the whole pack and retains it for subsequent requests. The next whole pack replaces it. A standalone large chunk still uses range reads. A full pack already in the disk cache can also become the current in-memory pack in either mode, up to the v1 maximum of 16 MiB. Fetching a shared pack can transfer many unused bytes on sparse workloads.
+## Cache ownership and controls
 
-`--stats` writes native logical object counters to stderr when the reader exits. These cover startup and reads, excluding publication and SDK retries. Compare with `--legacy-reader` to launch a separate process for head, index and each uncached range. Under that switch, sum one stats record per command. The two reader switches are mutually exclusive.
+The released 0.7.2 adapter caches by path and frame position within one snapshot. The source tree at `90bdb90` also supports content-based reuse, gateway sharing and the optional small-file request below. These changes keep the v1 object format and the ordinary `DRIFT/1` read request.
+
+| Layer | Scope and behavior in this source revision |
+| --- | --- |
+| [Verified frames](../bridges/mount.py) | One private cache per standalone snapshot by default. A native [gateway origin](../bridges/cloud/origin.py) shares one cache across all its clients and pins, including after a reader closes. Each cache holds up to 512 frames (64 MiB of payload) and evicts the least recently used frame first. |
+| Chunk offsets | Each snapshot builds cumulative offsets on demand and retains up to 64 arrays for binary search. The native reader still walks locators for a miss. |
+| Native pack | A reader can retain one verified whole pack. `--prefetch-packs` enables fetching a shared pack up to 4 MiB on first use. A standalone large chunk still uses ranges. In either mode a whole pack from the [disk cache](CACHE.md) can occupy this slot, up to 16 MiB. |
+
+Frames start at each chunk boundary and cover at most 128 KiB, including a shorter final frame. The cache key pairs the frame digest (SHA-256) from the pinned index with the exact frame length. A short chunk without a frame list uses its chunk digest. The adapter checks the length and digest of **every** slice in one native reply before sharing any of them, even if Blood verified a whole chunk. Only verified frames can be reused across paths and pins. A mismatch fails the read with `EIO`.
+
+Cold reads on one snapshot serialize on its pipe. A fully warm read can finish during an unrelated miss. The adapter combines adjacent missing frames into native requests of at most 1 MiB, stopping at cached frames. Only the [native Mac R2 workspace](GATEWAY-RANGES.md#read-ahead-in-the-mac-r2-helper) also extends sustained 128 KiB scans beyond the requested bytes. This is independent of pack prefetch.
+
+### Standalone mount options
+
+- `--prefetch-packs` can help dense reads of neighboring files and transfer unused bytes on sparse workloads. It is off by default.
+- `--legacy-reader` runs separate commands to resolve a branch, load its index and read each uncached range. It excludes `--prefetch-packs` and requires no persistent reader.
+- `--stats` writes native logical object counters to stderr on exit, including startup and reads. Publication and SDK retries are excluded. Sum the command records in legacy mode. A cache hit can still produce an HTTP response at the gateway.
 
 ## Pipe protocol v1
 
@@ -29,6 +45,32 @@ Use the emitted member order for row numbers, counting the root at zero, directo
 
 Read requests must be entirely within the file, with a length between 1 byte and 1 MiB. The adapter handles EOF and zero-length reads locally and splits larger requests. Blood buffers one response until every covered range has passed verification. A zero reply fails the whole request with EIO. No unverified prefix is returned. A malformed request, interrupted input or store transport failure terminates the reader. Closing stdin at a request boundary shuts it down normally.
 
-The bridge gives startup and each native response 120 seconds. A broken or stalled pipe fails the current operation and tears down the process group. The next uncached request opens the exact pinned commit again. This never follows a moved branch. Closing the mount releases the reader and its SDK worker before any seal attempt.
+The bridge gives startup and each native exchange 120 seconds by default. A broken or stalled pipe fails the current operation and tears down the process group. The next uncached request opens the exact pinned commit again. This never follows a moved branch. Closing the mount releases the reader and its SDK worker before any seal attempt.
 
-Run `python3 tests/test_stream.py` with a built binary for protocol, fault and worker-reuse coverage. Set `DRIFT_BIN` to use another build.
+## Optional small-file request
+
+Use a native build with `drift serve --batch-small -- REV` support (introduced in `640ac3e`). Check `drift --help` for the flag. The 0.7.2 release lacks it, and a later development binary may print the same version. The handshake carries no feature bits. Without explicit opt-in, the reserved row below is invalid and ends the session.
+
+The [gateway](GATEWAY-RANGES.md#optional-small-file-batches) passes the flag when started with `--bin` and `--batch-small`. The standalone `bridges/mount.py mount` CLI does not expose it. Ordinary range requests remain valid on a batch-enabled pipe. Each request uses the same pinned index, even if the original branch moves.
+
+| Direction | Fields (all integers are little-endian u64) |
+| --- | --- |
+| Client → reader | Reserved row `0xffffffffffffffff`, file count, total bytes, then one row number per file |
+| Reader → client | Total byte count followed by the complete files concatenated in request order, or a single zero count on verification or planning failure |
+
+Select 1–2,048 distinct regular-file rows. Each must contain exactly one chunk and 1–16,384 bytes. The declared total must equal the sum of the file sizes and fit within 1 MiB. Invalid counts, rows, file shapes, lengths or truncated requests terminate the session. The adapter handles short pipe writes under the same deadline as the response.
+
+[Blood](../reader_small.blood) sorts physical spans by pack and offset, combines adjacent or overlapping spans and skips unrequested gaps. The reader rejects a plan with more than 64 runs before any pack GET. A failed digest or excess fragmentation yields a zero count and leaves the reader available. The batch bypasses the adapter's frame cache. The native reader can reuse a verified whole pack or retain one when the batch covers it completely. Even with `--prefetch-packs`, a partial batch does not expand to a whole-pack fetch.
+
+## Offline checks
+
+Use a matching binary and checkout. These tests need no kernel mount.
+
+```sh
+export DRIFT_BIN="$PWD/drift"
+python3 -IB tests/test_stream.py
+python3 -IB tests/test_bench_reuse_frames.py
+python3 -IB tests/test_reader_small.py
+python3 -IB tests/test_gateway_small.py
+python3 -IB tests/test_pinned_preload.py
+```
