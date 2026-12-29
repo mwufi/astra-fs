@@ -37,3 +37,73 @@ priv fn keep_block(mut blocks:ReaderBlocks, id:str, move data:Vec<u8>) {
     blocks.bytes += data.len()
     blocks.recent.push(VerifiedBlock {id:id.clone(),data})
 }
+
+// A group never survives a request. Only consecutive physical misses
+// in one pack can share a range, even when a patch split its frames
+// into separate v1 chunk locators.
+priv struct ReadPart {
+    id: str
+    size: u64
+    lo: u64
+    hi: u64
+}
+
+priv struct ReadBatch {
+    pack: str = ""
+    start: u64 = 0
+    size: u64 = 0
+    parts: Vec<ReadPart> = []
+}
+
+priv fn adjacent(b:ReadBatch, pack:str, id:str, offset:u64, size:u64) -> bool {
+    if b.pack != pack || b.start+b.size != offset || b.size+size > MAX_READ ||
+       b.parts.len() >= MAX_READ/FRAME_BYTES { return false }
+    // Flush before a duplicate so the second use can hit the first.
+    for part in b.parts { if part.id == id { return false } }
+    true
+}
+
+priv fn flush_reads(mut s:Session, mut r:RangeReader, mut b:ReadBatch)
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {format.Invalid,store.Problem} {
+    if b.parts.is_empty() { return }
+    let key = obj_key("packs",b.pack)?
+    let data = store.range(mut s.client,key,b.start,b.size)?
+    s.gets += 1
+    s.read_bytes += data.len()
+    if data.len() != b.size { fail bad("corrupt object or unexpected length: $key") }
+    let at:u64 = 0
+    for part in b.parts {
+        let bytes = data[at..at+part.size]
+        if digest(bytes) != part.id { fail bad("corrupt object or unexpected length: $key") }
+        s.remember(part.id,bytes)
+        r.reply.push_bytes(bytes[part.lo..part.hi])
+        if b.parts.len() > 1 { keep_block(mut r.blocks,part.id,std.slice.to_vec(bytes)) }
+        at += part.size
+    }
+    if b.parts.len() == 1 { keep_block(mut r.blocks,b.parts[0].id,move data) }
+    b.parts.clear()
+    b.size = 0
+}
+
+priv fn stage_read(mut s:Session, mut r:RangeReader, mut b:ReadBatch, pack:str, id:str,
+                   offset:u64, size:u64, lo:u64, hi:u64)
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {format.Invalid,store.Problem} {
+    if !b.parts.is_empty() && !adjacent(b,pack,id,offset,size) {
+        flush_reads(mut s,mut r,mut b)?
+    }
+    format.check_id(id)?
+    let hit = take_block(mut r.blocks,id,size)
+    if hit.is_none() { hit = s.lookup_bytes(id,size) }
+    if hit is .Some(data) {
+        flush_reads(mut s,mut r,mut b)?
+        r.reply.push_bytes(data[lo..hi])
+        keep_block(mut r.blocks,id,move data)
+        return
+    }
+    if b.parts.is_empty() {
+        b.pack = pack.clone()
+        b.start = offset
+    }
+    b.parts.push(ReadPart {id:id.clone(),size,lo,hi})
+    b.size += size
+}

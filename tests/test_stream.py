@@ -198,6 +198,38 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(view.read("asset", 0, 3), data[:3])
         self.assertIs(view.reader.process, child)
 
+    def test_native_batches_skip_disk_hits_and_repair_only_damaged_frames(self):
+        data = b"".join(bytes([i]) * FRAME for i in range(32))
+        self.push(asset=data)
+        row = self.names.index("asset")
+        cache = self.root / "cache"
+        os.environ["DRIFT_CACHE"] = str(cache)
+        self.raw(b"")  # Warm metadata only. Each raw call opens a fresh reader.
+        _, idle = self.raw(b"")  # The mutable branch head is never cached.
+
+        def read(offset, length, gets, size):
+            reply, stats = self.raw(REQUEST.pack(row, offset, length))
+            self.assertEqual(reply, struct.pack("<Q", length) + data[offset : offset + length])
+            self.assertEqual(stats["gets"] - idle["gets"], gets)
+            self.assertEqual(stats["get_bytes"] - idle["get_bytes"], size)
+
+        read(3 * FRAME + 1, 1, 1, FRAME)
+        read(7, MAX - 8, 2, MAX - FRAME)
+        read(0, MAX, 0, 0)
+        damaged = next(cache.rglob(self.index["asset"]["chunks"][0][5][3]))
+        damaged.write_bytes(b"?" * FRAME)
+        read(0, MAX, 1, FRAME)
+        self.assertEqual(damaged.read_bytes(), data[3 * FRAME : 4 * FRAME])
+
+    def test_native_batch_reuses_duplicate_frame_in_same_request(self):
+        data = b"".join(bytes([i % 4]) * FRAME for i in range(32))
+        self.push(asset=data)
+        _, idle = self.raw(b"")
+        reply, stats = self.raw(REQUEST.pack(self.names.index("asset"), 0, MAX))
+        self.assertEqual(reply, struct.pack("<Q", MAX) + data[:MAX])
+        self.assertEqual(stats["gets"] - idle["gets"], 1)
+        self.assertEqual(stats["get_bytes"] - idle["get_bytes"], 4 * FRAME)
+
     def test_invalid_and_partial_requests_exit_without_data(self):
         self.push(file=bytes(MAX + 5))
         for request in [

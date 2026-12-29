@@ -404,17 +404,16 @@ priv fn RangeReader.emit(mut r:RangeReader, bytes:[u8]) needs {std.sys.Stdio}
     else { std.sys.Stdio.write_out(bytes)? }
 }
 
-priv fn Session.read_unit(mut s:Session, mut r:RangeReader, pack:str, id:str,
+priv fn Session.read_unit(mut s:Session, mut r:RangeReader, mut batch:ReadBatch, pack:str, id:str,
                           offset:u64, size:u64, lo:u64, hi:u64)
     needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
-    let data = if r.buffered && take_block(mut r.blocks,id,size) is .Some(hit) {
-        move hit
+    if r.buffered {
+        stage_read(mut s,mut r,mut batch,pack,id,offset,size,lo,hi)?
     } else {
-        s.fetch(obj_key("packs",pack)?,id,offset,size)?
+        let data = s.fetch(obj_key("packs",pack)?,id,offset,size)?
+        r.emit(data[lo..hi])?
     }
-    r.emit(data[lo..hi])?
-    if r.buffered { keep_block(mut r.blocks,id,move data) }
 }
 
 pub fn Session.cat(mut s: Session, entry: format.Entry, offset:u64, length:u64) -> u64
@@ -430,6 +429,7 @@ pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, lengt
     if entry.kind != "file" { fail bad("expected a regular file") }
     if offset >= entry.size || length == 0 { return 0 }
     let end = offset + std.num.min(length, entry.size - offset)
+    let batch = ReadBatch {}
     let pos:u64 = 0
     for loc in entry.chunks {
         let start = pos
@@ -453,6 +453,7 @@ pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, lengt
             }
         }
         if r.pack_id == loc.pack {
+            flush_reads(mut s,mut r,mut batch)?
             if loc.total != r.pack.len() { fail bad("pack length mismatch") }
             let bytes = r.pack[loc.offset..loc.offset + loc.size]
             check_data(loc,bytes,false)?
@@ -462,11 +463,12 @@ pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, lengt
                 let at = j*FRAME_BYTES
                 let n = std.num.min(FRAME_BYTES, loc.size-at)
                 let from_byte = std.num.max(lo,at)-at
-                s.read_unit(mut r,loc.pack,loc.frames[j],loc.offset+at,n,from_byte,std.num.min(n,hi-at))?
+                s.read_unit(mut r,mut batch,loc.pack,loc.frames[j],loc.offset+at,n,from_byte,std.num.min(n,hi-at))?
             }
         } else {
-            s.read_unit(mut r,loc.pack,loc.id,loc.offset,loc.size,lo,hi)?
+            s.read_unit(mut r,mut batch,loc.pack,loc.id,loc.offset,loc.size,lo,hi)?
         }
     }
+    flush_reads(mut s,mut r,mut batch)?
     end-offset
 }

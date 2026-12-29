@@ -253,8 +253,9 @@ class Relay(unittest.TestCase):
 
         def corrupt_second_frame(**kwargs):
             response = get(**kwargs)
-            if sdk.gets == 2:
-                response["Body"] = io.BytesIO(bytes(response["ContentLength"]))
+            data = bytearray(response["Body"].read())
+            data[lab.FRAME] ^= 1
+            response["Body"] = io.BytesIO(data)
             return response
 
         engine = Engine(BINARY, f"s3://{BUCKET}/{PREFIX}")
@@ -267,8 +268,10 @@ class Relay(unittest.TestCase):
                     self.assertRaisesRegex(OSError, "could not verify"),
                 ):
                     stream.read("asset", 0, 1 << 20)
-                self.assertEqual(sdk.gets, 2)
+                self.assertEqual((sdk.gets, sdk.size), (1, 1 << 20))
                 self.assertTrue(stream.read("asset", 0, 1 << 20) == expected[: 1 << 20])
+                # Only the verified prefix of the failed batch was admitted.
+                self.assertEqual((sdk.gets, sdk.size), (2, (2 << 20) - lab.FRAME))
                 child = stream.process
                 with (
                     patch.object(sdk, "get_object", side_effect=TimeoutError(PRIVATE)) as call,

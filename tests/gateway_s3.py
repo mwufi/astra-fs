@@ -207,12 +207,15 @@ def generate(source):
 
 def check_frames(packs, key, start, length):
     first = (start % PACK) // FRAME * FRAME
-    expected = range(first, start % PACK + length, FRAME)
+    stop = (start % PACK + length + FRAME - 1) // FRAME * FRAME
+    batch = 1 << 20
+    expected = range(first, stop, batch)
     require(len(packs) == len(expected), "unexpected number of S3 range requests")
     for event, offset in zip(packs, expected, strict=True):
-        span = f"{offset}-{offset + FRAME - 1}"
+        size = min(batch, stop - offset)
+        span = f"{offset}-{offset + size - 1}"
         require(
-            event == Call("GET", key, 206, FRAME, "bytes=" + span, f"bytes {span}/{PACK}", None),
+            event == Call("GET", key, 206, size, "bytes=" + span, f"bytes {span}/{PACK}", None),
             f"wrong S3 pack, range or response: {event}",
         )
 

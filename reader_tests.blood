@@ -45,10 +45,12 @@ test "a verified frame and a patch locator share bytes only at the same digest a
         let r = RangeReader {buffered:true,reply:std.bytes.Bytes.new()}
         assert s.read_range(asset,FRAME_BYTES-1,5,mut r)? == 5
         assert std.bytes.eq(r.reply,"\0tail")
+        assert s.gets == 1
         assert s.read_bytes == FRAME_BYTES+4
         r.reply.clear()
         assert s.read_range(split,19,2,mut r)? == 2
         assert std.bytes.eq(r.reply,"\0\0")
+        assert s.gets == 1
         assert s.read_bytes == FRAME_BYTES+4
         // A syntactically valid but inconsistent length must miss and fail verification.
         split.size -= 1
