@@ -13,7 +13,7 @@ import sqlite3
 import stat
 import uuid
 from collections import OrderedDict
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import astra
@@ -238,6 +238,15 @@ def _pieces(db, edit, offset, end):
     )
 
 
+def _extent_rows(key, version, offset, data):
+    end = offset + len(data)
+    start = offset
+    while start < end:
+        stop = min(end, start - start % EXTENT + EXTENT)
+        yield key, start, version, data[start - offset:stop - offset]
+        start = stop
+
+
 def read_edit(db, pages, edit, offset, length):
     end = min(edit.size, offset + length)
     if end <= offset:
@@ -268,17 +277,28 @@ class Frozen:
     def __init__(self, db, pages, edit):
         self.db, self.pages, self.edit = db, pages, edit
         self.offset = 0
+        self._hashed = None
 
     def seek(self, offset):
         self.offset = offset
 
     def read(self, count):
-        data = read_edit(self.db, self.pages, self.edit, self.offset, count)
+        if self._hashed is not None and count > 0:
+            data = self._hashed[self.offset:self.offset + count]
+        else:
+            data = read_edit(self.db, self.pages, self.edit, self.offset, count)
         self.offset += len(data)
+        if self.offset >= self.edit.size:
+            self._hashed = None
         return data
 
     def digest(self):
         self.seek(0)
+        if self.edit.size <= astra.BLOCK:
+            # The upload will immediately seek back into this same snapshot.
+            # Reuse the immutable bytes of a single block until the last read.
+            self._hashed = self.read(self.edit.size)
+            return hashlib.sha256(self._hashed).hexdigest()
         digest = hashlib.sha256()
         while block := self.read(astra.BLOCK):
             digest.update(block)
@@ -354,7 +374,10 @@ class Journal:
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA fullfsync=ON")
             self.db.execute("PRAGMA foreign_keys=ON")
+            # Initialize a new queue in one FULL commit, including upgrades
+            # that add more than one missing table to an existing queue.
             self.db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS edits (
                     file TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, metadata TEXT NOT NULL
                 );
@@ -379,6 +402,7 @@ class Journal:
                     message TEXT PRIMARY KEY, base TEXT NOT NULL, source TEXT NOT NULL,
                     destination TEXT NOT NULL, file TEXT
                 );
+                COMMIT;
             """)
         except BaseException:
             try:
@@ -439,8 +463,12 @@ class Journal:
         self.save(updated)
 
     def record(self, attempt):
-        self.db.execute("INSERT OR REPLACE INTO attempts VALUES (?,?)",
-                        (attempt.edit.key, json.dumps(asdict(attempt), separators=(",", ":"))))
+        # JSON encodes tuples directly. Avoid recursively copying every
+        # patch check twice, once before sending and once with the receipt.
+        fields = {**vars(attempt), "edit": vars(attempt.edit)}
+        self.db.execute("INSERT INTO attempts VALUES (?,?) ON CONFLICT(file) DO UPDATE "
+                        "SET evidence=excluded.evidence",
+                        (attempt.edit.key, json.dumps(fields, separators=(",", ":"))))
 
     def attempts(self):
         for key, text in self.db.execute("SELECT file,evidence FROM attempts").fetchall():
@@ -495,7 +523,7 @@ class Journal:
             "SELECT page,body FROM pieces WHERE file=? AND page<?",
             (edit.key, (keep + PAGE - 1) // PAGE),
         ):
-            self._insert(edit, page * PAGE, body[:keep - page * PAGE])
+            self._insert(edit.key, edit.version, page * PAGE, body[:keep - page * PAGE])
         self.db.execute("DELETE FROM pieces WHERE file=?", (edit.key,))
         self.db.execute("DELETE FROM write_ranges WHERE file=?", (edit.key,))
         return replace(edit, sparse=True, truncate_version=edit.version)
@@ -513,14 +541,9 @@ class Journal:
             edit = replace(edit, truncate_version=edit.version + 1)
         return replace(edit, size=size, keep=min(edit.keep, size))
 
-    def _insert(self, edit, offset, data):
-        end = offset + len(data)
-        start = offset
-        while start < end:
-            stop = min(end, start - start % EXTENT + EXTENT)
-            self.db.execute("INSERT INTO extents VALUES (?,?,?,?)",
-                            (edit.key, start, edit.version, data[start - offset:stop - offset]))
-            start = stop
+    def _insert(self, key, version, offset, data):
+        self.db.executemany("INSERT INTO extents VALUES (?,?,?,?)",
+                            _extent_rows(key, version, offset, data))
 
     def _neighbor(self, key, offset, *, adjacent=False):
         if offset % EXTENT == 0:
@@ -531,38 +554,68 @@ class Journal:
         ).fetchone()
 
     def write(self, edit, offset, data, *, uploading):
-        """Replace exactly the dirty bytes. Never read the immutable file to write it."""
+        return self.write_batch(edit, ((offset, data),), uploading=uploading)
+
+    def write_batch(self, edit, runs, *, uploading):
+        """Commit sorted, disjoint runs in the caller's single FULL transaction."""
+        runs = tuple(runs)
+        end = -1
+        for offset, data in runs:
+            if offset <= end or not data:
+                raise ValueError("Expected nonempty, separated write runs")
+            end = offset + len(data)
+        if not runs:
+            return edit
         edit = self._upgrade(edit, edit.size)
+        # Keep every run's generation, but encode and index the final inode
+        # only once. No intermediate version is visible outside this commit.
+        final = replace(edit, size=max(edit.size, end), version=edit.version + len(runs), mtime_version=0)
+        self.save(final)
+        # With no previous extents these runs cannot overlap any dirty bytes.
+        # A pinned source needs no reads, splits, or per-run range deletes.
+        first, body = runs[0]
+        append = first > edit.size or (first == edit.size and len(body) >= MERGE_LIMIT)
+        if append or (len(runs) > 1 and not self.db.execute(
+            "SELECT 1 FROM extents WHERE file=? LIMIT 1", (edit.key,)
+        ).fetchone()):
+            self.db.executemany("INSERT INTO extents VALUES (?,?,?,?)", (
+                row for version, (offset, data) in enumerate(runs, edit.version + 1)
+                for row in _extent_rows(edit.key, version, offset, data)
+            ))
+        else:
+            for version, (offset, data) in enumerate(runs, edit.version + 1):
+                self._overwrite(edit.key, version, offset, data, uploading=uploading)
+        return final
+
+    def _overwrite(self, key, version, offset, data, *, uploading):
+        """Replace exactly the dirty bytes. Never read the immutable file to write it."""
         end = offset + len(data)
-        edit = replace(edit, size=max(edit.size, end), version=edit.version + 1, mtime_version=0)
-        self.save(edit)
         # Only the two edge rows may have surviving bytes. Pack small runs
         # in either direction, keeping generations separate across a live
         # snapshot or uncertain receipt so its ACK retires only its own bytes.
         merge = (len(data) < MERGE_LIMIT and not uploading and
-                 not self.db.execute("SELECT 1 FROM attempts WHERE file=?", (edit.key,)).fetchone())
-        left = self._neighbor(edit.key, offset)
-        right = self._neighbor(edit.key, end, adjacent=merge)
+                 not self.db.execute("SELECT 1 FROM attempts WHERE file=?", (key,)).fetchone())
+        left = self._neighbor(key, offset)
+        right = self._neighbor(key, end, adjacent=merge)
         self.db.execute("DELETE FROM extents WHERE file=? AND start>=? AND start<?",
-                        (edit.key, offset, end))
+                        (key, offset, end))
         if left:
             pos, _, body = left
             prefix = body[:offset - pos]
             if merge and pos + len(body) >= offset and end - pos <= MERGE_LIMIT:
-                self.db.execute("DELETE FROM extents WHERE file=? AND start=?", (edit.key, pos))
+                self.db.execute("DELETE FROM extents WHERE file=? AND start=?", (key, pos))
                 offset, data = pos, prefix + data
             elif len(prefix) < len(body):
                 self.db.execute("UPDATE extents SET body=? WHERE file=? AND start=?",
-                                (prefix, edit.key, pos))
+                                (prefix, key, pos))
         if right:
-            pos, version, body = right
+            pos, previous, body = right
             suffix = body[end - pos:]
             if suffix and merge and len(data) + len(suffix) <= MERGE_LIMIT:
                 if pos == end:
-                    self.db.execute("DELETE FROM extents WHERE file=? AND start=?", (edit.key, pos))
+                    self.db.execute("DELETE FROM extents WHERE file=? AND start=?", (key, pos))
                 data = bytes(data) + suffix
             elif suffix and pos < end:
                 self.db.execute("INSERT INTO extents VALUES (?,?,?,?)",
-                                (edit.key, end, version, suffix))
-        self._insert(edit, offset, data)
-        return edit
+                                (key, end, previous, suffix))
+        self._insert(key, version, offset, data)

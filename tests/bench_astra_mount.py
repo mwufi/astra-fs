@@ -23,13 +23,14 @@ class Adapter:
     def __init__(self, ops):
         self.ops = ops
         self.journal_writes = 0
-        write = ops.fs.journal.write
+        write = ops.fs.journal.write_batch
 
-        def counted(*args, **kwargs):
-            self.journal_writes += 1
-            return write(*args, **kwargs)
+        def counted(edit, runs, **kwargs):
+            runs = tuple(runs)
+            self.journal_writes += len(runs)
+            return write(edit, runs, **kwargs)
 
-        ops.fs.journal.write = counted
+        ops.fs.journal.write_batch = counted
 
     def pwrite(self, fd, data, offset):
         return self.ops.write(None, data, offset, fd)

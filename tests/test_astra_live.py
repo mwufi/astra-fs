@@ -1,6 +1,7 @@
 """Linux write ordering, fault injection and recovery with a real SQLite WAL."""
 
 import errno
+import hashlib
 import os
 import random
 import subprocess
@@ -13,6 +14,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import astra_mount as live
+import journal as storage
 from journal import MAX_RANGES, PAGE
 
 
@@ -50,7 +52,7 @@ class Combining(unittest.TestCase):
         tail = ops.open("/file", os.O_WRONLY | os.O_APPEND)
         reader = ops.open("/file", os.O_RDONLY)
         journal = ops.fs.journal
-        with patch.object(journal, "write", wraps=journal.write) as write:
+        with patch.object(journal, "write_batch", wraps=journal.write_batch) as write:
             ops.write(None, b"abcd", PAGE - 2, writer)
             ops.write(None, b"ef", 0, tail)
             ops.write(None, b"XYZ", PAGE - 1, writer)
@@ -125,11 +127,18 @@ class Combining(unittest.TestCase):
         ops.fs.api.read.side_effect = AssertionError("tried fetching old bytes")
         positions = list(range(128))
         random.Random(430).shuffle(positions)
-        with patch.object(journal, "write", wraps=journal.write) as write:
+        changes = journal.db.total_changes
+        with patch.object(journal, "write_batch", wraps=journal.write_batch) as write:
             for index in positions:
                 ops.write(None, bytes([index]) * 4096, index * PAGE + 17, h)
             self.assertFalse(write.called)
             ops.fsync(None, 0, h)
+        self.assertEqual(write.call_count, 1)
+        self.assertFalse(journal.db.in_transaction)
+        self.assertEqual(journal.db.total_changes - changes, 129)  # One inode and 128 extents.
+        self.assertEqual(journal.edits()[0].version, 128)
+        self.assertEqual(list(journal.db.execute("SELECT version FROM extents ORDER BY start")),
+                         [(i + 1,) for i in range(128)])
         with journal.freeze(ops.fs.upload_pages, journal.edits()[0]) as snap:
             self.assertEqual(list(snap.patch_parts()), [
                 (i * PAGE + 17, bytes([i]) * 4096) for i in range(128)
@@ -140,13 +149,58 @@ class Combining(unittest.TestCase):
             self.assertEqual(ops.write(None, b"sync", flag % PAGE, writer), 4)
             self.assertEqual(journal.read(ops.fs.pages, journal.edits()[0], flag % PAGE, 4), b"sync")
 
+    def test_disjoint_overwrites_keep_the_frozen_bytes_and_newer_generations(self):
+        ops = self.mount()
+        h = ops.create("/file", 0o600)
+        journal = ops.fs.journal
+        body = b"abcdefgh"
+        ops.write(None, body, 0, h)
+        ops.fsync(None, 0, h)
+        first, = journal.edits()
+        with journal.freeze(ops.fs.upload_pages, first) as snap:
+            self.assertEqual(snap.digest(), hashlib.sha256(body).hexdigest())
+            ops.write(None, b"Z", 6, h)
+            ops.write(None, b"XY", 1, h)
+            ops.write(None, b"!", 10, h)
+            with patch.object(ops.fs, "writing", first.key):
+                ops.fsync(None, 0, h)
+            # Resume part-way, then restart the transfer. The final read
+            # releases the hashed block. A retry still sees the pinned WAL.
+            with patch.object(storage, "read_edit", wraps=storage.read_edit) as read:
+                snap.seek(2)
+                self.assertEqual(snap.read(3), b"cde")
+                snap.seek(0)
+                self.assertEqual(snap.read(100), body)
+                self.assertFalse(read.called)
+                snap.seek(0)
+                self.assertEqual(snap.read(100), body)
+                self.assertEqual(read.call_count, 1)
+        self.assertEqual(list(journal.db.execute("SELECT start,version,body FROM extents ORDER BY start")),
+                         [(0, 1, b"a"), (1, 2, b"XY"), (3, 1, b"def"),
+                          (6, 3, b"Z"), (7, 1, b"h"), (10, 4, b"!")])
+        ops.fs.close()
+        resumed = self.mount()
+        h = resumed.open("/file", os.O_RDONLY)
+        self.assertEqual(resumed.read(None, 100, 0, h), b"aXYdefZh\0\0!")
+
+    def test_invalid_batch_order_is_rejected_before_inserting_overlaps(self):
+        ops = self.mount()
+        ops.create("/file", 0o600)
+        journal = ops.fs.journal
+        original, = journal.edits()
+        for runs in ([(10, b"x"), (0, b"y")], [(2, b"abc"), (4, b"!")], [(0, b"")]):
+            with self.assertRaises(ValueError), journal.db:
+                journal.write_batch(original, runs, uploading=False)
+            self.assertEqual(journal.edits(), [original])
+            self.assertIsNone(journal.db.execute("SELECT 1 FROM extents").fetchone())
+
     def test_payload_bound_rollback_and_caller_mutation(self):
         ops = self.mount()
         h = ops.create("/file", 0o600)
         body = bytearray(b"A" * (1 << 20))
         ops.write(None, body, PAGE - 3, h)
         body[0] = ord("B")
-        with patch.object(ops.fs.journal, "write", side_effect=OSError(errno.ENOSPC, "full")):
+        with patch.object(ops.fs.journal, "write_batch", side_effect=OSError(errno.ENOSPC, "full")):
             with self.assertRaises(OSError) as failure:
                 ops.write(None, b"Z", PAGE - 2, h)
             self.assertEqual(failure.exception.errno, errno.ENOSPC)
@@ -177,23 +231,19 @@ class Combining(unittest.TestCase):
         ops.write(None, b"first", 0, h)
         ops.write(None, b"last", 2 * PAGE, h, append=False)
         journal = ops.fs.journal
-        original = journal.write
-
-        def interrupt(edit, offset, data, **kwargs):
-            if offset == 2 * PAGE:
-                raise InterruptedError(errno.EINTR, "stop")
-            return original(edit, offset, data, **kwargs)
-
-        with patch.object(journal, "write", side_effect=interrupt):
-            with self.assertRaises(InterruptedError):
-                ops.fsync(None, 0, h)
-            with self.assertRaises(InterruptedError):
-                ops.flush(None, h)
-            with self.assertRaises(InterruptedError):
-                ops.truncate(None, 1, h)
+        journal.db.execute(f"""
+            CREATE TEMP TRIGGER stop BEFORE INSERT ON extents WHEN NEW.start = {2 * PAGE}
+            BEGIN SELECT RAISE(ABORT, 'disk full'); END
+        """)
+        for call in (lambda: ops.fsync(None, 0, h), lambda: ops.flush(None, h),
+                     lambda: ops.truncate(None, 1, h)):
+            with self.assertRaises(OSError) as failure:
+                call()
+            self.assertEqual(failure.exception.errno, errno.EIO)
             self.assertEqual(journal.edits()[0].size, 0)
             self.assertIsNone(journal.db.execute("SELECT 1 FROM extents").fetchone())
             self.assertEqual(ops.read(None, 8, 2 * PAGE, h), b"last")
+        journal.db.execute("DROP TRIGGER stop")
         ops.write(None, b"!", 0, h)
         ops.flush(None, h)
         self.assertEqual(ops.read(None, 1 << 20, 0, h), b"first".ljust(2 * PAGE, b"\0") + b"last!")
@@ -230,7 +280,7 @@ class Combining(unittest.TestCase):
                 self.assertEqual(child.returncode, 42)
                 ops = self.mount()
                 h = ops.open("/" + barrier, os.O_RDONLY)
-                self.assertEqual(ops.read(None, 100, 0, h), b"durable")
+                self.assertEqual(ops.read(None, PAGE + 4, 0, h), b"durable".ljust(PAGE, b"\0") + b"tail")
                 ops.fs.close()
 
 
@@ -240,6 +290,7 @@ if __name__ == "__main__":
         barrier = sys.argv[3]
         handle = mounted.create("/" + barrier, 0o600)
         mounted.write(None, b"dur", 0, handle)
+        mounted.write(None, b"tail", PAGE, handle)
         mounted.write(None, b"able", 3, handle)
         if barrier == "fsync":
             mounted.fsync(None, 0, handle)

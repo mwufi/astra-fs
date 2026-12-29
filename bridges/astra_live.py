@@ -150,8 +150,7 @@ class FileSystem(Drive):
         # gateway at a local barrier. Rollback leaves the complete log intact.
         edit = replace(batch.base, mtime=batch.mtime)
         with self.journal.db:
-            for offset, data in batch.runs(0, batch.size):
-                edit = self.journal.write(edit, offset, data, uploading=self.writing == edit.key)
+            edit = self.journal.write_batch(edit, batch.runs(0, batch.size), uploading=self.writing == edit.key)
         self._mark(node, edit)
         self._batch = None
 
