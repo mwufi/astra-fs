@@ -121,3 +121,18 @@ At revision `71baa86f`, a shared x86-64 Boat guest ran Blood 0.0.25, Python 3.12
 | Python readback, fsync and restore of that folder | 5.867 s | 2.596–8.429 s |
 
 The Python importer wrote 11 packs, 41 pages, one commit and one conditional ref update. Its verifier and restorer each read 11 packs. The full-tree `push` includes the surrounding workspace, while the Python import adds one reviewed subtree. The Python restore also reads back and syncs each file before publishing the recovered folder. These steps do different work. Timings exclude package generation, npm installation, deliberate failure cases and Node smoke checks.
+
+### Native folder commands
+
+To require both new commands in the same offline lab, run `python3 -IB tests/native_folder_lab.py ./drift --runs 3 --native-folders`. This also checks that a stale base, an occupied path and a link escaping the selected folder cannot publish. The verifier must reject a damaged origin, a changed byte, a changed executable bit and a retargeted symlink.
+
+Three trials of revision `dac16fa` on the same guest used the same 42,069,465-byte npm tree and a new local store per trial. Blood's `import` adds one new directory at an explicit branch head. The Mac helper's Python import additionally checks the previously reviewed manifest.
+
+| Blood operation | Median | Range |
+| --- | ---: | ---: |
+| Import a new `Projects/node_modules` subtree | 0.3614 s | 0.3511–0.3623 s |
+| Verify that subtree against the original local installation | 0.1935 s | 0.1857–0.2022 s |
+| Verify the Python-imported subtree | 0.1867 s | 0.1827–0.2276 s |
+| Verify only `@astra-lab/pkg-00000` in the Python import | 0.0061 s | 0.0060–0.0104 s |
+
+The full native verifier read 11 pack spans totaling 42,069,465 bytes. The single-package check read one span totaling 1,253,376 bytes. The lab computed physical coverage independently from the stored locators. These figures exclude metadata reads and make no claim about network latency.

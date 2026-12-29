@@ -55,37 +55,58 @@ priv fn check_data(loc: format.Locator, bytes: [u8], frames: bool) fails {format
     }
 }
 
-// The destination prefix can make a valid 4095-byte relative name too
-// long for one Linux syscall. Split only on an actual component boundary.
-priv fn checkout_cut(path:str) -> u64 fails {format.Invalid} {
-    let cut:u64 = 4095
-    while cut > 256 && path.byte(cut) != '/' { cut -= 1 }
-    if cut <= 256 { fail bad("oversized path component") }
-    cut
+// Resolve each component against an already-open directory. No operation
+// reconstructs a pathname through procfs or depends on the host PATH_MAX.
+priv fn checkout_anchor(path:str) -> std.os.DirFd from {}
+    needs {std.os.Libc} fails {std.os.Errno} {
+    // macOS hands out /var/folders paths and aliases /tmp to /private/tmp.
+    let system_alias = std.os.target() is .MacOs &&
+        (path == "/tmp" || path == "/var" || path.starts_with("/tmp/") || path.starts_with("/var/"))
+    let start = if system_alias { "/private" } else if path.starts_with("/") { "/" } else { "." }
+    let dir = std.os.DirFd.open_dir_nofollow(start)?
+    folder_walk(move dir,path)?
 }
 
-priv fn checkout_parent(path:str) -> std.os.Fd from {} needs {std.sys.Fs}
-    fails {std.sys.IoError,format.Invalid} {
-    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
-    errdefer std.sys.Fs.close_quiet(move fd)
-    if !(std.sys.Fs.stat_fd(fd)?.kind is .Dir) { fail bad("expected checkout directory") }
-    move fd
+priv fn checkout_container(root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>,
+    path:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {std.os.Errno,format.Invalid} {
+    let rel = std.path.parent(path) ?? ""
+    let here = root.open_dir_at_nofollow(".")?
+    if rel.is_empty() { return move here }
+    let dir = folder_walk(move here,rel)?
+    errdefer std.os.DirFd.close_quiet(move dir)
+    let info = std.sys.stat_meta(dir.borrow().fstat()?)
+    if ids.lookup(rel) != .Some(checkout_identity(info)?) { fail bad("checkout parent changed") }
+    move dir
 }
 
-priv fn write_piece(file:str, pos:u64, bytes:[u8]) needs {std.sys.Fs}
-    fails {std.sys.IoError,format.Invalid} {
-    if file.len() > 4095 {
-        let cut = checkout_cut(file)?
-        let dir = checkout_parent(file[0..cut])?
-        defer std.sys.Fs.close_quiet(move dir)
-        write_piece("/proc/self/fd/${dir.borrow().raw_fd()}${file[cut..file.len()]}",pos,bytes)?
-        return
+priv fn checkout_identity(info:std.sys.Stat) -> std.sys.FileId fails {format.Invalid} {
+    let .Some(id) = info.file_id() else { fail bad("missing checkout inode identity") }
+    id
+}
+
+priv fn checkout_io(path:str, code:i32) -> std.sys.IoError {
+    let kind = if code == std.os.EEXIST { std.sys.IoKind.Exists }
+        else { std.sys.IoKind.Other {code} }
+    std.sys.IoError {kind,path:path.clone()}
+}
+
+priv fn write_piece(root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>,
+    file:str, pos:u64, bytes:[u8]) needs {std.sys.Fs,std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,std.os.Errno} {
+    let parent = checkout_container(root,ids,file)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let name = std.path.file_name(file) ?? ""
+    let flags = std.os.O_WRONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC
+    let fd = parent.open_at_bytes(name,flags,0)?
+    defer std.os.close(move fd)?
+    let st = std.sys.stat_meta(fd.fstat()?)
+    if !(st.kind is .File) || st.nlink != 1 ||
+        ids.lookup(file) != .Some(checkout_identity(st)?) {
+        fail bad("checkout file changed")
     }
-    let fd = std.sys.Fs.open(file, .WriteOnlyNoFollow)?
-    defer std.sys.Fs.close(move fd)?
     let count: u64 = 0
     while count < bytes.len() {
-        let n = std.sys.Fs.write_at(fd, pos+count, bytes[count..bytes.len()])?
+        let n = std.sys.Fs.write_at(fd,pos+count,bytes[count..bytes.len()])?
         if n == 0 { fail bad("short write to $file") }
         count += n
     }
@@ -100,8 +121,8 @@ priv struct Span {
 
 // Count physical bytes once, including duplicate locators. The dense fallback
 // retains whole-pack verification. Never install a partial span as a pack.
-priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:Group) -> Option<u64>
-    needs {std.sys.Fs,std.sys.Process} fails {std.sys.IoError,format.Invalid,store.Problem} {
+priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>, g:Group) -> Option<u64>
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc} fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
     let first = g.parts[0]
     let total = rows[first.row].chunks[first.chunk].total
     let spans:Vec<Span> = []
@@ -129,7 +150,7 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:
         let e = rows[span.part.row]
         let loc = e.chunks[span.part.chunk]
         if s.lookup_bytes(loc.id,loc.size) is .Some(data) {
-            write_piece(at_path(root,e.path),span.part.pos,data)?
+            write_piece(root,ids,e.path,span.part.pos,data)?
         } else { missing.push(span) }
     }
     let key = obj_key("packs",g.pack)?
@@ -156,25 +177,43 @@ priv fn Session.restore_partial(mut s:Session, rows:[format.Entry], root:str, g:
             if j == i || missing[j-1].start != span.start || missing[j-1].end != span.end {
                 s.remember(loc.id,bytes)
             }
-            write_piece(at_path(root,e.path),span.part.pos,bytes)?
+            write_piece(root,ids,e.path,span.part.pos,bytes)?
         }
         i = next
     }
     .Some(covered)
 }
 
-// Verify or restore in pack order. Only one whole pack is resident at a time.
-pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [str]) -> u64 needs { std.sys.Fs, std.sys.Process }
-    fails { std.sys.IoError, format.Invalid, store.Problem } {
-    let verify = root.is_empty()
-    let sparse = !verify && !only.is_empty()
+// Audit, prefetch and dedup use this read-only path without a Libc capability.
+// Restores require the pinned directory and inode identities from checkout.
+pub fn Session.transfer(mut s:Session, rows:[format.Entry], root:str, only:[str]) -> u64
+    needs {std.sys.Fs,std.sys.Process} fails {std.sys.IoError,format.Invalid,store.Problem} {
+    if !root.is_empty() { fail bad("use checkout for a destination") }
+    let total:u64 = 0
+    for g in group_ranges(rows,only)? {
+        let data = s.blob("packs",g.pack)?
+        total += data.len()
+        for part in g.parts {
+            let loc = rows[part.row].chunks[part.chunk]
+            if loc.total != data.len() { fail bad("pack length mismatch") }
+            check_data(loc,data[loc.offset..loc.offset+loc.size],true)?
+        }
+    }
+    total
+}
+
+// Restore in pack order with at most one whole pack resident at a time.
+priv fn Session.transfer_to(mut s:Session, rows:[format.Entry], root:std.os.BorrowedDirFd,
+    ids:Map<str,std.sys.FileId>, only:[str]) -> u64 needs {std.sys.Fs,std.sys.Process,std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
+    let sparse = !only.is_empty()
     let groups = group_ranges(rows, only)?
     let total: u64 = 0
     for g in groups {
         let data = if sparse && s.lookup_bytes(g.pack,0) is .Some(hit) {
             move hit
         } else {
-            if sparse && s.restore_partial(rows, root, g)? is .Some(n) {
+            if sparse && s.restore_partial(rows,root,ids,g)? is .Some(n) {
                 total += n
                 continue
             }
@@ -185,62 +224,129 @@ pub fn Session.transfer(mut s: Session, rows: [format.Entry], root: str, only: [
             let loc = rows[part.row].chunks[part.chunk]
             if loc.total != data.len() { fail bad("pack length mismatch") }
             let bytes = data[loc.offset..loc.offset+loc.size]
-            check_data(loc, bytes, verify)?
-            if !verify {
-                write_piece(at_path(root, rows[part.row].path), part.pos, bytes)?
-            }
+            check_data(loc,bytes,false)?
+            write_piece(root,ids,rows[part.row].path,part.pos,bytes)?
         }
     }
     total
 }
 
-priv fn checkout_entry(path:str, e:format.Entry, finish:bool)
-    needs {std.sys.Fs, std.os.Libc} fails {std.sys.IoError,format.Invalid} {
-    if path.len() > 4095 {
-        let cut = checkout_cut(path)?
-        let dir = checkout_parent(path[0..cut])?
-        defer std.sys.Fs.close_quiet(move dir)
-        checkout_entry("/proc/self/fd/${dir.borrow().raw_fd()}${path[cut..path.len()]}",e,finish)?
+priv fn checkout_times(e:format.Entry) -> std.os.FileTimes {
+    let stamp = std.sys.file_time_to_timespec(std.sys.FileTime.At(std.time.Timestamp {ns:e.mtime}))
+    std.os.FileTimes {access:stamp,modified:stamp}
+}
+
+priv fn checkout_metadata(fd:i32, e:format.Entry) needs {std.os.Libc} fails {std.os.Errno} {
+    std.os.futimens(fd,checkout_times(e))?
+    std.os.fchmod(fd,e.mode.to_u32())?
+}
+
+priv fn checkout_entry(root:std.os.BorrowedDirFd, e:format.Entry, finish:bool,
+    mut ids:Map<str,std.sys.FileId>) needs {std.os.Libc} fails {std.os.Errno,format.Invalid} {
+    if e.kind == "link" && !finish { return }
+    let parent = checkout_container(root,ids,e.path)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let name = std.path.file_name(e.path) ?? ""
+    if e.kind == "link" {
+        parent.borrow_dir().symlinkat(e.target,name)?
+        let info = std.sys.stat_meta(parent.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+        ids.insert(e.path.clone(),checkout_identity(info)?)
+        parent.borrow_dir().utimensat(name,checkout_times(e),std.os.AT_SYMLINK_NOFOLLOW)?
         return
     }
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
     if !finish {
         if e.kind == "dir" {
-            std.sys.Fs.create_dir_mode(path, 448)?
-        } else if e.kind == "file" {
-            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384)?
-            std.sys.Fs.close(move fd)?
+            parent.mkdir_at_bytes(name,448)?
+            let info = std.sys.stat_meta(parent.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+            if !(info.kind is .Dir) { fail bad("checkout directory changed") }
+            ids.insert(e.path.clone(),checkout_identity(info)?)
+        } else {
+            let fd = parent.open_at_bytes(name,flags | std.os.O_WRONLY | std.os.O_EXCL | std.os.O_CREAT,384)?
+            defer std.os.close(move fd)?
+            ids.insert(e.path.clone(),checkout_identity(std.sys.stat_meta(fd.fstat()?))?)
         }
         return
     }
-    if e.kind == "link" { std.sys.Fs.symlink(e.target,path)? }
-    let stamp = std.sys.FileTime.At(std.time.Timestamp { ns:e.mtime })
-    std.sys.Fs.set_times_nofollow(path, stamp, stamp)?
-    if e.kind != "link" { permissions(path,e.mode)? }
+    let fd = parent.open_at_bytes(name,flags | std.os.O_RDONLY,0)?
+    defer std.os.close(move fd)?
+    let info = std.sys.stat_meta(fd.fstat()?)
+    if ids.lookup(e.path) != .Some(checkout_identity(info)?) ||
+        (e.kind == "file" && (info.nlink != 1 || info.len != e.size)) {
+        fail bad("checkout entry changed")
+    }
+    checkout_metadata(fd.borrow().raw_fd(),e)?
 }
 
-pub fn Session.checkout(mut s: Session, rows: [format.Entry], root: str, only: [str])
-    needs {std.sys.Fs, std.sys.Process, std.os.Libc}
-    fails {std.sys.IoError,format.Invalid,store.Problem} {
-    // Even callers supplying rows directly must retain every real parent.
-    validate_tree(rows)?
-    for item in only { let _ = file_index(rows, item)? }
-    if root.is_empty() { fail bad("empty destination") }
-    // Require an absent destination. Cleanup is restricted to this new private tree.
-    std.sys.Fs.create_dir_mode(root, 448)?
-    errdefer { let _ = try std.sys.Fs.remove_tree(root) }
-    for e in rows {
-        if e.path.is_empty() || !selected(e.path, only) { continue }
-        checkout_entry(at_path(root,e.path),e,false)?
+priv fn checkout_same(parent:std.os.DirFd, name:str, id:std.sys.FileId) -> bool needs {std.os.Libc} {
+    let st = parent.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) catch {std.os.Errno {..} => return false}
+    std.sys.stat_meta(st).file_id() == .Some(id)
+}
+
+// Never recurse into a replacement or delete a name we did not create.
+// A concurrent substitution can leave an unmatched entry for the owner.
+priv fn checkout_undo(root:std.os.BorrowedDirFd, ids:Map<str,std.sys.FileId>, e:format.Entry)
+    needs {std.os.Libc} fails {std.os.Errno,format.Invalid} {
+    let .Some(id) = ids.lookup(e.path) else { return }
+    let parent = checkout_container(root,ids,e.path)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let name = std.path.file_name(e.path) ?? ""
+    if checkout_same(parent,name,id) {
+        parent.unlink_at(name,if e.kind == "dir" { std.os.AT_REMOVEDIR } else { 0 })?
     }
-    let _ = s.transfer(rows, root, only)?
-    // Create links only after all ordinary file writes. Each parent stays
-    // private and writable until its last child has its final metadata.
+}
+
+priv fn Session.checkout_at(mut s:Session, rows:[format.Entry], root:str, only:[str])
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
+    let name = std.path.file_name(root) ?? ""
+    if name.is_empty() { fail bad("expected a fresh checkout directory name") }
+    let base = std.path.parent(root) ?? ""
+    let parent = checkout_anchor(base)?
+    defer std.os.DirFd.close_quiet(move parent)
+    parent.mkdir_at_bytes(name,448)?
+    let dest = parent.open_dir_at_nofollow(name)?
+    defer std.os.DirFd.close_quiet(move dest)
+    let stat = dest.borrow().fstat()?
+    let id = checkout_identity(std.sys.stat_meta(stat))?
+    if std.os.current_euid() != .Some(std.sys.stat_uid(stat)) ||
+        std.sys.stat_mode(stat) & 63 != 0 || !dest.list_dir()?.is_empty() {
+        fail bad("checkout directory is not private and empty")
+    }
+    let ids:Map<str,std.sys.FileId> = Map.new()
+    errdefer {
+        let j = rows.len()
+        while j > 1 {
+            j -= 1
+            let _:Option<()> = try checkout_undo(dest.borrow_dir(),ids,rows[j])
+        }
+        if checkout_same(parent,name,id) { let _ = try parent.unlink_at(name,std.os.AT_REMOVEDIR) }
+    }
+    for e in rows {
+        if e.path.is_empty() || !selected(e.path,only) { continue }
+        checkout_entry(dest.borrow_dir(),e,false,mut ids)?
+    }
+    let _ = s.transfer_to(rows,dest.borrow_dir(),ids,only)?
     let i = rows.len()
-    while i > 0 {
+    while i > 1 {
         i -= 1
         let e = rows[i]
-        if !selected(e.path, only) { continue }
-        checkout_entry(at_path(root,e.path),e,true)?
+        if selected(e.path,only) { checkout_entry(dest.borrow_dir(),e,true,mut ids)? }
+    }
+    let current = checkout_anchor(base)?
+    defer std.os.DirFd.close_quiet(move current)
+    if !checkout_same(current,name,id) { fail bad("checkout destination changed") }
+    checkout_metadata(dest.borrow().raw_fd(),rows[0])?
+}
+
+pub fn Session.checkout(mut s:Session, rows:[format.Entry], root:str, only:[str])
+    needs {std.sys.Fs,std.sys.Process,std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    validate_tree(rows)?
+    for item in only { let _ = file_index(rows,item)? }
+    s.checkout_at(rows,root,only) catch {
+        std.os.Errno {code} => fail checkout_io(root,code),
+        _ => ?
     }
 }
 
