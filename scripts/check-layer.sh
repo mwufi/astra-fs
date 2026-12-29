@@ -53,6 +53,8 @@ run labs/layer/test_layer.py "$ASTRA_LAYER_BIN"
 run tests/test_layer_client.py
 run tests/test_layer_faults.py --strict
 run tests/test_layer_group.py
+run tests/test_layer_pipeline.py
+run labs/layer/identity/test_identity.py
 # Callback coverage runs everywhere. DRIFT_TEST_FUSE adds both kernel suites.
 run tests/test_layer_mount.py
 run tests/test_parallel_layer_mount.py
