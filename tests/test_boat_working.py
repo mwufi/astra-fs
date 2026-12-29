@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
+import astra
 import astra_auth
 import astra_gateway
 import boat_working
@@ -24,7 +25,15 @@ class Working(unittest.TestCase):
         subprocess.run(["/bin/bash", "-c", "set -euo pipefail; umask 077; " + text],
                        cwd=vm, env=env, timeout=timeout, check=True)
 
-    def test_offline_edit_and_reopen(self):
+        # Publish through a second client only after the named step has succeeded.
+        if log == self.change_after:
+            with contextlib.closing(astra.Gateway(self.url, self.worker)) as peer:
+                peer.json("apply", {"branch": "main", "base": peer.head("main"),
+                                    "message": "concurrent project edit", "ops": [self.change]})
+
+    def handoff(self, *, change_after=None, change=None):
+        self.change_after = change_after
+        self.change = change
         with tempfile.TemporaryDirectory(dir="/private/tmp") as scratch:
             root = Path(scratch)
             guests = [root / "agent-a", root / "agent-b"]
@@ -50,15 +59,31 @@ class Working(unittest.TestCase):
                 thread = threading.Thread(target=server.serve_forever, args=(0.05,))
                 thread.start()
                 try:
-                    url = f"http://127.0.0.1:{server.server_port}"
-                    result = boat_working.exercise(self, guests, url, (tokens / "desktop.token").read_text().strip(),
-                                                   str(tokens))
-                    self.assertTrue(result["relaunched"] and result["both_directions"])
-                    print(result)
+                    self.url = f"http://127.0.0.1:{server.server_port}"
+                    self.worker = tokens / "worker.token"
+                    desktop = (tokens / "desktop.token").read_text().strip()
+                    return boat_working.exercise(self, guests, self.url, desktop, str(tokens))
                 finally:
                     server.shutdown()
                     thread.join(5)
                     self.assertFalse(thread.is_alive())
+
+    def test_offline_edit_and_reopen(self):
+        result = self.handoff()
+        self.assertTrue(result["relaunched"] and result["both_directions"])
+        print(result)
+
+    def test_renamed_cloud_file_keeps_deferred_count_but_breaks_handoff(self):
+        with self.assertRaisesRegex(RuntimeError, "deferred asset"):
+            self.handoff(change_after="working-peer.log", change={
+                "op": "rename", "path": "Shared/Working/cloud.bin", "to": "Shared/Working/other.bin",
+            })
+
+    def test_peer_deletes_offline_edit_during_final_check(self):
+        with self.assertRaisesRegex(RuntimeError, "branch advanced"):
+            self.handoff(change_after="working-check.log", change={
+                "op": "delete", "path": "Shared/Working/offline.txt",
+            })
 
 
 if __name__ == "__main__":

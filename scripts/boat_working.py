@@ -48,6 +48,15 @@ def working_handoff(url, token, update, check):
     require(url.startswith("http://127.0.0.1:"), "expected a lab tunnel")
     with (tempfile.TemporaryDirectory(prefix="astra-work-test-", dir="/private/tmp") as scratch,
           contextlib.closing(astra.Gateway.session(url, token)) as api):
+        def deferred_id(ref):
+            # A rename or replacement can leave the skipped count unchanged.
+            entries = api.tree(ref)["entries"]
+            asset = next((e for e in entries if e["path"] == f"{SUBTREE}/cloud.bin"), None)
+            require(asset and asset["kind"] == "file" and asset["size"] == CLOUD,
+                    "missing or resized deferred asset")
+            return astra.commit(asset.get("content_id"))
+
+        seeded = deferred_id("main")
         home = Path(scratch)
         app = bundle(home)
         env = dict(HOME=scratch, CFFIXED_USER_HOME=scratch, TMPDIR=scratch, LANG="en_US.UTF-8",
@@ -59,6 +68,7 @@ def working_handoff(url, token, update, check):
             row = json.loads(process.stdout)
             require(row["phase"] == phase and row["deferred"] == 1
                     and row["commit"] == api.head("main"), "unexpected working folder report")
+            require(deferred_id(row["commit"]) == seeded, "deferred asset content changed")
             return row
 
         start = api.json("meter")
@@ -70,6 +80,7 @@ def working_handoff(url, token, update, check):
         read = end["file_bytes"] - start["file_bytes"]
         require(0 < read < 1 << 20 and first["commit"] != resumed["commit"],
                 "unexpected whole-object download or missing edit")
+        require(api.head("main") == resumed["commit"], "branch advanced during final working folder check")
         return dict(first=first["commit"], final=resumed["commit"],
                     save_to_commit_ms=first["save_to_commit_ms"],
                     deferred_bytes=CLOUD, file_bytes=read, both_directions=True, relaunched=True)
