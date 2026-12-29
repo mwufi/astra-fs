@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import io
 import json
 import os
@@ -23,15 +24,33 @@ from reference.driftfs.repo import Repo
 class FrameTests(unittest.TestCase):
     @staticmethod
     def data(offset, length):
-        # A non-power-of-two period exposes off-by-one and frame shifts.
-        start = offset % 251
-        return (bytes(range(251)) * ((start + length) // 251 + 1))[start : start + length]
+        # This period keeps the first two 4-frame + 1 chunks distinct while
+        # exposing off-by-one reads and frame shifts.
+        start = offset % 241
+        return (bytes(range(241)) * ((start + length) // 241 + 1))[start : start + length]
 
     def snapshot(self, sizes):
         with patch.object(bridge, "_Stream") as stream:
             reader = stream.return_value
             reader.id = "a" * 64
-            reader.entries = {"asset": {"size": sum(sizes), "chunks": [[None, n] for n in sizes]}}
+            # Match the verified reader's real locators. The far-seek test
+            # spans GiB, but its data repeats after 241 distinct offsets.
+            chunks, locators, offset = [], {}, 0
+            for n in sizes:
+                key = offset % 241, n
+                if key not in locators:
+                    block = self.data(offset, n)
+                    digest = hashlib.sha256(block).hexdigest()
+                    frames = [hashlib.sha256(block[i:i + bridge.FRAME]).hexdigest()
+                              for i in range(0, n, bridge.FRAME)] if n > bridge.FRAME else []
+                    locators[key] = [digest, n, digest, 0, n, frames]
+                chunks.append(locators[key])
+                offset += n
+            reader.entries = {
+                "": {"kind": "dir", "mode": 0o755, "mtime": 0},
+                "asset": {"kind": "file", "mode": 0o644, "mtime": 0, "size": offset, "chunks": chunks},
+            }
+            bridge.check_tree(reader.entries)
             reader.read.side_effect = lambda _, pos, count: self.data(pos, count)
             view = bridge.Snapshot(None, "main")
         self.addCleanup(view.close)
@@ -84,14 +103,32 @@ class FrameTests(unittest.TestCase):
         view.close()
         self.assertEqual(view._bounds.cache_info().currsize, 0)
 
+    def test_identical_verified_frame_at_another_offset_is_reused(self):
+        size = bridge.FRAME * 2
+        step = size + (-size % 241)
+        view = self.snapshot([step, step])
+        for pos in (0, step):
+            self.assertEqual(view.read("asset", pos, 31), self.data(pos, 31))
+        view.reader.read.assert_called_once_with("asset", 0, bridge.FRAME)
+
+    def test_incorrect_frame_never_enters_cache(self):
+        view = self.snapshot([3 * bridge.FRAME])
+        view.reader.read.side_effect = [bytes(bridge.FRAME), self.data(0, bridge.FRAME)]
+        with self.assertRaises(OSError) as error:
+            view.read("asset", 0, 31)
+        self.assertEqual(error.exception.errno, errno.EIO)
+        self.assertEqual(view.read("asset", 0, 31), self.data(0, 31))
+        self.assertEqual(view.reader.read.call_count, 2)
+
     def test_failed_second_chunk_is_retried_without_returning_a_prefix(self):
         boundary = 3 * bridge.FRAME + 11
         view = self.snapshot([boundary, 1])
-        view.reader.read.side_effect = [b"A" * 11, OSError(errno.EIO, "bad range"), b"B"]
+        view.reader.read.side_effect = [self.data(boundary - 11, 11), OSError(errno.EIO, "bad range"),
+                                        self.data(boundary, 1)]
         with self.assertRaises(OSError) as error:
             view.read("asset", boundary - 1, 2)
         self.assertEqual(error.exception.errno, errno.EIO)
-        self.assertEqual(view.read("asset", boundary - 1, 2), b"AB")
+        self.assertEqual(view.read("asset", boundary - 1, 2), self.data(boundary - 1, 2))
         self.assertEqual(view.reader.read.call_count, 3)
 
 
