@@ -10,6 +10,10 @@ Only fixture setup, instrumentation and independent verification are untimed.
 Total covers file open through shutdown. Cold also includes filesystem startup.
 Publication includes HTTP, both receipt commits, retirement and checkpoint.
 Client times exclude HTTP. CPU times measure only the calling thread.
+For a single O_SYNC write and subsequent explicit fsync:
+
+    git archive 6566ee5 bridges/astra_live.py mac/Drive/{journal,filesystem}.py | tar xf - -C "$old"
+    python3 -IB tests/bench_buffered_publish.py --single --baseline "$old" --repeat 41
 """
 
 import argparse
@@ -57,20 +61,21 @@ def workload(size, count, new):
     return original, writes, model
 
 
-def instrument(stack, obj, name, elapsed):
+def instrument(stack, obj, name, elapsed, *, label=None):
     method = getattr(obj, name)
 
     def timed(*args, **kwargs):
+        key = label(*args, **kwargs) if label else name
         start = perf_counter_ns()
         try:
             return method(*args, **kwargs)
         finally:
-            elapsed[name] = elapsed.get(name, 0) + perf_counter_ns() - start
+            elapsed[key] = elapsed.get(key, 0) + perf_counter_ns() - start
 
     stack.enter_context(patch.object(obj, name, timed))
 
 
-def trial(drive, binary, original, writes, expected):
+def trial(drive, binary, original, writes, expected, *, sync=False):
     with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         home = Path(tmp).resolve()
         url = stack.enter_context(service(home, ["client"], binary))
@@ -97,12 +102,16 @@ def trial(drive, binary, original, writes, expected):
             check(db.execute("PRAGMA " + pragma).fetchone() == (value,), pragma)
         elapsed = {}
         instrument(stack, fs.remote, "request", elapsed)
-        instrument(stack, fs, "_record", elapsed)
+        instrument(stack, fs, "_record", elapsed,
+                   label=lambda attempt: "receipt" if attempt.commit else "intent")
+        instrument(stack, fs, "_acknowledge", elapsed)
         instrument(stack, fs.journal, "reclaim", elapsed)
         changes = db.total_changes
+        flags = os.O_RDWR | (os.O_SYNC if sync else 0)
         cpu = thread_time_ns()
         start = perf_counter_ns()
-        fd = ops.open("/sample", os.O_RDWR) if original else ops.create("/sample", 0o644)
+        fd = ops.open("/sample", flags) if original else ops.create("/sample", 0o644, flags)
+        opened_file = perf_counter_ns()
         for offset, data in writes:
             check(ops.write(None, data, offset, fd) == len(data), "short write")
         barrier = perf_counter_ns()
@@ -132,7 +141,10 @@ def trial(drive, binary, original, writes, expected):
         total = saved - start + published - publication + closed - closing
         return dict(open_ms=opened - opening, init_client_ms=init_client,
                     local_ms=saved - start, local_cpu_ms=local_cpu, fsync_ms=stable - barrier,
-                    publish_ms=published - publication, receipts_ms=elapsed["_record"],
+                    write_ms=barrier - opened_file, publish_ms=published - publication,
+                    receipts_ms=elapsed["intent"] + elapsed["receipt"],
+                    intent_ms=elapsed["intent"], receipt_ms=elapsed["receipt"],
+                    settle_ms=elapsed["_acknowledge"] - reclaim,
                     http_ms=elapsed["request"], publish_client_ms=published - publication - elapsed["request"],
                     publish_cpu_ms=publish_cpu, reclaim_ms=reclaim, close_ms=closed - closing,
                     total_ms=total, cold_ms=total + opened - opening, changed_rows=changed)
@@ -144,23 +156,29 @@ def main():
     parser.add_argument("--bin", type=Path, help="trusted local drift executable")
     parser.add_argument("--repeat", type=int, default=7)
     parser.add_argument("--samples", action="store_true", help="also emit each individual trial")
+    parser.add_argument("--single", action="store_true", help="one synchronous 4 KiB edit and create")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("at least one trial required")
     drives = {"current": backend(ROOT)}
     if args.baseline:
-        for name in ("mac/Drive/journal.py", "bridges/astra_live.py"):
+        required = ["mac/Drive/journal.py", "bridges/astra_live.py"]
+        if args.single:
+            required.append("mac/Drive/filesystem.py")
+        for name in required:
             if not (args.baseline / name).is_file():
                 parser.error(f"missing baseline {name}")
         drives["baseline"] = backend(args.baseline.resolve())
-    for case, size, count, new in [("patch4k", 4096, 192, False), ("patch16k", 16384, 48, False),
-                                   ("create", 4096, 256, True)]:
+    cases = [("patch4k", 4096, 192, False), ("patch16k", 16384, 48, False), ("create", 4096, 256, True)]
+    if args.single:
+        cases = [("sync_patch", 4096, 1, False), ("sync_create", 4096, 1, True)]
+    for case, size, count, new in cases:
         inputs = workload(size, count, new)
         results = {name: [] for name in drives}
         for i in range(args.repeat):
             for name in (drives if i % 2 else reversed(drives)):
                 with contextlib.redirect_stderr(io.StringIO()):
-                    sample = trial(drives[name], args.bin, *inputs)
+                    sample = trial(drives[name], args.bin, *inputs, sync=args.single)
                 values = {k: v / 1e6 if k.endswith("_ms") else v for k, v in sample.items()}
                 results[name].append(values)
                 if args.samples:

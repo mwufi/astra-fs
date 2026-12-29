@@ -751,6 +751,19 @@ class FileSystem:
 
     def _record(self, attempt):
         with self.lock, self.journal.db:
+            edit = attempt.edit
+            if (attempt.commit is not None and attempt.commit != attempt.base
+                    and attempt.sha256 is None and attempt.checks
+                    and self.writing == edit.key and self.pin == attempt.base == edit.pin
+                    and edit.source == edit.path and edit.size == edit.keep == edit.original
+                    and not edit.mode_changed and not edit.mtime_version
+                    and self.journal.recorded(replace(attempt, commit=None))):
+                # A same-size patch on this pin has exactly one possible CAS
+                # winner. The FULL intent already binds its direct parent,
+                # private marker, size and hashes of all changed ranges.
+                # Until settlement, recover it exactly like a lost patch reply.
+                # Uploads also depend on a separately retained server receipt.
+                return
             self.journal.record(attempt)
 
     def _same_source(self, edit):

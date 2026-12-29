@@ -462,13 +462,23 @@ class Journal:
             updated = replace(updated, keep=accepted.size)
         self.save(updated)
 
-    def record(self, attempt):
+    @staticmethod
+    def _evidence(attempt):
         # JSON encodes tuples directly. Avoid recursively copying every
         # patch check twice, once before sending and once with the receipt.
         fields = {**vars(attempt), "edit": vars(attempt.edit)}
+        return json.dumps(fields, separators=(",", ":"))
+
+    def recorded(self, attempt):
+        return not self.db.in_transaction and self.db.execute(
+            "SELECT 1 FROM attempts WHERE file=? AND evidence=?",
+            (attempt.edit.key, self._evidence(attempt)),
+        ).fetchone() is not None
+
+    def record(self, attempt):
         self.db.execute("INSERT INTO attempts VALUES (?,?) ON CONFLICT(file) DO UPDATE "
                         "SET evidence=excluded.evidence",
-                        (attempt.edit.key, json.dumps(fields, separators=(",", ":"))))
+                        (attempt.edit.key, self._evidence(attempt)))
 
     def attempts(self):
         for key, text in self.db.execute("SELECT file,evidence FROM attempts").fetchall():
