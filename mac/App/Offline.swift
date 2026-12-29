@@ -68,8 +68,19 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
 
     var attention: Bool { paused || deferredConflicts > 0 || conflicts > 0 }
 
+    var deferredDownloads: String? {
+        guard skipped > 0 else { return nil }
+        return skipped == 1 ? "1 download deferred" : "\(skipped) downloads deferred"
+    }
+
+    var sidebarTitle: String {
+        if phase == .ready && !attention && skipped > 0 { return "\(skipped) over limit" }
+        return title
+    }
+
     var icon: String {
         if attention { return "exclamationmark.triangle" }
+        if phase == .ready && skipped > 0 { return "info.circle" }
         return phase == .ready ? "checkmark.circle" : "arrow.triangle.2.circlepath"
     }
 

@@ -93,8 +93,9 @@ private struct WorkingFolderMenu: View {
 
     var body: some View {
         if let copy = model.offline {
-            Text("Astra FS · " + copy.status.title)
+            Text("Astra Offline · " + copy.status.title)
             Text(copy.selection.location)
+            if let count = copy.status.deferredDownloads { Text(count) }
             Divider()
             Button("Open Local Folder") { model.revealOffline() }
             Button("Manage Folder Sync…") {
@@ -525,10 +526,10 @@ struct Sidebar: View {
                                 )
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Local folder").fontWeight(.medium)
-                                    Text(copy.status.title).font(.caption).foregroundStyle(.secondary)
+                                    Text(copy.status.sidebarTitle).font(.caption).foregroundStyle(.secondary)
                                 }
                             }.lineLimit(1)
-                        }.help("Open your working folder in Finder")
+                        }.help("Open Astra Offline in Finder")
                         Spacer(minLength: 2)
                         Button { model.sheet = .offline } label: { Image(systemName: "ellipsis.circle") }
                             .disabled(model.locked).help("Manage folder sync").accessibilityLabel("Manage folder sync")
@@ -543,10 +544,16 @@ struct Sidebar: View {
             }
             if Companion.finder != nil {
                 Button { model.sheet = .drive } label: {
-                    Label(model.driveSummary, systemImage: model.driveRecovery == nil && model.drive?.favoriteWarning == nil
-                          ? "externaldrive" : "exclamationmark.triangle")
-                        .lineLimit(1)
-                        .foregroundStyle(model.mounted == nil ? Color.primary : Color.accentColor)
+                    HStack(spacing: 8) {
+                        Image(systemName: model.driveRecovery == nil && model.drive?.favoriteWarning == nil
+                              ? "externaldrive" : "exclamationmark.triangle")
+                            .foregroundStyle(model.mounted == nil ? Color.primary : Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Finder drive…").fontWeight(.medium)
+                            Text(model.drive == nil && model.driveRecovery == nil ? "On demand" : model.driveSummary)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.lineLimit(1)
                 }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16)
                     .help(model.driveRecovery?.warning ?? (model.mounted == nil
                         ? "Open the drive or add Astra FS to Finder Favorites" : "Finder drive · " + model.driveSummary))
@@ -602,7 +609,7 @@ struct FinderDriveForm: View {
             HStack(spacing: 12) {
                 Image(systemName: "externaldrive").font(.system(size: 33)).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Astra FS in Finder").font(.title2.bold())
+                    Text("On-demand Finder drive").font(.title2.bold())
                     Text("\(model.connected ? model.title : "On My Mac") · \(model.isPast ? model.revision : model.branch) · \(writable ? scope : "Read only")")
                         .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
@@ -627,10 +634,10 @@ struct FinderDriveForm: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Label("Keep Astra FS in Favorites", systemImage: "sidebar.left").font(.headline)
-                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T) with the Astra FS folder selected.")
+                Text("Choose Pin Astra FS, then press Control–Command–T (⌃⌘T) in Finder with the Astra FS folder selected.")
                     .fixedSize(horizontal: false, vertical: true)
                 if model.mounted == nil {
-                    Text("Pinning saves a shortcut. Return to Astra FS and choose Open in Finder to mount the drive.")
+                    Text("This adds a shortcut. Return to Astra FS to open the drive.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("Open the “Astra FS” or “Files” disk inside the Favorite. Items beside the disk stay on this Mac.")
@@ -648,7 +655,7 @@ struct FinderDriveForm: View {
             HStack {
                 Button("Cancel") { model.sheet = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Pin in Finder…") { open(pin: true) }.disabled(!model.canOpenDrive)
+                Button("Pin Astra FS…") { open(pin: true) }.disabled(!model.canOpenDrive)
                 Button(model.connected ? "Open in Finder" : "Open local drive") { open(pin: false) }
                     .disabled(!model.canOpenDrive)
                     .keyboardShortcut(.defaultAction)

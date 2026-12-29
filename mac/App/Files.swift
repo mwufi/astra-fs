@@ -138,7 +138,7 @@ struct OfflineFolderForm: View {
         let presentation = model.sheetID
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label(model.offline == nil ? "Work locally" : "Folder sync", systemImage: "folder")
+                Label(model.offline == nil ? "Work locally" : "Astra Offline · Folder sync", systemImage: "folder")
                     .font(.title2.bold())
                 Spacer()
                 Button { model.sheet = nil } label: { Image(systemName: "xmark.circle.fill") }
@@ -158,9 +158,9 @@ struct OfflineFolderForm: View {
                     if copy.status.conflicts > 0 {
                         Text("Conflict copies created this session · \(copy.status.conflicts)").foregroundStyle(.orange)
                     }
-                    if copy.status.skipped > 0 {
-                        Text("Over the download limit · \(copy.status.skipped)").fontWeight(.medium)
-                        Text("Larger files may be missing or out of date here. Open the drive for the current version.")
+                    if let count = copy.status.deferredDownloads {
+                        Text(count).fontWeight(.medium)
+                        Text("Files over the limit may be missing or out of date in Astra Offline. Check the workspace before replacing them.")
                             .foregroundStyle(.secondary)
                     }
                     if copy.status.deferredConflicts > 0 {
@@ -208,12 +208,14 @@ struct OfflineFolderForm: View {
                     }.buttonStyle(.link).disabled(model.locked || copy.status.phase == .moved)
                 }
                 Divider()
+                Text("Choose Pin Astra Offline, then press Control–Command–T (⌃⌘T) in Finder to add the folder to Favorites.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button(copy.status.paused ? "Stop sync" : "Pause sync") {
                         Task { if model.sheetID == presentation { await model.pauseOffline() } }
                     }.disabled(model.locked)
                     Spacer()
-                    Button("Pin in Finder…") { model.sheet = nil; model.revealOffline(pin: true) }
+                    Button("Pin Astra Offline…") { model.sheet = nil; model.revealOffline(pin: true) }
                         .help("Press ⌃⌘T with Astra Offline selected")
                     Button("Open local folder") { model.sheet = nil; model.revealOffline() }
                         .keyboardShortcut(.defaultAction)
@@ -228,7 +230,7 @@ struct OfflineFolderForm: View {
                     Text("The folder or branch changed. Close this window and review the folder again.")
                         .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Edit in Finder, even offline. While this workspace is open, edits and deletions sync both ways in the background.")
+                    Text("Edit files in Astra Offline, even without a connection. When connected, edits and deletions sync both ways.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -244,8 +246,12 @@ struct OfflineFolderForm: View {
                         Spacer()
                         if plan.deferred > 0 { Text("\(plan.deferred) over limit") }
                     }.font(.callout.weight(.medium)).monospacedDigit()
-                    Text("The limit applies to downloads. Open larger files on the Finder drive. Dot names and protected files are excluded. This estimate may include protected files.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if limit > 0 {
+                            Text("Files above the download limit may be missing or out of date in Astra Offline.")
+                        }
+                        Text("Dot names and protected files are excluded. This estimate may include protected files.")
+                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                 Toggle("Resume sync when I reopen this workspace", isOn: $resume).disabled(model.locked)
                 HStack {
@@ -289,7 +295,10 @@ struct Summary: View {
             if copy.status.paused { return "Folder sync is paused. Open Manage sync to review your local copy." }
             if copy.status.phase == .retrying { return copy.status.reason }
             if copy.status.attention { return "Check your local edits in Manage sync before switching machines." }
-            return "Local edits sync in the background. For files above your download limit, use the Finder drive."
+            if copy.status.phase == .ready, let count = copy.status.deferredDownloads {
+                return "\(count). Check the workspace before replacing a missing or outdated local file."
+            }
+            return "Edits in Astra Offline sync in the background."
         }
         if !model.canSyncFolder {
             return "Use the Finder drive for on-demand files. Open a writable folder in All files to work locally."

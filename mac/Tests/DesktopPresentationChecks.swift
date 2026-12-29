@@ -66,10 +66,10 @@ extension Workspace {
     }
 
     // Exercise the same decoder as the status pipe, including missing fields.
-    fileprivate func receiveStatus(_ phase: String, busy: Int? = nil) throws {
+    fileprivate func receiveStatus(_ phase: String, busy: Int? = nil, skipped: Int = 0) throws {
         guard var copy = offline else { throw AstraError("Expected a working folder.") }
         var message: [String: Any] = ["phase": phase, "key": pin, "commit": pin,
-                                     "conflicts": 0, "skipped": 0, "deferredConflicts": 0]
+                                     "conflicts": 0, "skipped": skipped, "deferredConflicts": 0]
         if let busy { message["busyCount"] = busy }
         let data = try JSONSerialization.data(withJSONObject: message)
         copy.status = try OfflineStatus.parse(data, key: copy.status.key)
@@ -237,7 +237,20 @@ struct DesktopPresentationChecks {
         precondition(model.offline?.status == waiting)
         try model.receiveStatus("retrying")
         precondition(model.offline?.status.busyCount == nil && model.offline?.status.title != waiting.title)
+        try model.receiveStatus("ready")
+        let complete = model.offline!.status
+        precondition(complete.icon == "checkmark.circle" && complete.deferredDownloads == nil)
+        try model.receiveStatus("ready", skipped: 1)
+        let limited = model.offline!.status
+        precondition(limited.deferredDownloads == "1 download deferred" && limited.sidebarTitle == "1 over limit")
+        precondition(!limited.attention && limited.icon == "info.circle")
+        try menu("sync-menu-deferred")
+        try model.receiveStatus("retrying", busy: 1, skipped: 2)
+        precondition(model.offline?.status.sidebarTitle == waiting.title)
+        precondition(model.offline?.status.deferredDownloads == "2 downloads deferred")
         model.simulateSync(.ready)
+        precondition(model.offline?.status.sidebarTitle == "Unsent edits")
+        precondition(model.offline?.status.icon == "exclamationmark.triangle")
         try menu("sync-menu-active")
         SavedWorkingFolder(key: pin, branch: model.branch, subtree: "", fileLimit: 32 << 20).save(identity)
         precondition(SavedWorkingFolder.read(identity)?.key == pin && !model.resumePending)
@@ -443,6 +456,13 @@ struct DesktopPresentationChecks {
         model.simulateDrive(pending: 0)
         precondition(model.canCopyFolder && model.mountedItem(folder)?.lastPathComponent == folderName)
         try desktop("mounted")
+        // A fully synced drive can coexist with a size-limited working folder.
+        model.simulateSync(.starting, skipped: 0)
+        try model.receiveStatus("ready", skipped: 2)
+        precondition(model.driveSummary == "Synced" && model.offline?.status.sidebarTitle == "2 over limit")
+        try desktop("sync-and-drive")
+        try render(OfflineFolderForm(model: model), "sync-deferred")
+        model.simulateSync(nil)
         try await AccountSignInChecks.connectedDrive(model)
         try await checkWorkingFolder(profile)
         try checkMeters()

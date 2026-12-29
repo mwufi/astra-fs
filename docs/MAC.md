@@ -63,13 +63,15 @@ The last command makes a link for 1:12.96. Choose a time within the movie. It se
 
 Open a writable project in **All files** and choose **Work locally…**. Review the estimated size and the per-file download limit. **Sync and open in Finder** opens an ordinary local folder. Mac applications read and save there directly. The default defers incoming files over 32 MiB. Open the on-demand drive for larger originals, or raise the limit to keep them on this Mac.
 
+To pin your local copy, click **…** beside **Local folder** and choose **Pin Astra Offline…**. In Finder, press **Control–Command–T** with **Astra Offline** selected. If a file is missing, click **…** again to check for deferred downloads. Choose **View workspace folder** to see the branch contents.
+
 Closing the window leaves background sync running in the menu bar. **Deleting a synced file propagates to other machines.** Pause sync before tidying up local copies. Quitting the app keeps the folder on disk. Enable **Resume sync when I reopen this workspace** to pick up edits on reconnect. [Learn about pinning the folder, reviewing deletions and resolving conflicts](FINDER.md#keep-an-offline-working-copy).
 
 ## Open the drive
 
 Choose **Finder drive… → Open in Finder**. The [Astra FS volume](FINDER.md) shows the original filenames and file types. On a writable branch, saves, renames and deletions reach the gateway automatically. Other clients see the committed changes as they refresh. Open **Version History** to browse an immutable version. Close files before switching branches.
 
-Choose **Pin in Finder…** and press **Control–Command–T** with Astra FS selected. Open **Favorites → Astra FS**, then double-click the disk inside. Finder may call the disk **Astra FS** or **Files**. Save inside that disk while connected. Items beside it stay local and can block reconnection. **Open in Finder** takes you straight to the disk.
+Choose **Finder drive… → Pin Astra FS…** and press **Control–Command–T** in Finder with **Astra FS** selected. Open **Favorites → Astra FS**, then double-click the disk inside. Finder may call the disk **Astra FS** or **Files**. Save inside that disk while connected. Items beside it stay local and can block reconnection. **Open in Finder** takes you straight to the disk.
 
 Enable automatic mounting to reconnect when you open your local workspace or saved R2 profile. After a restart, launch Astra FS and open that same workspace. Wait for **Synced** before editing through the Favorite. To troubleshoot a stuck connection, choose **Open without mounting the drive** and follow the [recovery instructions](FINDER.md#scope-and-recovery).
 
