@@ -120,11 +120,11 @@ def trial(first, mode, delay_ms):
         pin = lab.api.head("shots")
         if mode == "changing":
             assert result is None and blocks == [BLOCK] * 4 and len(plans) == 4
-            assert commits == (["project"] if first == "project" else [])
+            assert commits == ["project"]
             assert "work/" + render.name not in lab.paths()
         else:
             assert result["commit"] == pin and result["uploaded"] == 2 and len(plans) == 1
-            assert commits == [first, "project" if first == "render" else "render"]
+            assert commits == ["project", "render"]
             assert blocks == [BLOCK] * 4 + [SIZE % BLOCK]
             tail = io.BytesIO()
             lab.api.read(pin, "work/" + render.name, tail, SIZE, SIZE - 4, 4)

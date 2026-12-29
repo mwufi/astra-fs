@@ -649,14 +649,17 @@ class Folder:
             if st is not None:
                 require(identity(st) == job["identity"], "sync staging folder changed")
                 with directory(fd, [stage]) as tmp:
+                    require(
+                        set(os.listdir(tmp)) <= {"old", "new", "probe"},
+                        "unexpected sync staging entry, manual recovery required",
+                    )
                     old, new, target = info(tmp, "old"), info(tmp, "new"), info(fd, name)
                     if new is not None:
                         # Exclusive publication consumes "new". A file found
                         # under that name later may belong to someone else.
-                        incoming = job.get("incoming")
+                        expected = job.get("staged") or job.get("incoming", {}).get("stamp", [])[:2]
                         require(
-                            stat.S_ISREG(new.st_mode) and job.get("receiving", True)
-                            and (not incoming or identity(new) == incoming["stamp"][:2]),
+                            stat.S_ISREG(new.st_mode) and identity(new) == expected,
                             "unexpected staged file, manual recovery required",
                         )
                     guarded = self.guard_open_files or job.get("guard_open_files")
@@ -747,10 +750,55 @@ class Folder:
         with self.ledger.db:
             self.ledger.put("local", None)
 
+    @contextlib.contextmanager
+    def staging(self, fd, job, receive):
+        """Journal the exact empty inode before handing it to any writer."""
+        stage = job["stage"] = ".astra-sync-" + secrets.token_hex(16)
+        os.mkdir(stage, 0o700, dir_fd=fd)
+        created = info(fd, stage)
+        require(created and stat.S_ISDIR(created.st_mode), "sync staging folder changed")
+        job["identity"] = identity(created)
+        recorded = False
+        attempted = False
+        try:
+            os.fsync(fd)
+            with directory(fd, [stage]) as tmp:
+                require(same(created, os.fstat(tmp)), "sync staging folder changed")
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                handle = (os.fdopen(os.open("new", flags, 0o600, dir_fd=tmp), "wb")
+                          if receive else contextlib.nullcontext())
+                with handle as stream:
+                    if receive:
+                        job["staged"] = identity(os.fstat(stream.fileno()))
+                    attempted = True
+                    with self.ledger.db:
+                        self.ledger.put("local", job)
+                    recorded = True
+                    yield tmp, stream
+        finally:
+            if recorded:
+                self.recover()
+            elif attempted:
+                # A failed SQLite commit can have an uncertain outcome.
+                # Keep the stage if its receipt cannot be read.
+                if self.ledger.get("local") == job:
+                    self.recover()
+            else:
+                # Setup failed before any download or displacement. Remove
+                # only the empty inode we opened and our own empty directory.
+                with contextlib.suppress(OSError):
+                    if same(created, info(fd, stage)):
+                        if "staged" in job:
+                            with directory(fd, [stage]) as tmp:
+                                new = info(tmp, "new")
+                                if new and not new.st_size and identity(new) == job["staged"]:
+                                    os.unlink("new", dir_fd=tmp)
+                        os.rmdir(stage, dir_fd=fd)
+                        os.fsync(fd)
+
     def install(self, path, local, remote=None, download=None, copy=None, *, reused=None):
         """Publish without overwriting a racing writer. Capture only the scanned inode."""
         name = path.rpartition("/")[2]
-        stage = ".astra-sync-" + secrets.token_hex(16)
         with self.parent(path) as fd:
             def retain(target):
                 try:
@@ -761,103 +809,93 @@ class Folder:
                 except FileNotFoundError:
                     raise astra.Conflict("file moved before replacement") from None
 
-            os.mkdir(stage, 0o700, dir_fd=fd)
-            created = info(fd, stage)
-            require(created and stat.S_ISDIR(created.st_mode), "sync staging folder changed")
             job = {
-                "path": path, "stage": stage, "identity": identity(created), "receiving": bool(remote),
-                "previous": local and local["stamp"], "copy": copy and copy.rpartition("/")[2],
+                "path": path, "previous": local and local["stamp"],
+                "copy": copy and copy.rpartition("/")[2],
             }
             if self.guard_open_files and local:
                 job["guard_open_files"] = True
-            try:
-                os.fsync(fd)
-                with self.ledger.db:
-                    self.ledger.put("local", job)
-            except BaseException:
-                # Nothing has moved. Remove only our own empty directory and
-                # preserve the original fsync or journal error for the caller.
-                with contextlib.suppress(OSError):
-                    if same(created, info(fd, stage)):
-                        os.rmdir(stage, dir_fd=fd)
-                        os.fsync(fd)
-                raise
-            try:
-                with directory(fd, [stage]) as tmp:
-                    row = None
-                    if remote:
-                        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                        with os.fdopen(os.open("new", flags, 0o600, dir_fd=tmp), "wb") as stream:
-                            if local and self.guard_open_files:
-                                current = self.probe_idle(
-                                    tmp, info(fd, name), local["stamp"], parent=fd, name=name
-                                )
-                                # A link changes ctime. Use this stamp only to
-                                # detect further edits during this transfer.
-                                local = dict(local, stamp=stamp(current))
-                            if local and not reused:
-                                retain(stream.fileno())
-                            sink = Digest(stream)
-                            metadata = download(sink)
-                            if reused and metadata:
-                                job["move_meta"] = metadata
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                            require(stream.tell() == remote["size"], "incorrect download size")
-                            digest = sink.sha.hexdigest()
-                            incoming = identity(os.fstat(stream.fileno()))
-                        # Linking/unlinking changes ctime and can mask a same-size
-                        # edit with restored mtime. Preserve inode move detection,
-                        # but let the next scan establish a trusted byte hash.
-                        row = {"id": remote["id"], "sha": digest, "stamp": incoming}
-                    elif local and sys.platform == "darwin":
-                        retain(None)
-                    self.unchanged(path, local)
-                    if local and row and not reused and local["sha"] == row["sha"]:
-                        with self.ledger.db:
-                            mark = local["stamp"][:2] if self.guard_open_files else local["stamp"]
-                            self.ledger.put("F" + path, dict(row, stamp=mark))
-                        return False
-                    if remote:
-                        job["incoming"] = row
-                        if self.guard_open_files:
-                            job["exclusive"] = True
-                        if reused:
-                            job["reused"] = reused
+            with self.staging(fd, job, remote) as (tmp, stream):
+                row = None
+                if remote:
+                    if local and self.guard_open_files:
+                        current = self.probe_idle(
+                            tmp, info(fd, name), local["stamp"], parent=fd, name=name
+                        )
+                        # A link changes ctime. Use this stamp only to
+                        # detect further edits during this transfer.
+                        local = dict(local, stamp=stamp(current))
+                    if local and not reused:
+                        retain(stream.fileno())
+                    sink = Digest(stream)
+                    metadata = download(sink)
+                    if reused and metadata:
+                        job["move_meta"] = metadata
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    require(stream.tell() == remote["size"], "incorrect download size")
+                    digest = sink.sha.hexdigest()
+                    ready = os.fstat(stream.fileno())
+                    require(
+                        same(ready, info(tmp, "new")) and ready.st_nlink == 1
+                        and ready.st_size == remote["size"],
+                        "staged file changed during download",
+                    )
+                    # Linking/unlinking changes ctime and can mask a same-size
+                    # edit with restored mtime. Preserve inode move detection,
+                    # but let the next scan establish a trusted byte hash.
+                    row = {"id": remote["id"], "sha": digest, "stamp": job["staged"]}
+                elif local and sys.platform == "darwin":
+                    retain(None)
+                self.unchanged(path, local)
+                if local and row and not reused and local["sha"] == row["sha"]:
+                    with self.ledger.db:
+                        mark = local["stamp"][:2] if self.guard_open_files else local["stamp"]
+                        self.ledger.put("F" + path, dict(row, stamp=mark))
+                    return False
+                if remote:
+                    job["incoming"] = row
+                    if self.guard_open_files:
+                        job["exclusive"] = True
+                    if reused:
+                        job["reused"] = reused
+                    with self.ledger.db:
+                        self.ledger.put("local", job)
+                if local:
+                    os.rename(name, "old", src_dir_fd=fd, dst_dir_fd=tmp)
+                    os.fsync(tmp)
+                    captured = info(tmp, "old")
+                    if job.get("guard_open_files"):
+                        captured = self.probe_idle(tmp, captured, job["previous"])
+                    # A rename changes ctime. Matching size and mtime alone
+                    # cannot prove the displaced bytes are still the baseline.
+                    if stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1:
+                        raise astra.Conflict("local file changed during replacement")
+                    if (not copy or self.guard_open_files) and not self.replicated(
+                        path, tmp, captured, job, conflict=local if copy else None
+                    ):
+                        raise astra.Conflict("local file changed during replacement")
+                    if not copy:
+                        job["verified"] = stamp(captured)
+                    if copy:
+                        os.link("old", job["copy"], src_dir_fd=tmp, dst_dir_fd=fd)
+                if remote:
+                    current = info(tmp, "new")
+                    require(current and stamp(current) == stamp(ready), "staged file changed before publication")
+                if job.get("exclusive"):
+                    # After publication the staging folder no longer has
+                    # "new" for comparison. Keep proof of the checked old
+                    # inode before consuming it. A first install has no old.
+                    if job.get("verified"):
                         with self.ledger.db:
                             self.ledger.put("local", job)
-                    if local:
-                        os.rename(name, "old", src_dir_fd=fd, dst_dir_fd=tmp)
-                        os.fsync(tmp)
-                        captured = info(tmp, "old")
-                        if job.get("guard_open_files"):
-                            captured = self.probe_idle(tmp, captured, job["previous"])
-                        # A rename changes ctime. Matching size and mtime alone
-                        # cannot prove the displaced bytes are still the baseline.
-                        if stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1:
-                            raise astra.Conflict("local file changed during replacement")
-                        if (not copy or self.guard_open_files) and not self.replicated(
-                            path, tmp, captured, job, conflict=local if copy else None
-                        ):
-                            raise astra.Conflict("local file changed during replacement")
-                        if not copy:
-                            job["verified"] = stamp(captured)
-                        if copy:
-                            os.link("old", job["copy"], src_dir_fd=tmp, dst_dir_fd=fd)
-                    if job.get("exclusive"):
-                        # After publication the staging folder no longer has
-                        # "new" for comparison. Keep proof of the checked old
-                        # inode before consuming it. A first install has no old.
-                        if job.get("verified"):
-                            with self.ledger.db:
-                                self.ledger.put("local", job)
-                        rename_exclusive(tmp, "new", fd, name)
-                    elif remote:
-                        os.link("new", name, src_dir_fd=tmp, dst_dir_fd=fd)
-                    os.fsync(fd)
-                    self.commit_install(job, row)
-            finally:
-                self.recover()
+                    rename_exclusive(tmp, "new", fd, name)
+                elif remote:
+                    os.link("new", name, src_dir_fd=tmp, dst_dir_fd=fd)
+                os.fsync(fd)
+                if remote and not same(ready, info(fd, name)):
+                    raise astra.Conflict("local replacement changed during publication")
+                self.commit_install(job, row)
         return bool(copy)
 
 
@@ -1146,7 +1184,9 @@ class Sync:
     def publish(self, paths, local):
         if not paths:
             return
-        for path in sorted(paths):
+        # A long render can occupy several upload blocks while an unrelated
+        # project edit waits. Publish files that fit in one block first.
+        for path in sorted(paths, key=lambda p: (local[p]["stamp"][2] > astra.BLOCK, p)):
             row = local[path]
             payload = self.payload(path, self.pin, row)
             self.check_upload(path, row)

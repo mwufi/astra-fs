@@ -50,6 +50,21 @@ def crash(root, point):
     raise AssertionError("exclusive rename was not reached")
 
 
+def crash_download(root, guard):
+    with workspace(root, guard=guard) as folder:
+        local, _ = folder.scan(folder.ledger.rows("F"), None)
+
+        def swap(out):
+            out.write(PEER)
+            [stage] = folder.work.glob(".astra-sync-*")
+            (stage / "new").rename(root / "ours")
+            (stage / "new").write_bytes(MINE)
+            os._exit(68)
+
+        folder.install(NAME, local[NAME], entry(PEER), swap)
+    raise AssertionError("download did not crash")
+
+
 class Paused(Exception):
     pass
 
@@ -228,6 +243,68 @@ class ExclusiveInstall(unittest.TestCase):
             self.clean(folder, PEER)
             self.assert_baseline(folder, PEER)
 
+    def test_crash_during_download_keeps_replaced_staging_file(self):
+        for guard in (False, True):
+            with self.subTest(guard=guard):
+                self.seed(True)
+                result = subprocess.run(
+                    [sys.executable, "-IB", __file__, "--crash-download", self.root, str(int(guard))],
+                    capture_output=True, timeout=15,
+                )
+                self.assertEqual(result.returncode, 68, result.stderr)
+                [stage] = self.target.parent.glob(".astra-sync-*")
+                with workspace(self.root, guard=guard) as folder:
+                    with self.assertRaisesRegex(astra.Error, "unexpected staged file"):
+                        folder.recover()
+                    self.assertEqual(self.target.read_bytes(), OLD)
+                    self.assertEqual((stage / "new").read_bytes(), MINE)
+                    self.assertIsNotNone(folder.ledger.get("local"))
+                    (stage / "new").rename(self.root / "foreign")
+                    folder.recover()
+                    self.clean(folder, OLD)
+
+    def test_swap_during_download_never_publishes_wrong_bytes(self):
+        for guard in (False, True):
+            with self.subTest(guard=guard):
+                self.seed(True)
+                with workspace(self.root, guard=guard) as folder:
+                    local, _ = folder.scan(folder.ledger.rows("F"), None)
+
+                    def swap(out):
+                        out.write(PEER)
+                        [stage] = self.target.parent.glob(".astra-sync-*")
+                        (stage / "new").rename(self.root / "ours")
+                        (stage / "new").write_bytes(MINE)
+
+                    with self.assertRaisesRegex(astra.Error, "unexpected staged file"):
+                        folder.install(NAME, local[NAME], entry(PEER), swap)
+                    self.assertEqual(self.target.read_bytes(), OLD)
+                    self.assertIsNotNone(folder.ledger.get("local"))
+                    [stage] = self.target.parent.glob(".astra-sync-*")
+                    self.assertEqual((stage / "new").read_bytes(), MINE)
+
+    def test_swap_at_exclusive_publication_keeps_journal(self):
+        self.seed(True)
+        rename = sync.rename_exclusive
+
+        def swap(src_fd, source, dst_fd, target):
+            os.rename(source, "stolen", src_dir_fd=src_fd, dst_dir_fd=src_fd)
+            with os.fdopen(os.open(
+                source, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=src_fd
+            ), "wb") as out:
+                out.write(MINE)
+            return rename(src_fd, source, dst_fd, target)
+
+        with workspace(self.root) as folder:
+            with patch.object(sync, "rename_exclusive", swap), self.assertRaisesRegex(
+                astra.Error, "unexpected sync staging entry"
+            ):
+                install(folder)
+            [stage] = self.target.parent.glob(".astra-sync-*")
+            self.assertEqual(self.target.read_bytes(), MINE)
+            self.assertEqual((stage / "stolen").read_bytes(), PEER)
+            self.assertIsNotNone(folder.ledger.get("local"))
+
     def test_late_save_and_new_peer_version_are_a_conflict(self):
         for existing in (False, True):
             for atomic in (False, True):
@@ -311,4 +388,6 @@ class ExclusiveInstall(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--crash":
         crash(Path(sys.argv[2]), sys.argv[3])
+    if len(sys.argv) == 4 and sys.argv[1] == "--crash-download":
+        crash_download(Path(sys.argv[2]), bool(int(sys.argv[3])))
     unittest.main()
