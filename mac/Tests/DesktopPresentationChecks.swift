@@ -110,6 +110,77 @@ struct DesktopPresentationChecks {
         print(name, frame.size)
     }
 
+    static func checkMeters() throws {
+        var traffic = VideoTraffic()
+        for _ in 0..<2 {
+            traffic.request(0..<131072)
+            traffic.receive(131072)
+            traffic.verify(0..<131072)
+        }
+        let reading = VideoHistory().reading(URL(fileURLWithPath: "/Example/footage.mp4"), traffic)
+        precondition(reading.repeated == reading.selected.unique && reading.received == 262144)
+        try render(VStack(spacing: 20) {
+            VideoMeter(usage: reading, size: 2150293341, local: false, r2: true, quality: nil)
+            R2TransferMeter(counters: sampleTraffic)
+        }.padding(22).frame(width: 450), "meters")
+
+        let original = URL(fileURLWithPath: "/Example/footage.mp4")
+        let preview = URL(fileURLWithPath: "/Example/proxy.mp4")
+        let span: Int64 = 1 << 20, size: Int64 = (8 << 30) + 1
+        var history = VideoHistory()
+        traffic = VideoTraffic()
+        func fetch(_ range: Range<Int64>) {
+            traffic.request(range)
+            traffic.receive(range.count)
+            traffic.verify(range)
+        }
+        func meter() -> VideoMeter {
+            VideoMeter(usage: history.reading(original, traffic), size: size,
+                       local: false, r2: true, quality: "Original")
+        }
+
+        // Seek near EOF, then overlap half the first range. No media allocation.
+        precondition(meter().percent == "0%")
+        let end = size - 1
+        fetch((end - span)..<end)
+        fetch((end - span / 2)..<size)
+        let seek = meter()
+        precondition(seek.usage.selected.unique == span + 1 && seek.usage.repeated == span / 2)
+        precondition(!seek.exceedsFileSize && !seek.transfers.contains("across qualities"))
+        precondition(seek.percent == (0.0001).formatted(.percent.precision(.fractionLength(2))))
+
+        // Cover all but one byte. Both sizes round to the same GB label, and
+        // cumulative delivery already exceeds file size before full coverage.
+        var offset: Int64 = 1
+        while offset < end - span {
+            let next = min(offset + span, end - span)
+            fetch(offset..<next)
+            offset = next
+        }
+        let almost = meter()
+        precondition(almost.exceedsFileSize && almost.percent == ">99.99%")
+        precondition(almost.coverage == "\(fileBytes(1)) left to verify")
+        fetch(0..<1)
+        precondition(meter().percent == "100%" && meter().usage.repeated == span / 2)
+        history.finish(original, traffic)
+        traffic = VideoTraffic()
+        fetch(0..<span)
+        traffic.request(span..<(2 * span))
+        traffic.receive(4096)
+        let switched = VideoMeter(usage: history.reading(preview, traffic), size: 2 * span,
+                                  local: false, r2: true, quality: "Preview")
+        precondition(switched.exceedsFileSize && switched.percent == (0.5).formatted(.percent))
+        precondition(switched.usage.selected.unique == span)
+        precondition(switched.usage.otherUnique == size && switched.usage.repeated == span / 2)
+        precondition(switched.usage.received == size + span + span / 2 + 4096)
+        precondition(switched.usage.unverified == 4096 && switched.transfers.contains("across qualities"))
+        try render(VStack(spacing: 20) {
+            seek
+            almost
+            switched
+        }.padding(22).frame(width: 405), "meter-seeks")
+    }
+
     static func main() async throws {
         precondition(Bundle.main.bundleIdentifier == "dev.astrafs.synthetic.presentation")
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -162,17 +233,6 @@ struct DesktopPresentationChecks {
         precondition(model.canCopyFolder && model.mountedItem(folder)?.lastPathComponent == folderName)
         try desktop("mounted")
         try await AccountSignInChecks.connectedDrive(model)
-        var traffic = VideoTraffic()
-        for _ in 0..<2 {
-            traffic.request(0..<131072)
-            traffic.receive(131072)
-            traffic.verify(0..<131072)
-        }
-        let reading = VideoHistory().reading(URL(fileURLWithPath: "/Example/footage.mp4"), traffic)
-        precondition(reading.repeated == reading.selected.unique && reading.received == 262144)
-        try render(VStack(spacing: 20) {
-            VideoMeter(usage: reading, size: 2150293341, local: false, r2: true, quality: nil)
-            R2TransferMeter(counters: sampleTraffic)
-        }.padding(22).frame(width: 450), "meters")
+        try checkMeters()
     }
 }

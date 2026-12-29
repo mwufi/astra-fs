@@ -142,13 +142,13 @@ struct R2TransferMeter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("Received from R2").fontWeight(.medium)
+                Text("Workspace reads from R2").fontWeight(.medium)
                 Spacer()
                 Text(fileBytes(counters.received_bytes)).font(.headline.monospacedDigit())
             }
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 5) {
                 GridRow {
-                    Label("File data", systemImage: "doc")
+                    Label("Data packs", systemImage: "doc")
                     Text(fileBytes(counters.pack_bytes)).monospacedDigit()
                 }
                 GridRow {
@@ -156,9 +156,9 @@ struct R2TransferMeter: View {
                     Text(fileBytes(counters.metadata_bytes)).monospacedDigit()
                 }
             }.font(.callout)
-            Text("Read requests \(counters.get_requests)  ·  Ranges \(counters.range_requests)  ·  Cache hits \(counters.cache_hits)")
+            Text("\(counters.get_requests) successful reads  ·  \(counters.range_requests) ranged  ·  \(counters.cache_hits) cache hits")
                 .font(.callout.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
-            Text("Includes repeat reads by this helper since connection. Separate folder jobs and network headers are excluded.")
+            Text("Includes repeat reads for all clients of this helper since connection. Player and R2 totals can overlap. Excludes uploads, separate folder jobs and network overhead.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
