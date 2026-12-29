@@ -56,6 +56,13 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
 
     var paused: Bool { [.changed, .moved, .blocked, .space, .review].contains(phase) }
 
+    var attention: Bool { paused || deferredConflicts > 0 || conflicts > 0 }
+
+    var icon: String {
+        if attention { return "exclamationmark.triangle" }
+        return phase == .ready ? "checkmark.circle" : "arrow.triangle.2.circlepath"
+    }
+
     var directory: URL {
         let home = NSHomeDirectory()
         let path = ["/tmp/", "/var/"].contains(where: { home.hasPrefix($0) }) ? "/private" + home : home
@@ -80,7 +87,8 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
 
     var reason: String {
         switch phase {
-        case .review: return "While sync was paused, changes would remove \(deletesHere ?? 0) items on this Mac and \(deletesThere ?? 0) in the workspace. Check both folders before resuming."
+        case .review:
+            return "Resuming would remove items on this Mac (\(deletesHere ?? 0)) or in the workspace (\(deletesThere ?? 0)). Check both folders before starting sync again."
         case .changed: return "The branch changed before sync started. Refresh and review the folder again."
         case .moved: return "The remote folder moved or was removed. Your local files are still on this Mac."
         case .space: return "Free up space on this Mac or choose a smaller folder."

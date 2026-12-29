@@ -5,12 +5,13 @@ import AppKit
 struct AstraDesktopApp: App {
     @StateObject private var model = Workspace()
     @NSApplicationDelegateAdaptor(AstraDelegate.self) private var delegate
+    @State private var showSyncMenu = true
 
     var body: some Scene {
         Window("Astra FS", id: "workspace") {
             Desktop(model: model)
                 .onOpenURL { url in model.openDocument(url) }
-                .onAppear { delegate.workspace = model }
+                .background(WorkspaceOpener(delegate: delegate, model: model))
                 .task { await model.openRequestedDrive() }
         }
         .windowResizability(.contentMinSize)
@@ -36,7 +37,11 @@ struct AstraDesktopApp: App {
                 Button("Version History") { Task { await model.history() } }
                     .keyboardShortcut("h", modifiers: [.command, .shift]).disabled(!model.connected || model.locked)
                 if Companion.workspace != nil {
-                    Button(model.offline == nil ? "Sync Folder to Mac…" : "Manage Offline Folder…") {
+                    if model.offline != nil {
+                        Button("Open Local Folder") { model.revealOffline() }
+                            .keyboardShortcut("l", modifiers: [.command, .shift])
+                    }
+                    Button(model.offline == nil ? "Work Locally…" : "Manage Folder Sync…") {
                         model.sheet = .offline
                     }.disabled(!model.connected || model.locked || model.sheet != nil)
                 }
@@ -51,20 +56,84 @@ struct AstraDesktopApp: App {
                 }
             }
         }
+
+        MenuBarExtra("Astra FS", systemImage: model.offline?.status.icon ?? "folder",
+                     isInserted: Binding(get: { showSyncMenu && model.offline != nil },
+                                         set: { if model.offline != nil { showSyncMenu = $0 } })) {
+            WorkingFolderMenu(model: model)
+        }
     }
 }
 
+private struct WorkspaceOpener: View {
+    let delegate: AstraDelegate
+    @ObservedObject var model: Workspace
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Color.clear.onAppear {
+            delegate.workspace = model
+            let open = openWindow
+            delegate.showWorkspace = {
+                NSApp.activate(ignoringOtherApps: true)
+                open(id: "workspace")
+            }
+        }
+    }
+}
+
+private struct WorkingFolderMenu: View {
+    @ObservedObject var model: Workspace
+    @Environment(\.openWindow) private var openWindow
+
+    private func showApp() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: "workspace")
+    }
+
+    var body: some View {
+        if let copy = model.offline {
+            Text("Astra FS · " + copy.status.title)
+            Text(copy.selection.location)
+            Divider()
+            Button("Open Local Folder") { model.revealOffline() }
+            Button("Manage Folder Sync…") {
+                showApp()
+                model.sheet = .offline
+            }.disabled(model.locked || model.sheet != nil)
+            if !copy.status.paused {
+                Button("Pause Sync") {
+                    showApp()
+                    Task { await model.pauseOffline() }
+                }.disabled(model.locked)
+            }
+            Divider()
+        }
+        Button("Show Astra FS") { showApp() }
+        Button("Quit Astra FS") { NSApp.terminate(nil) }
+    }
+}
+
+@MainActor
 final class AstraDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
+    var showWorkspace: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, let showWorkspace else { return true }
+        showWorkspace()
+        return false
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let workspace else { return .terminateNow }
         if workspace.locked {
+            showWorkspace?()
             workspace.notify("Finish the current operation before quitting Astra FS.")
             return .terminateCancel
         }
         Task {
             let ready = await workspace.disconnect()
+            if !ready { showWorkspace?() }
             sender.reply(toApplicationShouldTerminate: ready)
         }
         return .terminateLater
@@ -74,7 +143,9 @@ final class AstraDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        workspace?.offline == nil
+    }
 }
 
 struct Desktop: View {
@@ -444,13 +515,28 @@ struct Sidebar: View {
             .disabled(model.locked).padding(.horizontal, 14)
             Spacer()
             if Companion.workspace != nil {
-                Button { model.sheet = .offline } label: {
-                    Label(model.offline?.status.title ?? "Offline folder…",
-                          systemImage: model.offline?.status.paused == true ? "exclamationmark.triangle" : "arrow.down.circle")
-                        .lineLimit(1)
-                        .foregroundStyle(model.offline == nil ? Color.primary : Color.accentColor)
-                }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16).padding(.vertical, 10)
-                    .help("Sync an ordinary working copy of this folder to your Mac")
+                HStack(spacing: 8) {
+                    if let copy = model.offline {
+                        Button { model.revealOffline() } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: copy.status.icon).foregroundStyle(
+                                    copy.status.attention ? Color.orange : Color.accentColor
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Local folder").fontWeight(.medium)
+                                    Text(copy.status.title).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.lineLimit(1)
+                        }.help("Open your working folder in Finder")
+                        Spacer(minLength: 2)
+                        Button { model.sheet = .offline } label: { Image(systemName: "ellipsis.circle") }
+                            .disabled(model.locked).help("Manage folder sync").accessibilityLabel("Manage folder sync")
+                    } else {
+                        Button { model.sheet = .offline } label: {
+                            Label("Work locally…", systemImage: "folder.badge.arrow.down")
+                        }.disabled(model.locked).help("Sync an ordinary working copy of this folder to your Mac")
+                    }
+                }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
             }
             if Companion.finder != nil {
                 Button { model.sheet = .drive } label: {

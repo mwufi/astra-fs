@@ -46,6 +46,15 @@ extension Workspace {
                             received: 0, favorite: "clear")
     }
 
+    fileprivate func simulateSync(_ phase: OfflineStatus.Phase?) {
+        guard let phase else { offline = nil; return }
+        let copy = OfflineSelection(branch: branch, subtree: folder, commit: pin, fileLimit: 32 << 20)
+        let status = OfflineStatus(key: pin, commit: pin, phase: phase, skipped: 2, conflicts: 0,
+                                   deferredConflicts: phase == .ready ? 1 : 0,
+                                   deletesHere: phase == .review ? 2 : nil, deletesThere: phase == .review ? 1 : nil)
+        offline = OfflineCopy(selection: copy, status: status, resume: !status.paused)
+    }
+
     fileprivate func advanceBranch() {
         tree = FileTree(commit: String(repeating: "c", count: 64), entries: entries)
         navigate()
@@ -228,6 +237,24 @@ struct DesktopPresentationChecks {
         precondition(model.connected && model.canOpenDrive && model.canCopyFolder && model.restorePath == nil)
         try desktop("workspace")
         try render(FinderDriveForm(model: model), "drive")
+        let delegate = AstraDelegate()
+        delegate.workspace = model
+        var reopened = 0
+        delegate.showWorkspace = { reopened += 1 }
+        precondition(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        try render(OfflineFolderForm(model: model), "work-locally")
+        model.simulateSync(.ready)
+        precondition(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        precondition(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        precondition(reopened == 1 && model.offline?.status.attention == true)
+        precondition(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true))
+        precondition(reopened == 1)
+        try desktop("working-folder")
+        try render(OfflineFolderForm(model: model), "sync-limits")
+        model.simulateSync(.review)
+        try render(OfflineFolderForm(model: model), "sync-review")
+        model.simulateSync(nil)
+        precondition(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
         try render(FolderTransferForm(model: model, restoring: false), "copy")
         try render(FolderCopyDetails(), "copy-details")
         for (phase, action) in [("plan", "Copy and Verify"), ("blocked", "Review Again"),

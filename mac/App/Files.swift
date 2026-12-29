@@ -78,6 +78,12 @@ struct Files: View {
                             .buttonStyle(.plain).help(file.path)
                             .contextMenu {
                                 Button(file.isFolder ? "Open Folder" : "Preview") { model.open(file) }
+                                if file.isFolder && model.offline == nil && Companion.workspace != nil {
+                                    Button("Work Locally…") {
+                                        model.navigate(file.path)
+                                        model.sheet = .offline
+                                    }.disabled(!model.canSync(file.path))
+                                }
                                 Button("Copy Path") { clipboard(file.path) }
                                 if model.mountedItem(file) != nil {
                                     Button("Show in Finder") { model.revealMounted(file) }
@@ -103,66 +109,114 @@ struct Files: View {
 struct OfflineFolderForm: View {
     @ObservedObject var model: Workspace
     @State private var limit: Int64 = 32 << 20
+    @State private var resume = true
+
+    private func settings(_ copy: OfflineCopy) {
+        limit = copy.selection.fileLimit
+        resume = copy.resume
+        Task {
+            if await model.pauseOffline() {
+                model.navigate(copy.selection.subtree)
+                await model.changeBranch()
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Offline folder", systemImage: "folder.badge.arrow.down").font(.title2.bold())
+            HStack {
+                Label(model.offline == nil ? "Work locally" : "Folder sync", systemImage: "folder")
+                    .font(.title2.bold())
+                Spacer()
+                Button { model.sheet = nil } label: { Image(systemName: "xmark.circle.fill") }
+                    .font(.title2).foregroundStyle(.secondary).buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction).accessibilityLabel("Close")
+            }
             if let copy = model.offline {
                 Text(copy.selection.location).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Label(copy.status.title, systemImage: copy.status.paused ? "exclamationmark.triangle" : "internaldrive")
-                    .font(.headline)
-                Text(copy.status.reason).fixedSize(horizontal: false, vertical: true)
-                if copy.status.conflicts > 0 {
-                    Text("Conflict copies created this session · \(copy.status.conflicts)").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(copy.status.title, systemImage: copy.status.icon)
+                        .font(.headline).foregroundStyle(copy.status.attention ? Color.orange : Color.primary)
+                    Text(copy.status.reason)
+                    if copy.status.conflicts > 0 {
+                        Text("Conflict copies created this session · \(copy.status.conflicts)").foregroundStyle(.orange)
+                    }
+                    if copy.status.skipped > 0 {
+                        Text("Over the download limit · \(copy.status.skipped)").fontWeight(.medium)
+                        Text("Larger files may be missing or out of date here. Open the drive for the current version.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if copy.status.deferredConflicts > 0 {
+                        Text("Unsent local edits · \(copy.status.deferredConflicts)").foregroundStyle(.orange)
+                        Text("Raise the download limit to keep both versions.").foregroundStyle(.secondary)
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                if !copy.status.paused {
+                    Text(copy.resume
+                         ? "Sync continues when the window closes and resumes when you reopen this workspace. Pausing keeps your files on this Mac."
+                         : "Sync continues when the window closes. Pausing or quitting keeps your files on this Mac.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if copy.status.skipped > 0 {
-                    Text("Above the download limit · \(copy.status.skipped)").foregroundStyle(.secondary)
-                }
-                Text("Pausing leaves your files on this Mac. To resume, open this same folder on the same branch and start sync again.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button(copy.status.paused ? "Dismiss" : "Pause sync") {
+                    if copy.status.phase != .moved {
+                        Button(copy.status.paused ? "Review settings…" : "Change settings…") { settings(copy) }
+                            .buttonStyle(.link).disabled(model.locked)
+                    }
+                    Spacer()
+                    Button("View workspace folder") {
+                        model.sheet = nil
+                        model.navigate(copy.selection.subtree)
+                    }.buttonStyle(.link).disabled(model.locked || copy.status.phase == .moved)
+                }
+                Divider()
+                HStack {
+                    Button(copy.status.paused ? "Stop sync" : "Pause sync") {
                         Task { if await model.pauseOffline() { model.sheet = nil } }
                     }.disabled(model.locked)
                     Spacer()
                     Button("Pin in Finder…") { model.sheet = nil; model.revealOffline(pin: true) }
                         .help("Press ⌃⌘T with Astra Offline selected")
-                    Button("Show in Finder") { model.sheet = nil; model.revealOffline() }
+                    Button("Open local folder") { model.sheet = nil; model.revealOffline() }
                         .keyboardShortcut(.defaultAction)
                 }
             } else if let tree = model.tree, model.canSyncFolder || model.busy != nil {
                 let selection = OfflineSelection(branch: model.branch, subtree: model.folder,
                                                  commit: tree.commit, fileLimit: limit)
                 let plan = selection.estimate(tree)
-                Text(selection.location).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Text("Keep a working copy in Astra Offline. Edits and deletions sync both ways while this workspace is open. You can still edit these files after you quit.")
+                Text((model.r2?.display ?? model.title) + " / " + selection.location)
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                Text("Edit in Finder, even offline. While this workspace is open, edits and deletions sync both ways in the background.")
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Download each file up to", selection: $limit) {
-                        Text("32 MiB").tag(Int64(32 << 20))
-                        Text("256 MiB").tag(Int64(256 << 20))
-                        Text("1 GiB").tag(Int64(1 << 30))
+                    Picker("Download limit", selection: $limit) {
+                        Text("32 MiB each").tag(Int64(32 << 20))
+                        Text("256 MiB each").tag(Int64(256 << 20))
+                        Text("1 GiB each").tag(Int64(1 << 30))
                         Text("No size limit").tag(Int64(0))
                     }
-                    Text("Up to \(plan.files) files · \(fileBytes(plan.bytes)) now · \(plan.deferred) over limit")
-                        .font(.callout.weight(.medium)).monospacedDigit()
-                    Text("Hidden and protected names are excluded. New files can use more space. The limit applies to downloads. Use the Finder drive for on-demand reads.")
+                    HStack {
+                        Label("Up to \(plan.files) files · \(fileBytes(plan.bytes))", systemImage: "internaldrive")
+                        Spacer()
+                        if plan.deferred > 0 { Text("\(plan.deferred) over limit") }
+                    }.font(.callout.weight(.medium)).monospacedDigit()
+                    Text("The limit applies to downloads. Open larger files on the Finder drive. Hidden files and protected names are excluded.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(14).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                Toggle("Resume sync when I reopen this workspace", isOn: $resume)
                 HStack {
+                    Button("Cancel") { model.sheet = nil }
                     Spacer()
-                    Button("Start sync") { Task { await model.startOffline(selection) } }
-                        .keyboardShortcut(.defaultAction)
+                    Button("Sync and open in Finder") {
+                        Task { await model.startOffline(selection, resume: resume, showInFinder: true) }
+                    }.keyboardShortcut(.defaultAction)
                 }.disabled(model.locked)
             } else {
                 Text("In All files, open a folder on a writable branch. If your agent has a limited write grant, choose a folder inside that grant.")
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }.overlay(alignment: .topTrailing) {
-            Button { model.sheet = nil } label: { Image(systemName: "xmark.circle.fill") }
-                .font(.title2).foregroundStyle(.secondary).buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction).accessibilityLabel("Close")
-        }.padding(24).frame(width: 480)
+        }.padding(24).frame(width: 492)
     }
 }
 
@@ -196,25 +250,38 @@ struct Summary: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if model.personal && model.library == .files {
-                HStack {
-                    if model.restorePath != nil {
-                        Button("Restore Folder…") { model.sheet = .folderRestore }
-                            .disabled(model.locked)
-                    } else if Companion.finder != nil {
-                        Button(model.mounted == nil ? "Open in Finder…" : "Open in Finder") {
-                            if model.mounted == nil { model.sheet = .drive }
-                            else { Task { await model.showInFinder() } }
-                        }.disabled(model.locked || !model.canOpenDrive)
+            if model.library == .files {
+                HStack(spacing: 10) {
+                    if Companion.workspace != nil && model.canUpload {
+                        if let copy = model.offline, copy.selection.subtree.utf8.elementsEqual(folder.utf8) {
+                            Button("Open local folder") { model.revealOffline() }.buttonStyle(.borderedProminent)
+                            Button("Manage sync…") { model.sheet = .offline }.disabled(model.locked)
+                        } else if model.offline == nil {
+                            Button { model.sheet = .offline } label: {
+                                Label("Work locally…", systemImage: "folder.badge.arrow.down")
+                            }.buttonStyle(.borderedProminent).disabled(!model.canSyncFolder)
+                                .help("Keep a local copy in Finder and sync changes in the background")
+                        }
                     }
-                    if model.canUpload {
-                        Button("Copy Folder…") { model.sheet = .folderCopy }
-                            .buttonStyle(.borderedProminent).disabled(!model.canCopyFolder)
+                    if model.personal {
+                        Menu("More") {
+                            if model.canUpload {
+                                Button("Copy Folder to Workspace…") { model.sheet = .folderCopy }
+                                    .disabled(!model.canCopyFolder)
+                            }
+                            if model.restorePath != nil {
+                                Button("Restore Folder to Mac…") { model.sheet = .folderRestore }
+                            }
+                            if Companion.finder != nil {
+                                Button(model.mounted == nil ? "Connect On-Demand Drive…" : "Open On-Demand Drive") {
+                                    if model.mounted == nil { model.sheet = .drive }
+                                    else { Task { await model.showInFinder() } }
+                                }.disabled(!model.canOpenDrive)
+                                Button("Pin Drive in Finder…") { model.sheet = .drive }
+                                    .disabled(!model.canOpenDrive)
+                            }
+                        }.fixedSize().disabled(model.locked)
                     }
-                }
-                if folder.isEmpty && Companion.finder != nil {
-                    Button("Add Astra FS to Finder Favorites…") { model.sheet = .drive }
-                        .buttonStyle(.link).disabled(model.locked || !model.canOpenDrive)
                 }
             }
             Divider()
@@ -236,15 +303,20 @@ struct Summary: View {
                          ? "Copy files into this local workspace."
                          : "Copy a folder to R2 and verify its contents. The original stays on your Mac.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Upload File…") { model.chooseUpload() }.disabled(model.locked)
+                    HStack {
+                        Button("Copy Folder…") { model.sheet = .folderCopy }.disabled(!model.canCopyFolder)
+                        Button("Upload File…") { model.chooseUpload() }.disabled(model.locked)
+                    }
                 } else {
                     Text("Upload a file or publish one from an agent.").foregroundStyle(.secondary)
                     Button("Upload File…") { model.chooseUpload() }
                 }
             }
             Spacer()
-            Label("Select a video to jump to a timestamp. The player tracks bytes received as you watch.",
-                  systemImage: "play.rectangle")
+            Label(model.offline == nil
+                    ? "Work locally to edit files on this Mac. The Finder drive lets you open larger files on demand."
+                    : "Local edits sync in the background. For files above your download limit, use the Finder drive.",
+                  systemImage: "internaldrive")
                 .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
