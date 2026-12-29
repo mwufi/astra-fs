@@ -1,0 +1,224 @@
+"""Exercise open file descriptions across local Linux namespace changes."""
+
+import errno
+import os
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import test_astra_live as local
+import test_astra_mount as gateway
+
+PAGE = local.PAGE
+
+
+class Handles(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ops = local.connect(Path(tmp.name).resolve())
+        self.addCleanup(self.ops.fs.close)
+        self.addCleanup(self.ops.close)
+
+    def test_unlink_recreate_and_last_release(self):
+        ops = self.ops
+        writer = ops.create("/file", 0o640)
+        reader = ops.open("/file", os.O_RDONLY)
+        ops.write(None, b"unpublished", 0, writer)
+        old = ops.getattr(None, reader)["st_ino"]
+        ops.unlink("/file")
+        with self.assertRaises(FileNotFoundError):
+            ops.getattr("/file")
+        self.assertFalse(ops.fs.status()["pending"])
+        self.assertEqual(ops.getattr(None, reader)["st_nlink"], 0)
+        scratch = ops.unlinked.scratch
+        self.assertEqual(os.fstat(scratch.fileno()).st_nlink, 0)
+        created = ops.create("/file", 0o600)
+        self.assertNotEqual(ops.getattr("/file")["st_ino"], old)
+        ops.write(None, b"next", 0, created)
+        self.assertEqual(ops.read("/file", 20, 0, reader), b"unpublished")
+        with self.assertRaises(OSError) as denied:
+            ops.truncate(None, 0, reader)
+        self.assertEqual(denied.exception.errno, errno.EBADF)
+        ops.truncate(None, 2, writer)
+        ops.truncate(None, 9, writer)
+        ops.write(None, b"!", 8, writer)
+        ops.chmod(None, 0o400, writer)
+        ops.utimens(None, (None, 42), writer)
+        self.assertEqual(ops.getattr(None, reader)["st_mtime"], 42)
+        self.assertEqual(ops.getattr(None, reader)["st_mode"] & 0o777, 0o400)
+        ops.fsync(None, 1, writer)
+        ops.flush(None, writer)
+        ops.release(None, writer)
+        self.assertFalse(scratch.closed)
+        self.assertEqual(ops.read(None, 20, 0, reader), b"un" + bytes(6) + b"!")
+        self.assertEqual(ops.read(None, 20, 0, created), b"next")
+        self.assertEqual(ops.getattr("/file")["st_mode"] & 0o777, 0o600)
+        ops.release(None, reader)
+        self.assertTrue(scratch.closed)
+        with self.assertRaises(OSError) as released:
+            ops.read(None, 1, 0, reader)
+        self.assertEqual(released.exception.errno, errno.EBADF)
+
+    def test_atomic_append_and_truncation_before_and_after_replacement(self):
+        ops = self.ops
+        original = ops.create("/dest", 0o600)
+        ops.write(None, b"discard", 0, original)
+        with self.assertRaises(OSError) as denied:
+            ops.open("/dest", os.O_RDONLY | os.O_TRUNC)
+        self.assertEqual(denied.exception.errno, errno.EBADF)
+        self.assertEqual(ops.read(None, 99, 0, original), b"discard")
+        a = ops.open("/dest", os.O_WRONLY | os.O_APPEND | os.O_TRUNC)
+        b = ops.open("/dest", os.O_WRONLY | os.O_APPEND)
+        self.assertEqual(ops.getattr(None, original)["st_size"], 0)
+        source = ops.create("/source", 0o600)
+        ops.write(None, b"replacement", 0, source)
+
+        def append(handle, value):
+            for _ in range(32):
+                self.assertEqual(ops.write(None, value, 0, handle), 1)
+
+        with ThreadPoolExecutor(2) as pool:
+            for first, second in [(b"a", b"b"), (b"c", b"d")]:
+                if first == b"c":
+                    ops.rename("/source", "/dest")
+                writers = [pool.submit(append, a, first), pool.submit(append, b, second)]
+                for task in writers:
+                    task.result(timeout=10)
+        self.assertCountEqual(ops.read(None, 1024, 0, original), b"abcd" * 32)
+        ops.write(None, b"!", 0, a, append=False)
+        self.assertEqual(ops.read(None, 1, 0, original), b"!")
+        self.assertEqual(ops.read(None, 99, 0, source), b"replacement")
+        self.assertEqual(ops.getattr("/dest")["st_ino"], ops.getattr(None, source)["st_ino"])
+        scratch = ops.unlinked.scratch
+        ops.close()
+        self.assertTrue(scratch.closed)
+
+    def test_exhausted_scratch_and_failed_namespace_change_leave_names_intact(self):
+        ops = self.ops
+        h = ops.create("/large", 0o600)
+        ops.write(None, b"ab", PAGE - 1, h)
+        ops.unlinked.capacity = 1
+        with self.assertRaises(OSError) as full:
+            ops.unlink("/large")
+        self.assertEqual(full.exception.errno, errno.ENOSPC)
+        self.assertEqual(ops.getattr("/large")["st_nlink"], 1)
+        self.assertIsNone(ops.unlinked.scratch)
+        ops.unlinked.capacity = 4
+        with patch.object(ops.fs, "remove", side_effect=InterruptedError(errno.EINTR, "stop")):
+            with self.assertRaises(InterruptedError):
+                ops.unlink("/large")
+        self.assertIsNone(ops.unlinked.scratch)
+        self.assertEqual(ops.read(None, 2, PAGE - 1, h), b"ab")
+        ops.unlink("/large")
+        with patch("linux_handles.os.pwrite", side_effect=[PAGE, 0]):
+            with self.assertRaises(OSError) as short:
+                ops.write(None, b"cd", PAGE - 1, h)
+        self.assertEqual(short.exception.errno, errno.EIO)
+        self.assertEqual(ops.read(None, 2, PAGE - 1, h), b"ab")
+        ops.write(None, b"cd", PAGE - 1, h)
+        self.assertEqual(ops.read(None, 2, PAGE - 1, h), b"cd")
+        self.assertLessEqual(os.fstat(ops.unlinked.scratch.fileno()).st_size, 4 * PAGE)
+
+    def test_multiple_recreations_and_synchronous_failure(self):
+        ops = self.ops
+        first = ops.create("/x", 0o600, os.O_RDWR | os.O_SYNC)
+        ops.unlink("/x")
+        with patch("linux_handles.os.fsync", side_effect=OSError(errno.EIO, "sync failed")):
+            with self.assertRaises(OSError):
+                ops.write(None, b"lost", 0, first)
+        self.assertEqual(ops.getattr(None, first)["st_size"], 0)
+        ops.write(None, b"a", 0, first)
+        second = ops.create("/x", 0o600)
+        ops.write(None, b"b", 0, second)
+        ops.unlink("/x")
+        third = ops.create("/x", 0o600)
+        ops.write(None, b"c", 0, third)
+        self.assertEqual([ops.read(None, 1, 0, fh) for fh in (first, second, third)], [b"a", b"b", b"c"])
+        ops.release(None, second)
+        self.assertEqual(ops.read(None, 10, 0, first), b"a")
+        ops.release(None, first)
+        self.assertIsNone(ops.unlinked.scratch)
+        self.assertEqual(ops.read(None, 10, 0, third), b"c")
+
+
+class Published(unittest.TestCase):
+    def setUp(self):
+        self.mount = gateway.Mount()
+        self.addCleanup(self.mount.doCleanups)
+        self.mount.setUp()
+        self.peer = self.mount.lab
+
+    def test_large_replaced_file_keeps_pinned_bytes_and_private_dirty_page(self):
+        size = (9 << 20) + 4
+        self.peer.seed(b"." * (size - 4) + b"tail")
+        ops = self.mount.connect()
+        self.addCleanup(ops.close)
+        old = ops.open("/work/note.txt", os.O_RDWR)
+        ops.write(None, b"mine", 0, old)
+        tmp = ops.create("/work/tmp", 0o600)
+        ops.write(None, b"peer-visible", 0, tmp)
+        before = self.peer.meter()["file_bytes"]
+        ops.rename("/work/tmp", "/work/note.txt")
+        self.assertEqual(self.peer.meter()["file_bytes"], before)
+        self.assertEqual(os.fstat(ops.unlinked.scratch.fileno()).st_size, PAGE)
+        self.assertTrue(ops.fs.synchronize(force=True))
+        ops.fs.pages.cache.clear()
+        self.assertEqual(ops.read(None, 4, 0, old), b"mine")
+        self.assertEqual(ops.read(None, 4, size - 4, old), b"tail")
+        ops.write(None, b"hidden", 2 * PAGE, old)
+        ops.fsync(None, 0, old)
+        self.assertFalse(ops.fs.synchronize(force=True))
+        self.assertEqual(self.peer.paths(), {"work", "work/note.txt"})
+        self.peer.invoke(self.peer.b)
+        self.assertEqual((self.peer.b / "note.txt").read_bytes(), b"peer-visible")
+
+    def test_clean_unlink_needs_no_scratch_or_eager_download(self):
+        self.peer.seed(b"original")
+        ops = self.mount.connect()
+        self.addCleanup(ops.close)
+        h = ops.open("/work/note.txt", os.O_RDWR)
+        ops.unlink("/work/note.txt")
+        self.assertIsNone(ops.unlinked.scratch)
+        self.assertEqual(ops.fs.status()["received"], 0)
+        self.assertEqual(ops.read(None, 16, 0, h), b"original")
+        ops.truncate(None, 2, h)
+        ops.truncate(None, 8, h)
+        self.assertEqual(ops.read(None, 16, 0, h), b"or" + bytes(6))
+        self.assertEqual(self.peer.paths(), {"work"})
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
+    def test_kernel_unlink_and_replace(self):
+        self.peer.seed()
+        with self.mount.kernel() as point:
+            self.mount.client(point, """
+check = unittest.TestCase()
+with path.open("w+b", buffering=0) as old:
+    old.write(b"first")
+    path.unlink()
+    check.assertEqual(os.fstat(old.fileno()).st_nlink, 0)
+    with path.open("w+b", buffering=0) as target:
+        target.write(b"second")
+        other = path.with_name("incoming")
+        other.write_bytes(b"third")
+        other.replace(path)
+        check.assertEqual(os.pwrite(old.fileno(), b"!", 5), 1)
+        os.ftruncate(target.fileno(), 3)
+        os.fsync(target.fileno())
+        check.assertEqual(os.pread(old.fileno(), 20, 0), b"first!")
+        check.assertEqual(os.pread(target.fileno(), 20, 0), b"sec")
+        check.assertEqual(path.read_bytes(), b"third")
+        check.assertFalse(list(path.parent.glob(".fuse_hidden*")))
+""")
+        self.peer.invoke(self.peer.b)
+        self.assertEqual((self.peer.b / "sample").read_bytes(), b"third")
+        self.assertEqual(self.peer.paths(), {"work", "work/note.txt", "work/sample"})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
