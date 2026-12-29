@@ -168,19 +168,55 @@ struct OfflineFolderForm: View {
 
 struct Summary: View {
     @ObservedObject var model: Workspace
+
+    private var folder: String { model.library == .files ? model.folder : "" }
+
+    var files: [RemoteFile] {
+        let prefix = folder.isEmpty ? "" : folder + "/"
+        return model.entries.filter { $0.isFile && $0.path.utf8.starts(with: prefix.utf8) }
+    }
+
     var body: some View {
-        let files = model.entries.filter(\.isFile)
+        let files = self.files
         let recent = files.filter { !$0.isVideoCompanion }.sorted { $0.mtime > $1.mtime }.prefix(4)
         let size = files.reduce(Int64(0)) { partial, item in
             let sum = partial.addingReportingOverflow(item.size ?? 0)
             return sum.overflow ? Int64.max : sum.partialValue
         }
         VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: model.localMode ? "internaldrive" : "icloud")
-                .font(.system(size: 36, weight: .light)).foregroundStyle(Color.accentColor)
-            Text(model.isPast ? "Pinned version" : model.title).font(.system(size: 25, weight: .semibold))
-            Text("\(files.count) \(files.count == 1 ? "file" : "files")  ·  \(fileBytes(size)) in this version")
-                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Image(systemName: folder.isEmpty ? (model.localMode ? "internaldrive" : "icloud") : "folder")
+                    .font(.system(size: 32, weight: .light)).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 5) {
+                    let title = folder.isEmpty ? model.r2?.display ?? model.title : folder
+                    Text(title).font(.system(size: 22, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle).help(title)
+                    Text("\(files.count) \(files.count == 1 ? "file" : "files")  ·  \(fileBytes(size))" +
+                         (model.isPast ? "  ·  Pinned version" : ""))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if model.personal && model.library == .files {
+                HStack {
+                    if model.restorePath != nil {
+                        Button("Restore Folder…") { model.sheet = .folderRestore }
+                            .disabled(model.locked)
+                    } else if Companion.finder != nil {
+                        Button(model.mounted == nil ? "Open in Finder…" : "Open in Finder") {
+                            if model.mounted == nil { model.sheet = .drive }
+                            else { Task { await model.showInFinder() } }
+                        }.disabled(model.locked || !model.canOpenDrive)
+                    }
+                    if model.canUpload {
+                        Button("Copy Folder…") { model.sheet = .folderCopy }
+                            .buttonStyle(.borderedProminent).disabled(!model.canCopyFolder)
+                    }
+                }
+                if folder.isEmpty && Companion.finder != nil {
+                    Button("Add Astra FS to Finder Favorites…") { model.sheet = .drive }
+                        .buttonStyle(.link).disabled(model.locked || !model.canOpenDrive)
+                }
+            }
             Divider()
             if !files.isEmpty {
                 Text("Recently modified").font(.headline)
@@ -200,16 +236,7 @@ struct Summary: View {
                          ? "Copy files into this local workspace."
                          : "Copy a folder to R2 and verify its contents. The original stays on your Mac.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button("Copy Folder…") { model.sheet = .folderCopy }
-                            .buttonStyle(.borderedProminent).disabled(!model.canCopyFolder)
-                        Button("Upload File…") { model.chooseUpload() }.disabled(model.locked)
-                    }
-                    if Companion.finder != nil {
-                        Button("Add Astra FS to Finder Favorites…") {
-                            Task { await model.showInFinder(pin: true) }
-                        }.buttonStyle(.link).disabled(model.locked || !model.canOpenDrive)
-                    }
+                    Button("Upload File…") { model.chooseUpload() }.disabled(model.locked)
                 } else {
                     Text("Upload a file or publish one from an agent.").foregroundStyle(.secondary)
                     Button("Upload File…") { model.chooseUpload() }

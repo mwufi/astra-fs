@@ -297,7 +297,7 @@ struct VideoMeter: View {
             Group {
                 Text("Requests include read-ahead. Partial or rejected data stays unverified. Repeated reads can push the session total above the file size.")
                 if r2 {
-                    Text("These are video bytes from the local helper. R2 storage reads are measured separately.")
+                    Text("These are video bytes from the local helper. Open Workspace details to see the helper’s R2 reads.")
                 } else {
                     Text("The app counts only video data it receives. Its own cache hits, transport overhead and storage reads are excluded.")
                 }

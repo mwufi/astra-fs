@@ -420,7 +420,7 @@ struct Sidebar: View {
             if Companion.workspace != nil {
                 Button { model.sheet = .offline } label: {
                     Label(model.offline?.status.title ?? "Offline folder…",
-                          systemImage: model.offline?.status.paused == true ? "exclamationmark.triangle" : "folder.badge.arrow.down")
+                          systemImage: model.offline?.status.paused == true ? "exclamationmark.triangle" : "arrow.down.circle")
                         .lineLimit(1)
                         .foregroundStyle(model.offline == nil ? Color.primary : Color.accentColor)
                 }.buttonStyle(.plain).disabled(model.locked).padding(.horizontal, 16).padding(.vertical, 10)
@@ -508,8 +508,14 @@ struct FinderDriveForm: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Label("Keep Astra FS in Favorites", systemImage: "sidebar.left").font(.headline)
-                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T). In the Astra FS Favorite, open the “Astra FS” or “Files” disk. Items beside the disk stay on this Mac.")
+                Text("Choose Pin in Finder, then press Control–Command–T (⌃⌘T) with the Astra FS folder selected.")
                     .fixedSize(horizontal: false, vertical: true)
+                if model.mounted == nil {
+                    Text("Pinning saves a shortcut. Return to Astra FS and choose Open in Finder to mount the drive.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Open the “Astra FS” or “Files” disk inside the Favorite. Items beside the disk stay on this Mac.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             if !model.connected || model.localMode || model.r2.map(model.savedR2.contains) == true {

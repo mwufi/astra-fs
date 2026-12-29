@@ -60,7 +60,7 @@ struct R2SignIn: View {
                     Button("Back to saved workspaces") { clear() }.buttonStyle(.link)
                 }
             } else {
-                Text("Saved on this Mac").font(.headline)
+                Text("Saved R2 workspaces").font(.headline)
                 ForEach(model.savedR2) { item in
                     HStack(spacing: 12) {
                         Image(systemName: "lock.icloud").font(.title2).foregroundStyle(Color.accentColor)
@@ -71,6 +71,7 @@ struct R2SignIn: View {
                         }
                         Spacer()
                         Button("Open") { Task { await model.connectR2(item) } }.buttonStyle(.borderedProminent)
+                            .accessibilityLabel("Open \(item.display)")
                         Menu {
                             Button("Open without mounting") { Task { await model.connectR2(item, skipMount: true) } }
                             Button("Replace key…") {
@@ -126,6 +127,34 @@ struct R2SignIn: View {
     }
 }
 
+struct R2TransferMeter: View {
+    let counters: R2Traffic
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("Received from R2").fontWeight(.medium)
+                Spacer()
+                Text(fileBytes(counters.received_bytes)).font(.headline.monospacedDigit())
+            }
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 5) {
+                GridRow {
+                    Label("File data", systemImage: "doc")
+                    Text(fileBytes(counters.pack_bytes)).monospacedDigit()
+                }
+                GridRow {
+                    Label("Metadata", systemImage: "list.bullet")
+                    Text(fileBytes(counters.metadata_bytes)).monospacedDigit()
+                }
+            }.font(.callout)
+            Text("Read requests \(counters.get_requests)  ·  Ranges \(counters.range_requests)  ·  Cache hits \(counters.cache_hits)")
+                .font(.callout.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
+            Text("Includes repeat reads by this helper since connection. Separate folder jobs and network headers are excluded.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct R2Details: View {
     let profile: R2Location
     let api: WorkspaceAPI
@@ -138,25 +167,7 @@ struct R2Details: View {
             Text("Files live in Cloudflare R2. The helper listens on this Mac. Local agents can connect while Astra FS is open.")
                 .fixedSize(horizontal: false, vertical: true)
             if let counters {
-                HStack {
-                    Text("Received from R2").fontWeight(.medium)
-                    Spacer()
-                    Text(fileBytes(counters.received_bytes)).font(.headline.monospacedDigit())
-                }
-                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 5) {
-                    GridRow {
-                        Label("File data", systemImage: "doc")
-                        Text(fileBytes(counters.pack_bytes)).monospacedDigit()
-                        Text("\(counters.range_requests) ranges")
-                    }
-                    GridRow {
-                        Label("Metadata", systemImage: "list.bullet")
-                        Text(fileBytes(counters.metadata_bytes)).monospacedDigit()
-                        Text("\(counters.cache_hits) cache hits")
-                    }
-                }.font(.callout)
-                Text("Includes repeat downloads by the open helper since connection. Separate folder jobs and network headers are excluded.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                R2TransferMeter(counters: counters)
             } else {
                 Text("R2 transfer totals unavailable.").font(.callout).foregroundStyle(.secondary)
             }

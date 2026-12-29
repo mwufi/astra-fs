@@ -1,0 +1,158 @@
+// Built only by check-presentation.sh. Never launch the app, open Finder, load a
+// key, or submit a request. Use the real profile codec against in-memory defaults.
+import AppKit
+import SwiftUI
+
+final class UserDefaults {
+    static let standard = UserDefaults()
+    private var values: [String: Any] = [:]
+    func set(_ value: Any, forKey key: String) { values[key] = value }
+    func removeObject(forKey key: String) { values.removeValue(forKey: key) }
+    func string(forKey key: String) -> String? { values[key] as? String }
+    func stringArray(forKey key: String) -> [String]? { values[key] as? [String] }
+    func data(forKey key: String) -> Data? { values[key] as? Data }
+    func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+}
+
+private let pin = String(repeating: "a", count: 64)
+private let folderName = "node_modules"
+
+extension Workspace {
+    fileprivate func populate(_ profile: R2Location, empty: Bool = false) throws {
+        let origin = try SessionOrigin(address: "http://127.0.0.1:1", token: "astra_v1_" + pin)
+        api = WorkspaceAPI(origin: origin)
+        local = Companion(local: true)
+        r2 = profile
+        branches = [branch]
+        access = Access(branch: branch, subtree: nil, fork: false, max_upload: 1048576)
+        let files = [
+            RemoteFile(path: folderName, kind: "dir", mtime: 0, mode: 493, size: nil),
+            RemoteFile(path: folderName + "/package.js", kind: "file", mtime: 1, mode: 420, size: 19205),
+            RemoteFile(path: "footage.mp4", kind: "file", mtime: 2, mode: 420, size: 2150293341),
+            RemoteFile(path: "scenes.blend", kind: "file", mtime: 3, mode: 420, size: 50293341),
+            RemoteFile(path: "film.json", kind: "file", mtime: 4, mode: 420, size: 293341),
+            RemoteFile(path: "notes.md", kind: "file", mtime: 5, mode: 420, size: 23341)
+        ]
+        tree = try FileTree(commit: pin, entries: empty ? [] : files).validated(ref: branch)
+    }
+
+    fileprivate func simulateDrive(pending: Int) {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("Fake drive/Files", isDirectory: true)
+        mounted = url
+        drive = DriveStatus(path: url.path, ref: branch, commit: pin, writable: true, pending: pending,
+                            conflicts: 0, retrying: false, busy: false, ejecting: nil, draining: nil,
+                            received: 0, favorite: "clear")
+    }
+
+    fileprivate func advanceBranch() {
+        tree = FileTree(commit: String(repeating: "c", count: 64), entries: entries)
+        navigate()
+    }
+}
+
+extension FolderTransferForm {
+    fileprivate func checkRestoreTarget() {
+        precondition(path == folderName && selectedRevision == pin && model.tree?.commit != pin)
+    }
+
+    @MainActor fileprivate init(sample model: Workspace, phase: String) {
+        self.init(model: model, restoring: phase == "restore")
+        _local = State(initialValue: URL(fileURLWithPath: "/Example/" + folderName, isDirectory: true))
+        _path = State(initialValue: folderName)
+        func receipt(_ action: String) -> FolderReceipt {
+            FolderReceipt(action: action, path: folderName, manifest: String(repeating: "b", count: 64),
+                          base: action == "plan" ? pin : nil, commit: action == "plan" ? nil : pin,
+                          files: 1, directories: 1, links: 0, bytes: 19205)
+        }
+        if !restoring { _plan = State(initialValue: receipt("plan")) }
+        if phase == "retry" {
+            _published = State(initialValue: receipt("import"))
+            _issue = State(initialValue: "Published, verification incomplete. Keep your local copy.")
+        }
+        if phase == "verify" || phase == "restore" { _complete = State(initialValue: receipt(phase)) }
+    }
+}
+
+@main
+@MainActor
+struct DesktopPresentationChecks {
+    static func render<V: View>(_ view: V, _ name: String) throws {
+        let host = NSHostingView(rootView: view.background(Color.white).environment(\.colorScheme, .light))
+        let frame = NSRect(origin: .zero, size: host.fittingSize).integral
+        precondition((100...940).contains(frame.width) && (50...610).contains(frame.height), name)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = frame
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(frame.width) * 2, pixelsHigh: Int(frame.height) * 2,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0) else { throw CocoaError(.coderInvalidValue) }
+        bitmap.size = frame.size
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        precondition(!window.isVisible)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.coderInvalidValue) }
+        let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        try data.write(to: output.appendingPathComponent(name + ".png"), options: .withoutOverwriting)
+        print(name, frame.size)
+    }
+
+    static func main() throws {
+        precondition(Bundle.main.bundleIdentifier == "dev.astrafs.synthetic.presentation")
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        precondition(Companion.r2 != nil && Companion.finder != nil && Companion.workspace != nil)
+        for symbol in ["folder.badge.plus", "arrow.down.circle", "externaldrive", "sidebar.left"] {
+            precondition(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, symbol)
+        }
+        let profile = try R2Location(address: String(repeating: "0", count: 32), bucket: "studio-samples", prefix: "astra")
+        try SavedR2().update(profile, keep: true)
+        let model = Workspace()
+        precondition(!model.connected && model.savedR2 == [profile] && !model.canCopyFolder)
+        func desktop(_ name: String) throws {
+            try render(Desktop(model: model).frame(width: 940, height: 610), name)
+        }
+        try desktop("saved")
+        try model.populate(profile, empty: true)
+        try desktop("empty")
+        try model.populate(profile)
+        precondition(model.connected && model.canOpenDrive && model.canCopyFolder && model.restorePath == nil)
+        try desktop("workspace")
+        try render(FinderDriveForm(model: model), "drive")
+        try render(FolderTransferForm(model: model, restoring: false), "copy")
+        for phase in ["plan", "retry", "verify"] {
+            try render(FolderTransferForm(sample: model, phase: phase), phase)
+        }
+        let folder = model.visible.first!
+        precondition(folder.isFolder && model.mountedItem(folder) == nil)
+        model.open(folder)
+        precondition(model.restorePath == folderName && Summary(model: model).files.map(\.name) == ["package.js"])
+        try desktop("folder")
+        let restore = FolderTransferForm(model: model, restoring: true)
+        try render(restore, "restore")
+        try render(FolderTransferForm(sample: model, phase: "restore"), "restored")
+        model.advanceBranch()
+        restore.checkRestoreTarget()
+        try render(restore, "restore-after-change")
+        model.simulateDrive(pending: 1)
+        precondition(!model.canCopyFolder)
+        model.simulateDrive(pending: 0)
+        precondition(model.canCopyFolder && model.mountedItem(folder)?.lastPathComponent == folderName)
+        try desktop("mounted")
+        let counters = R2Traffic(received_bytes: 904295, pack_bytes: 900000, metadata_bytes: 4295,
+                                 get_requests: 125, range_requests: 17, cache_hits: 85)
+        var traffic = VideoTraffic()
+        for _ in 0..<2 {
+            traffic.request(0..<131072)
+            traffic.receive(131072)
+            traffic.verify(0..<131072)
+        }
+        let reading = VideoHistory().reading(URL(fileURLWithPath: "/Example/footage.mp4"), traffic)
+        precondition(reading.repeated == reading.selected.unique && reading.received == 262144)
+        try render(VStack(spacing: 20) {
+            VideoMeter(usage: reading, size: 2150293341, local: false, r2: true, quality: nil)
+            R2TransferMeter(counters: counters)
+        }.padding(22).frame(width: 450), "meters")
+    }
+}

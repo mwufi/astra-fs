@@ -6,6 +6,7 @@ struct FolderTransferForm: View {
     let restoring: Bool
     @State private var local: URL?
     @State private var path = ""
+    @State private var restoreRevision: String?
     @State private var plan: FolderReceipt?
     @State private var published: FolderReceipt?
     @State private var complete: FolderReceipt?
@@ -13,7 +14,17 @@ struct FolderTransferForm: View {
     @State private var operation: UUID?
     @State private var issue: String?
 
+    // A Finder or offline sync can advance the tree while the sheet is open.
+    // Keep the user's chosen path and version together, including across redraws.
+    init(model: Workspace, restoring: Bool) {
+        self.model = model
+        self.restoring = restoring
+        _path = State(initialValue: restoring ? model.restorePath ?? "" : "")
+        _restoreRevision = State(initialValue: restoring ? model.tree?.commit : nil)
+    }
+
     private var running: Bool { operation != nil }
+    private var selectedRevision: String? { restoring ? restoreRevision : model.tree?.commit }
     private var target: String { model.r2.map { "R2 · " + $0.display } ?? "On My Mac" }
     private var command: String {
         if restoring { return "Restore Folder" }
@@ -31,7 +42,7 @@ struct FolderTransferForm: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 14) {
                 Image(systemName: complete != nil ? "checkmark.seal.fill" :
-                        restoring ? "arrow.down.folder" : "folder.badge.plus")
+                        restoring ? "arrow.down.circle" : "folder.badge.plus")
                     .font(.system(size: 34)).foregroundStyle(complete != nil ? Color.green : Color.accentColor)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.title2.bold())
@@ -52,7 +63,8 @@ struct FolderTransferForm: View {
                     .textSelection(.enabled).lineLimit(3).truncationMode(.middle).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 7) {
-                Text(restoring ? "Folder in workspace" : "New workspace path").font(.headline)
+                Text(restoring || published != nil || complete != nil ? "Folder in workspace" : "New workspace path")
+                    .font(.headline)
                 if restoring || plan != nil {
                     Text(path).textSelection(.enabled).lineLimit(3).truncationMode(.middle)
                 } else {
@@ -63,15 +75,22 @@ struct FolderTransferForm: View {
             if let details = complete ?? plan {
                 HStack(spacing: 16) {
                     Text(fileBytes(details.bytes)).fontWeight(.semibold)
-                    Text("\(details.files) files")
-                    Text("\(details.directories) folders")
-                    Text("\(details.links) links")
+                    Text("\(details.files) \(details.files == 1 ? "file" : "files")")
+                    Text("\(details.directories) \(details.directories == 1 ? "folder" : "folders")")
+                    Text("\(details.links) \(details.links == 1 ? "link" : "links")")
                 }.monospacedDigit().padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             }
-            if let pin = (complete ?? published)?.commit ?? (restoring ? model.tree?.commit : nil) {
+            if let pin = (complete ?? published)?.commit ?? restoreRevision {
                 Text("Version \(pin)").font(.system(.caption, design: .monospaced))
                     .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
+                if model.tree?.commit != pin && !running && (restoring ? complete == nil : complete != nil) {
+                    Label(restoring
+                          ? "The branch changed. Restore still uses the version shown above."
+                          : "The branch now shows a different version. Check the version before restoring.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if complete != nil {
                 Text(restoring
@@ -82,10 +101,14 @@ struct FolderTransferForm: View {
                 HStack {
                     ProgressView().controlSize(.small)
                     if let progress {
-                        Text("\(progress.title) · \(progress.files) files · \(fileBytes(progress.bytes))")
+                        Text("\(progress.title) · \(progress.files) \(progress.files == 1 ? "file" : "files") · \(fileBytes(progress.bytes))")
                             .monospacedDigit()
                     } else { Text(model.busy ?? "Working…") }
                 }
+            } else if published != nil {
+                Text("Retry reads back this published version without uploading the folder again.")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.secondary)
             } else {
                 Text(restoring
                      ? "Restores the entire folder at this version, including hidden files. Choose a new name. Existing folders are left alone."
@@ -104,7 +127,10 @@ struct FolderTransferForm: View {
                     if restoring, let local {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([local]) }
                     } else {
-                        Button("View Folder") { model.navigate(path); model.sheet = nil }
+                        Button(complete?.commit == model.tree?.commit ? "View Folder" : "View Latest Folder") {
+                            model.navigate(path)
+                            model.sheet = nil
+                        }
                             .disabled(!model.entries.contains { $0.path == path && $0.isFolder })
                     }
                     Spacer()
@@ -118,14 +144,13 @@ struct FolderTransferForm: View {
                     Spacer()
                     Button(command) { Task { await perform() } }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(local == nil || !validPath(path) || model.locked ||
+                        .disabled(local == nil || !validPath(path) || model.locked || (restoring && restoreRevision == nil) ||
                                   (!restoring && published == nil && !model.canCopyFolder))
                 }
             }
         }
         .padding(24).frame(width: 530)
         .interactiveDismissDisabled(running)
-        .onAppear { if restoring { path = model.restorePath ?? "" } }
     }
 
     private func choose() {
@@ -158,13 +183,14 @@ struct FolderTransferForm: View {
     }
 
     @MainActor private func perform() async {
-        guard let client = model.folderClient, let local, let pin = model.tree?.commit, !model.locked,
+        guard let client = model.folderClient, let local, let pin = selectedRevision, !model.locked,
               validPath(path), restoring || published != nil || model.canCopyFolder else { return }
         issue = nil
         let id = UUID()
         operation = id
         progress = nil
-        model.busy = restoring ? "Restoring folder…" : plan == nil ? "Scanning folder…" : "Copying and verifying…"
+        model.busy = restoring ? "Restoring folder…" : published != nil ? "Verifying published copy…" :
+            plan == nil ? "Scanning folder…" : "Copying and verifying…"
         let update: @Sendable (FolderProgress) -> Void = { value in
             Task { @MainActor in if operation == id { progress = value } }
         }
