@@ -796,6 +796,7 @@ class Volume:
         self._server = self._socket = self._point = self._source = self._fsid = None
         self._staging = None
         self._unmount = None
+        self._ejected = False
         self._lifecycle = threading.RLock()
 
     def _own_mount(self):
@@ -842,6 +843,7 @@ class Volume:
         with self._lifecycle:
             if self._socket is not None or _mountinfo(point) is not None:
                 raise OSError(errno.EBUSY, "Drive is already mounted")
+            self._ejected = False
             self._socket = Path(tempfile.mkdtemp(prefix="astra-nfs-", dir="/private/tmp")) / "rpc"
             try:
                 # Pin the underlying host filesystem. A later FSSTAT must never
@@ -894,17 +896,27 @@ class Volume:
         with self._lifecycle:
             if self._unmount is not None or self.mounted():
                 return False
-            return self._fsid is None or not self._server.connected()
+            return self._ejected or self._fsid is None or not self._server.connected()
 
     def poll_eject(self):
         """Start one normal eject. Keep serving the kernel until it finishes."""
         with self._lifecycle:
             if self._unmount is not None:
-                if self._unmount.poll() is None:
+                result = self._unmount.poll()
+                if result is None:
                     return False
-                self._unmount = None
+                # Keep the child result if mount-table inspection fails;
+                # a later poll can then confirm the successful eject.
                 if self.mounted():
+                    self._unmount = None
                     raise OSError(errno.EBUSY, "Close open files before ejecting the Astra drive")
+                self._unmount = None
+                # A successful normal umount has finished the kernel's VFS
+                # teardown. Its AF_LOCAL socket can remain connected while
+                # idle; waiting for that socket would strand a detached drive.
+                if result == 0:
+                    self._ejected = True
+                    return True
             elif self.mounted():
                 # Address this session's unique socket, never a replacement
                 # volume at the same path. Do not kill a blocked system call.

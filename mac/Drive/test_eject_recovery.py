@@ -22,6 +22,7 @@ class EjectRecovery(unittest.TestCase):
         self.status = []
         self.visible = False
         self.flushes = 0
+        self.flush_started = False
         self.spawn_failures = 0
         self.inspect_failures = 0
         self.inspect_after_busy = 0
@@ -109,9 +110,14 @@ class EjectRecovery(unittest.TestCase):
                 self.inspect_failures = self.inspect_after_busy
                 self.events.append("busy")
                 return 1
+            if not self.flush_started:
+                self.flush_started = True
+                self.flushes = 3
+            if self.flushes:
+                self.flushes -= 1
+                self.events.append("flush")
+                return None
             self.visible = False
-            self.flushes = 3
-            self.events.append("kernel flushing")
             return 0
 
         child.poll.side_effect = poll
@@ -180,6 +186,14 @@ class EjectRecovery(unittest.TestCase):
         self.inspect_after_busy = 2
         self.assertFalse(self.serve())
         self.assert_drained()
+
+    def test_successful_umount_with_lingering_socket_finishes(self):
+        self.busy_once = False
+        self.server.connected.side_effect = lambda: True
+        self.assertFalse(self.serve())
+        self.assertEqual(self.events[-3:], ["stop RPC", "finish", "release"])
+        self.assertEqual(self.events.count("flush"), 3)
+        self.server.stop.assert_called_once()
 
     def test_parent_exit_still_waits_for_busy_volume(self):
         self.stopping.clear()

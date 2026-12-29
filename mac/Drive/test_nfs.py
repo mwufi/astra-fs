@@ -321,10 +321,39 @@ class EjectTests(unittest.TestCase):
             child.kill.assert_not_called()
             child.terminate.assert_not_called()
             child.poll.return_value = 0
+            self.assertTrue(self.volume.poll_eject())
+            self.assertIsNone(self.volume._unmount)
+            self.assertTrue(self.connected)  # stale idle kernel socket
+            self.assertTrue(self.volume.detached())
+
+    def test_failed_eject_still_waits_for_idle_kernel_socket(self):
+        with patch.object(nfs.subprocess, "Popen") as command:
+            command.return_value.poll.return_value = 1
             self.assertFalse(self.volume.poll_eject())
+            self.visible = False
+            self.assertFalse(self.volume.poll_eject())
+            self.assertFalse(self.volume.detached())
             self.connected = False
             self.assertTrue(self.volume.poll_eject())
-            self.assertTrue(self.volume.detached())
+
+    def test_successful_eject_cannot_claim_a_still_mounted_volume(self):
+        with patch.object(nfs.subprocess, "Popen") as command:
+            command.return_value.poll.return_value = 0
+            self.assertFalse(self.volume.poll_eject())
+            with self.assertRaises(OSError) as busy:
+                self.volume.poll_eject()
+            self.assertEqual(busy.exception.errno, errno.EBUSY)
+
+    def test_successful_eject_survives_mount_table_inspection_error(self):
+        with patch.object(nfs.subprocess, "Popen") as command:
+            command.return_value.poll.return_value = 0
+            self.assertFalse(self.volume.poll_eject())
+            self.visible = False
+            with patch.object(self.volume, "_own_mount", side_effect=OSError(errno.EIO, "inspection")):
+                with self.assertRaises(OSError):
+                    self.volume.poll_eject()
+            self.assertIs(self.volume._unmount, command.return_value)
+            self.assertTrue(self.volume.poll_eject())
 
     def test_external_eject_does_not_interrupt_kernel_flush(self):
         with patch.object(nfs.subprocess, "Popen") as command:
