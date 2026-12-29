@@ -32,7 +32,7 @@ python3 -IB scripts/astra_sync.py "$work" --subtree videos --interval 5
 
 Use closed-file handoffs or pause sync while making in-place changes to an existing file. A program can hold an open descriptor to the old inode after an atomic replacement. Writes through that descriptor may disappear on close. An editor that saves a temporary file and renames it into place avoids that particular hazard.
 
-The client polls every five seconds by default and retries transient connection failures. Local files stay usable offline. Stop with Ctrl-C and rerun with the same folder, configuration and token. To avoid publishing an unfinished render, finish and close it outside the folder on the same filesystem, then move it in.
+The command-line client polls every five seconds by default and retries transient connection failures. Local files stay usable offline. Stop with Ctrl-C and rerun with the same folder, configuration and token. To avoid publishing an unfinished render, finish and close it outside the folder on the same filesystem, then move it in.
 
 Each completed pass prints one JSON line with the branch and commit, operation counts, conflict paths and skipped paths. Progress and failures go to stderr. Exit 0 means a completed pass, which can include conflicts or deferred files. Exit 3 means repeated concurrent changes prevented convergence. Exit 1 indicates another error. Check the reported cause, then rerun. Counts describe the final comparison, and a retry can reconcile an earlier successful operation without counting it again.
 
@@ -45,7 +45,7 @@ python3 -IB scripts/astra_sync.py "$work" --subtree videos --once \
     --max-file-bytes 134217728
 ```
 
-A deferred remote file appears in `skipped`. The client leaves its path absent or preserves an existing local version. It creates no placeholder and never treats an unseen file as deleted. Raise or remove the limit to reconcile it. The limit applies to incoming files individually. It does not cap total disk usage, evict existing files, prevent uploads or turn a deletion of a previously synced file into a local eviction. Each downloaded file needs room to stage a complete replacement. For a specific byte range, use `astra.py get` with `--offset` and `--length` outside the sync folder. Use the Mac player's timestamp seek for a movie segment.
+A deferred remote file appears in `skipped`. A pending local change at the same path also appears in `deferred_conflicts`. The client can follow a peer rename above the limit by reusing a verified local source. The client leaves its path absent or preserves an existing local version. It creates no placeholder and never treats an unseen file as deleted. Raise or remove the limit to reconcile it. The limit applies to incoming files individually. It does not cap total disk usage, evict existing files, prevent uploads or turn a deletion of a previously synced file into a local eviction. Each downloaded file needs room to stage a complete replacement. For a specific byte range, use `astra.py get` with `--offset` and `--length` outside the sync folder. Use the Mac player's timestamp seek for a movie segment.
 
 ## What happens when two agents edit
 

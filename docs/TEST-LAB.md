@@ -67,6 +67,16 @@ sh scripts/check-drive.sh "$pin" &&
 
 The separate [cloud movie test](CLOUD-VIDEO.md#reproduce) uses `--drive` for a direct AVFoundation seek on a regular mounted file, followed by a sparse write and two-way folder sync.
 
+The same run also checks a [Mac working folder](../scripts/boat_working.py). An agent publishes an ordinary file and an original just over the download limit. The Mac edits a local copy, quits and edits offline. A second agent checks the Mac edit and updates the project. A fresh desktop process reopens the saved folder and verifies both changes. The controller checks the final branch head and the deferred original’s path, length and content ID. Use a clean controller checkout at the exact requested revision. The controller compiles the Swift harness from its own checkout.
+
+To rehearse the [working folder benchmarks](benchmarks/working-folder.md) without VMs, run the following in a Mac development environment with a trusted native build, boto3 and Moto. The second command uses a packaged Swift client and synthetic R2 credentials on loopback.
+
+```sh
+export DRIFT_BIN="$PWD/drift"
+python3 -IB tests/test_boat_working.py
+DRIFT_TEST_MOTO=1 python3 -IB mac/Local/test_r2_desktop.py
+```
+
 ### Concurrent writers without a mount
 
 The [contention test](../tests/drive_contention.py) starts a temporary loopback gateway and issues a different credential to each client. Each round starts from one shared revision. Every writer edits the same file, creates an independent result, and saves both to its own journal. One client closes and reopens its journal before the writers race. A fresh read-only client checks the winning file, every conflict copy, all independent results and the requested file modes. A final read checks the original, pinned contents. The Linux version also verifies every commit with Blood.

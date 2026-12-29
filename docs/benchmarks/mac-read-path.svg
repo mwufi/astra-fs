@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="710" viewBox="0 0 1160 710" role="img" aria-labelledby="title desc">
+<title id="title">Astra reads on the Mac</title>
+<desc id="desc">Finder and editors open a real file on the mount. The journal has the newest local edits. Astra preview opens a committed file through AVFoundation. Both clients request missing byte ranges from the private helper. The helper resolves the pinned index, returns cached verified frames or reads only the required pack spans through Blood. Publishing a change and naming a version stay off this read path.</desc>
+<defs>
+  <marker id="a" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 9 5 0 10Z" fill="#7496ad"/></marker>
+  <style>
+    text{font-family:Helvetica Neue,Arial,sans-serif;fill:#f3f6fc}
+    .tag{font-size:15px;font-weight:700;letter-spacing:2px;fill:#8ce0c9}
+    .title{font-size:35px;font-weight:700}
+    .lead{font-size:22px;font-weight:650}
+    .detail{font-size:17px;fill:#bcd0e0}
+    .a{fill:none;stroke:#7496ad;stroke-width:2;marker-end:url(#a)}
+    .box{fill:#1c3142;stroke:#345064}
+    .return{fill:#143b38;stroke:#318878}
+    .warm{font-size:19px;font-weight:650;fill:#8ce0c9}
+    .cold{font-size:19px;font-weight:650;fill:#ffc089}
+  </style>
+</defs>
+<rect width="1160" height="710" rx="24" fill="#101d29"/>
+<text class="tag" x="38" y="42">ASTRA FS    /    MAC READ DESIGN</text>
+<text class="title" x="38" y="88">What has to happen before a frame appears?</text>
+<g transform="translate(38 121)">
+  <rect class="box" width="523" height="123" rx="15"/>
+  <text class="lead" x="23" y="34">Finder · Premiere · other editors</text>
+  <text class="detail" x="23" y="63">Local NFS drive → open file → requested bytes</text>
+  <text class="detail" x="23" y="93">Local edits and cached pages can answer here.</text>
+  <rect class="box" x="561" width="523" height="123" rx="15"/>
+  <text class="lead" x="584" y="34">Astra preview</text>
+  <text class="detail" x="584" y="63">AVFoundation → pinned movie → sample requests</text>
+  <text class="detail" x="584" y="93">Playing and jumping need different amounts of data.</text>
+  <path class="a" d="M261 123v42h126v22"/>
+  <path class="a" d="M822 123v42H697v22"/>
+  <text class="detail" x="11" y="170">Missing file pages</text>
+  <text class="detail" x="851" y="170">Missing video ranges</text>
+  <rect class="box" x="195" y="190" width="694" height="91" rx="15"/>
+  <text class="lead" x="542" y="226" text-anchor="middle">Private Mac helper · one committed view per request</text>
+  <text class="detail" x="542" y="256" text-anchor="middle">Resolve file offsets in the index. Look up verified data by digest and size.</text>
+  <path class="a" d="M387 281v27H228v25"/>
+  <path class="a" d="M697 281v27h95v25"/>
+  <rect class="return" y="336" width="457" height="116" rx="15"/>
+  <text class="warm" x="22" y="370">Cache hit · return from memory</text>
+  <text class="detail" x="22" y="401">An unchanged frame can survive an edit,</text>
+  <text class="detail" x="22" y="426">a rename or a switch to another version.</text>
+  <rect x="491" y="336" width="593" height="116" rx="15" fill="#302b2a" stroke="#9d714b"/>
+  <text class="cold" x="514" y="370">Cache miss · Blood → private R2 → verify</text>
+  <text class="detail" x="514" y="401">Keep jumps narrow. Combine consecutive reads.</text>
+  <text class="detail" x="514" y="426">A cold miss still pays for the network and storage.</text>
+  <path d="M0 486h1084" stroke="#345064"/>
+  <text class="tag" x="0" y="518">SEPARATE WRITE PATH</text>
+  <text class="detail" x="0" y="550">Local journal → background publication → peer refresh. Current v1 keeps history with every published snapshot.</text>
+</g>
+</svg>

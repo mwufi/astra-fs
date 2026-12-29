@@ -11,8 +11,8 @@ git clone --branch main --single-branch https://github.com/mwufi/astra-fs.git
 cd astra-fs
 out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
 mac/build.sh --output "$out" --with-blood --with-finder --with-r2
-(cd "$out" && shasum -a 256 -c Astra-FS-0.7.2-arm64.dmg.sha256)
-open "$out/Astra-FS-0.7.2-arm64.dmg"
+(cd "$out" && shasum -a 256 -c Astra-FS-0.7.3-arm64.dmg.sha256)
+open "$out/Astra-FS-0.7.3-arm64.dmg"
 ```
 
 1. Drag **Astra FS** to Applications, then eject the disk image. For a single user, copy it to `~/Applications`. The local build is ad hoc signed. Follow [distribution requirements](MAC-BUILD.md) before delivering downloads to other Macs.
@@ -61,7 +61,9 @@ The last command makes a link for 1:12.96. Choose a time within the movie. It se
 
 ## Keep a folder available offline
 
-Open a writable folder in **All files** and choose **Offline folder…**. Review the estimated size and file limit, then choose **Start sync**. **Astra Offline** contains ordinary local copies you can pin and edit after quitting. The default skips incoming files above 32 MiB. Deleting a synced file propagates to other machines. Pause before tidying up local copies. [Read about resuming, conflicts and folder moves](FINDER.md#keep-an-offline-working-copy).
+Open a writable project in **All files** and choose **Work locally…**. Review the estimated size and the per-file download limit. **Sync and open in Finder** opens an ordinary local folder. Mac applications read and save there directly. The default defers incoming files over 32 MiB. Open the on-demand drive for larger originals, or raise the limit to keep them on this Mac.
+
+Closing the window leaves background sync running in the menu bar. **Deleting a synced file propagates to other machines.** Pause sync before tidying up local copies. Quitting the app keeps the folder on disk. Enable **Resume sync when I reopen this workspace** to pick up edits on reconnect. [Learn about pinning the folder, reviewing deletions and resolving conflicts](FINDER.md#keep-an-offline-working-copy).
 
 ## Open the drive
 

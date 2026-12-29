@@ -2,6 +2,14 @@
 
 Astra has two working implementations to distinguish here. The **v1 drive** serves ordinary files on the Mac and Linux and publishes versioned snapshots. The **experimental layer** serves fixed-length files on Linux and through a local binary protocol. It uses a separate log format and disposable data. Never point it at a live workspace.
 
+## The editor’s working folder
+
+![Two paths to the same branch](benchmarks/working-folder.svg)
+
+The [Mac working folder](FINDER.md#keep-an-offline-working-copy) puts APFS between the application and its data. Open, stat, seek, rename and save run on the local volume. A helper uses recursive file events as wakeups and periodically compares a directory scan with its last common state and the branch tree. A dropped event can delay a pass. It cannot authorize a delete. The local SQLite ledger keeps recovery records outside the visible folder. A successful local save tells the editor the Mac has the file. Remote visibility requires a separate conditional publication.
+
+The mount and [preview](PLAYBACK.md) remain useful when a whole file would cost too much disk space. Their [range paths](benchmarks/mac-read-path.svg) can serve a cached range, or fetch and verify just the missing bytes. The application controls how far it reads. A small requested seek can still trigger a parser scan, audio buffering or a full application import. [Mac trials](benchmarks/working-folder.md) measure local operation latency, initial sync, peer confirmation and a blocked drive read separately.
+
 ## Why the comparison with LSVD matters
 
 ![Write, publication and sync paths for a single edit](benchmarks/architecture-45ef7a9.svg)

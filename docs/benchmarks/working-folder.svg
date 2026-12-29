@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="710" viewBox="0 0 1160 710" role="img" aria-labelledby="title desc">
+  <title id="title">One shared project, two ways to work on the Mac</title>
+  <desc id="desc">An editor saves directly to APFS. A separate helper syncs the chosen local folder with a private workspace. An on-demand drive or preview requests specific ranges when an original is too large to keep locally. Cloud agents publish to the same branch.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#72d9be"/>
+    </marker>
+    <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#95bdfd"/>
+    </marker>
+    <style>
+      text { font-family: Helvetica Neue, Arial, sans-serif; fill: #ecf4fa }
+      .small { font-size: 15px; font-weight: 650; letter-spacing: 2px }
+      .h { font-weight: 650; font-size: 24px }
+      .p { font-size: 18px; fill: #c2cfdf }
+      .green { fill: #72d9be }
+      .blue { fill: #a7c7ff }
+      .line { stroke-width: 2.5; fill: none; stroke-linecap: round }
+      .both { marker-start: url(#a); marker-end: url(#a); stroke: #72d9be }
+    </style>
+  </defs>
+  <rect width="1160" height="710" rx="24" fill="#0f1b29"/>
+  <text x="44" y="47" class="small green">ASTRA FS    /    MAC WORKFLOW</text>
+  <text x="42" y="94" font-size="37" font-weight="700">One shared project, two ways to work</text>
+  <text x="44" y="133" class="p">Choose a working folder for active edits. Keep the rest of the workspace available on demand.</text>
+  <rect x="42" y="167" width="530" height="322" rx="18" fill="#132f32" stroke="#36615c"/>
+  <rect x="588" y="167" width="530" height="322" rx="18" fill="#172b47" stroke="#344e70"/>
+  <text x="69" y="204" class="small green">WORK LOCALLY    /    APFS</text>
+  <text x="69" y="247" class="h">Editor ↔ ordinary local files</text>
+  <text x="69" y="279" class="p">Open, seek, save and rename on this Mac.</text>
+  <text x="69" y="305" class="p">The editor can finish while you’re offline.</text>
+  <path d="M70 332H544" stroke="#3a565a" stroke-dasharray="5 6"/>
+  <text x="69" y="373" class="h">Background sync</text>
+  <text x="69" y="405" class="p">File events wake the helper after a save.</text>
+  <text x="69" y="431" class="p">It checks for peer edits and keeps conflict copies.</text>
+  <text x="69" y="464" class="green" font-size="17" font-weight="600">Local save and remote publication finish separately.</text>
+  <text x="616" y="204" class="small blue">ON DEMAND    /    LARGE ORIGINALS</text>
+  <text x="616" y="247" class="h">Finder drive or video preview</text>
+  <text x="616" y="279" class="p">Open a remote file or jump to a timestamp.</text>
+  <text x="616" y="305" class="p">The application chooses how much to read.</text>
+  <path d="M616 332H1090" stroke="#40587b" stroke-dasharray="5 6"/>
+  <text x="616" y="373" class="h">Range reader</text>
+  <text x="616" y="405" class="p">Serve cached data locally. Read missing ranges</text>
+  <text x="616" y="431" class="p">from the pinned version and check their contents.</text>
+  <text x="616" y="464" class="blue" font-size="17" font-weight="600">Uncached reads still pay for network latency.</text>
+  <path d="M305 500V537" class="line both"/>
+  <path d="M853 500V537" class="line" marker-start="url(#b)" marker-end="url(#b)" stroke="#95bdfd"/>
+  <rect x="42" y="548" width="1076" height="111" rx="18" fill="#1a293b" stroke="#344b64"/>
+  <text x="69" y="589" class="h">Private R2 workspace</text>
+  <text x="69" y="623" class="p">Verified data, branch updates and history</text>
+  <path d="M515 601H636" class="line both"/>
+  <text x="695" y="589" class="h">Cloud agents</text>
+  <text x="695" y="623" class="p">Sync a folder, mount it or publish from the CLI.</text>
+</svg>

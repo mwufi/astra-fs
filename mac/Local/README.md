@@ -63,9 +63,11 @@ python3 -I -B "$dest/scripts/astra.py" get "Getting Started.md" --offset 0 --len
 
 Use the port only while the app is connected to this local workspace. A forced termination can leave an obsolete port file until the next launch. The agent token allows reading, writing and creating branches across this workspace. Keep it private. A cloud agent needs a separate, remotely reachable gateway.
 
-## Optional offline sync
+## Working folder sync
 
-The full desktop bundle includes `offline.py` and the portable [sync engine](../../docs/SYNC.md). The app supplies a scoped selection and token through a private pipe. The helper binds one local folder to that selection. Its records reside separately under `~/.astra-fs/Offline`. The helper stops with the workspace, leaving the selected copies on disk. See [Finder setup](../../docs/FINDER.md#keep-an-offline-working-copy).
+The full desktop bundle includes `offline.py` and the portable [sync engine](../../docs/SYNC.md). The app supplies a scoped selection and token through a private pipe. The helper binds one local folder to that selection. Its records reside separately under `~/.astra-fs/Offline`. The helper stays open when the app window closes. The app sends a one-byte wakeup after local file events through the same private pipe. When the recursive watcher confirms startup the helper can skip up to three successive scans on an unchanged branch. It still checks access, root identity, recovery and head on each poll. A change, failed pass or lost watcher restores full scans. The helper compares both trees periodically even without a signal and stops with the workspace, leaving the copies on disk. See [Finder setup](../../docs/FINDER.md#keep-an-offline-working-copy).
+
+Local, writable APFS state uses SQLite WAL and `synchronous=FULL`. Use the SQLite backup API for an active ledger. Copying only its main file may omit committed data. Reopening with the CLI in rollback mode lets SQLite recover and checkpoint a valid local WAL. macOS also checks `AT_NODELETEBUSY` on a private throwaway file before enabling guarded replacement.
 
 Run `python3 -IB mac/Local/test_offline.py` on a Mac with Swift. The tests use a new temporary home and their own gateway. A headless desktop opens a folder with a four-byte note and a file above the incoming limit, checks the download count, pauses, edits, resumes and switches branches. No mount is needed.
 

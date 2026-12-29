@@ -1,6 +1,6 @@
 # Build and install Astra FS on a Mac
 
-Astra FS 0.7.2 supports private R2 from the Mac, a local workspace and a remote gateway. The native Apple Silicon build below requires macOS 15 or newer. It includes the [Blood CLI](BLOOD-MAC.md), [temporary agent grants](PRIVATE-R2.md#give-a-trusted-worker-one-command) and a Finder drive. Builds without the native engine target macOS 14 or newer.
+Astra FS 0.7.3 supports private R2 from the Mac, a local workspace and a remote gateway. The native Apple Silicon build below requires macOS 15 or newer. It includes the [Blood CLI](BLOOD-MAC.md), [temporary agent grants](PRIVATE-R2.md#give-a-trusted-worker-one-command) and a Finder drive. Builds without the native engine target macOS 14 or newer.
 
 ## Build a local installer
 
@@ -19,9 +19,9 @@ From the repository root, build the Apple Silicon disk image and check it before
   set -eu
   out="$HOME/Library/Caches/dev.astrafs.desktop/Build"
   mac/build.sh --output "$out" --with-r2 --with-blood --with-finder
-  (cd "$out" && shasum -a 256 -c Astra-FS-0.7.2-arm64.dmg.sha256)
-  hdiutil verify "$out/Astra-FS-0.7.2-arm64.dmg"
-  open "$out/Astra-FS-0.7.2-arm64.dmg"
+  (cd "$out" && shasum -a 256 -c Astra-FS-0.7.3-arm64.dmg.sha256)
+  hdiutil verify "$out/Astra-FS-0.7.3-arm64.dmg"
+  open "$out/Astra-FS-0.7.3-arm64.dmg"
 )
 ```
 

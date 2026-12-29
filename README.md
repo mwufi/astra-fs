@@ -10,7 +10,7 @@
 
 ![Cloud agents and Finder exchange edits through a private gateway. The Mac can request only the ranges needed for playback.](docs/drive-flow.svg)
 
-- **On a Mac**, [install the app](docs/MAC.md) and open the [mounted disk in Finder](docs/FINDER.md). Edit regular files on a live branch or open a read-only revision. Use an [Offline folder](docs/FINDER.md#keep-an-offline-working-copy) for selected files you want to edit with the app closed.
+- **On a Mac**, [install the app](docs/MAC.md). Select a project and choose [**Work locally…**](docs/FINDER.md#keep-an-offline-working-copy) for ordinary Finder files with background sync. [Compare local operations and sync times](docs/benchmarks/working-folder.md). Open the [on-demand drive](docs/FINDER.md#connect-and-pin-the-on-demand-drive) to read remote originals by range. See [Mac performance measurements](docs/benchmarks/working-folder.md).
 - **On an agent**, [clone metadata and fetch selected inputs](docs/CLOUD-CLI.md), [sync a directory](docs/SYNC.md) or [mount the branch on Linux](docs/LIVE-MOUNT.md). The [three-client exercise](docs/RESULTS.md#build-11-with-writable-finder-and-cloud-agents) covered saves, renames and deletions on two Linux workers and a Mac.
 - **For a large render**, [publish the original and a compact viewing copy](docs/VIDEO-PUBLISH.md). In a [Boat trial](docs/CLOUD-VIDEO.md#build-11-handoff), the Mac opened a regular mounted MP4 and decoded a frame near the end of a 2.15 GB movie after reading 2.56 MB. A separate [Quick Look test](docs/PLAYBACK.md#regular-files-in-macos) read under 0.5 MB for a thumbnail of a 91 MB movie. Applications choose how much to read.
 

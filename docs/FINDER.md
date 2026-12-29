@@ -1,26 +1,36 @@
 # Astra FS in Finder
 
-Astra FS 0.7 mounts a branch inside the **Astra FS** Favorite in Finder. Open the disk inside that folder. Finder can label the disk **Astra FS** even though its path ends in `Files`. Files keep their original names, extensions and byte sizes. Open a movie in QuickTime, save a document from an editor or copy a folder from Finder. Every application chooses which bytes to read. The volume can serve a small seek without materializing an entire movie.
+For day-to-day edits, keep a local working folder on the Mac and let Astra FS sync it in the background. To browse a larger library or read part of an original, open the Finder drive. Both can use the same private workspace.
+
+![APFS working folder and on-demand reads](benchmarks/working-folder.svg)
 
 ## Choose which files to keep on this Mac
 
 | What you need | Choose |
 | --- | --- |
-| See the entire branch and read an excerpt of a large file | **Finder drive…** opens an on-demand volume. A stalled macOS eject is still a [known risk](#scope-and-recovery). |
-| Edit a selected directory while disconnected | **Offline folder…** keeps ordinary copies in **Astra Offline**. It works without a mount. |
-| Check a movie at a timestamp with transfer counters | Use the [built-in player](MAC.md#playback-and-transfer-limits). |
+| Work at local disk speed, including offline | **Work locally…** keeps regular files in **Astra Offline**. A mount is optional. |
+| See the whole branch and open an excerpt | **Finder drive…** mounts an on-demand volume. A stalled macOS eject is still a [known risk](#scope-and-recovery). |
+| Inspect a particular revision at a timestamp | Use the [built-in player](MAC.md#playback-and-transfer-limits). |
+| Archive dependencies once, then verify and restore them | Use [Copy Folder to Workspace](PRIVATE-R2.md). |
 
 ### Keep an offline working copy
 
-1. Open the workspace. If automatic mounting is enabled, **Open without mounting the drive** skips it for this session.
-2. Under **All files**, navigate to a folder on a writable branch. Choose **Offline folder…**. Check the branch, path and estimated size before starting. Only one folder can sync at a time.
-3. The default incoming limit is 32 MiB per file. The other choices are 256 MiB, 1 GiB and **No size limit**. **Start sync** downloads eligible files and checks for subsequent changes roughly every three seconds while connected. Filenames such as dotfiles, credentials and editor backups are excluded. The size is an upper estimate for the current contents. Later additions need more space. Limits apply to incoming files individually. They leave deferred files absent or keep a previous local version until you raise the limit.
-4. Choose **Show in Finder** to work directly with the files. **Pin in Finder…** selects **Astra Offline**. Press **Control–Command–T** to pin it to Favorites. The folder and its files remain on the Mac after you quit.
-5. Edits, renames and deletions propagate both ways. **Pause sync** first if you want to stop sharing new changes. Switching branches, visiting a snapshot and closing the workspace also pause sync. To resume, reopen the same workspace and folder with the same credential, review your settings and choose **Start sync** again. An edit made just before pausing may publish on the next pass.
+1. In **All files**, open a project on a writable branch and choose **Work locally…**. You can also right-click a folder. Check the workspace, branch and folder carefully. Selecting the root includes eligible files across the entire branch.
+2. Choose a download limit per file. The default is **32 MiB each**. Choose **256 MiB**, **1 GiB** or **No size limit** to include larger media. The size estimate covers current files. There must be space for new files and complete replacements. Future additions can consume more disk.
+3. Choose whether to resume on reconnect. **Sync and open in Finder** creates or reopens a private, ordinary folder. Work in this folder for local reads, seeks and saves. One selected folder can sync at a time. The Finder drive and the in-app player have separate read paths.
+4. Choose **Local folder** in the sidebar or use **⇧⌘L** to open it again. Use **Manage sync… → Pin in Finder…** to select **Astra Offline**, then press **Control–Command–T** to add it to Favorites. The existing location stays stable so an old bookmark continues working.
+5. Close the window to leave sync running. Use the menu bar to open your folder, show Astra FS, manage sync or pause. **Pause sync** keeps the files and disables automatic restart. To resume a paused copy, select the same branch and folder and choose **Work locally…** again. **Change settings…** leaves sync running until you choose **Apply settings**.
+6. **Quit**, disconnect, switching branches or visiting a historical snapshot stops that folder’s helper. Edits stay local until the next successful pass. With resume enabled, reopening the same workspace on that branch starts the helper again after a successful first sync. Astra checks the credential, grant, folder identity and saved state. If resuming would delete items, it pauses for review first. Check both copies. The dialog shows the counts and up to three example names per side. Choose **Resume sync… → Apply and resume** only if the removals are intended. A changed branch revision or a different list requires a new review.
 
-For applications that keep a document open and write to it in place, pause folder sync before editing and close the file before resuming. A remote replacement can leave an editor writing to the previous inode. An editor that saves a new file and renames it into place avoids this hazard.
+**Edits and deletions sync in both directions.** Removing a tracked file while sync is active deletes it for peers. Pause before reorganizing files locally. Lowering the download limit leaves existing copies in place. It never frees space automatically. Keep a separate backup.
 
-The [folder client](SYNC.md) binds the copy and its private state to this location, gateway, branch, credential and subdirectory. Keep both under `~/.astra-fs/Offline`. The personal workspace can change its loopback port across launches. A different remote origin, token or selected folder creates a separate copy. Avoid overlapping copies. If a peer removes or renames the selected root, sync pauses and the local copy stays in place. Compare both trees before reconnecting. If a peer removes an individual tracked file, the deletion still propagates.
+Files over the limit can be absent locally, or an existing local copy may still contain an earlier version. **Synced with limits** means the remaining files were deferred. **Unsent edits** means a local version conflicts with a deferred remote file. Choose a higher limit to reconcile the two copies. An unambiguous peer rename can reuse verified local bytes without downloading the original again. Never use a missing placeholder as proof that a remote file was deleted.
+
+A local save finishes before publication. Local changes wake the helper using macOS file events. The helper checks remote access and the branch about every three seconds. With the watcher active, an idle folder can skip up to three local scans. A missed event is normally caught within about twelve seconds. Without a watcher, every poll scans both sides. Transfers and retries can take longer. Wait for the workspace revision to advance and confirm important files from a second client before removing any source material. See [measurements and test conditions](benchmarks/working-folder.md).
+
+The Mac tests whether the volume supports guarded removal before syncing. Open readers and writers can delay a replacement. Close the document if sync keeps retrying. Use closed-file handoffs for editors, renders and databases. For collaborative editing, keep application caches and live databases outside the shared folder. Finish a render elsewhere on the same volume and move it into the working folder when it is ready.
+
+The [folder client](SYNC.md) syncs eligible regular files and directories. Dotfiles, protected names and editor backups are excluded. Git metadata, executable bits, symbolic links and hard links require separate workflows. The client binds the copy and private state to the same location, gateway, branch, credential and subdirectory under `~/.astra-fs/Offline`. Keep those files in place. A changed loopback port for the same personal workspace is supported. A different gateway, token or selected folder can create a separate copy. Avoid overlapping copies. A missing or moved remote root pauses sync. Compare both trees before reconnecting.
 
 ### Connect and pin the on-demand drive
 
