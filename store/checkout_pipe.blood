@@ -3,38 +3,38 @@ namespace drift.store
 // Dedicated checkout sockets only. Never leave a pending response on the
 // session used for metadata, and never fall back to a process or ambient SDK.
 pub struct CheckoutPipe {
-    priv client: Client
+    priv fd: std.os.Fd
     priv pending: str = ""
 }
 
 pub fn checkout_prefetch(c:Client) -> bool needs {std.sys.Env} {
-    !c.direct.is_none() && (std.sys.Env.var("DRIFT_CHECKOUT_PREFETCH") ?? "") == "2"
+    !c.direct.is_empty() && (std.sys.Env.var("DRIFT_CHECKOUT_PREFETCH") ?? "") == "2"
 }
 
 pub fn checkout_pipe(c:Client) -> CheckoutPipe
     needs {std.sys.Fs,std.sys.Process,std.sys.Unix,std.sys.Env} fails {Problem} {
     let path = std.sys.Env.var("ASTRA_R2_SOCKET") ?? ""
-    if c.direct.is_none() || !path.starts_with("/") {
+    if c.direct.is_empty() || !path.starts_with("/") {
         fail Problem {reason:"checkout requires a private S3 socket"}
     }
-    let client = connect_socket(c.root,path) catch {
+    // Each GET lane needs just one socket, independent of the PUT window.
+    let fd = open_socket(c.root,path) catch {
         std.sys.IoError {..} => fail Problem {reason:"S3 transport error"},
         _ => ?
     }
-    CheckoutPipe {client}
+    CheckoutPipe {fd}
 }
 
-pub fn close_pipe(move pipe:CheckoutPipe) needs {std.sys.Fs,std.sys.Process} {
-    let CheckoutPipe {client,..} = move pipe
-    close(move client)
+pub fn close_pipe(move pipe:CheckoutPipe) needs {std.sys.Fs} {
+    let CheckoutPipe {fd,..} = move pipe
+    std.sys.Fs.close_quiet(move fd)
 }
 
 pub fn request_pack(mut pipe:CheckoutPipe, id:str)
     needs {std.sys.Fs,std.sys.Process} fails {Problem} {
     if !pipe.pending.is_empty() || !valid_id(id) { fail Problem {reason:"invalid pack request"} }
-    let .Some(fd) = pipe.client.direct else { fail Problem {reason:"missing checkout socket"} }
     let key = "packs/${id[0..2]}/$id"
-    send_socket(fd,"get\t$key\t\t\t0\n",[]) catch {
+    send_socket(pipe.fd,"get\t$key\t\t\t0\n",[]) catch {
         std.sys.IoError {..} => fail Problem {reason:"S3 transport error"},
         _ => ?
     }
@@ -55,8 +55,7 @@ priv fn checkout_reply(fd:std.os.Fd, key:str, expected:u64) -> Vec<u8>
 pub fn receive_pack(mut pipe:CheckoutPipe, expected:u64) -> Vec<u8>
     needs {std.sys.Fs} fails {Problem} {
     if pipe.pending.is_empty() { fail Problem {reason:"no pending checkout pack"} }
-    let .Some(fd) = pipe.client.direct else { fail Problem {reason:"missing checkout socket"} }
-    let data = checkout_reply(fd,pipe.pending,expected) catch {
+    let data = checkout_reply(pipe.fd,pipe.pending,expected) catch {
         std.sys.IoError {..} => fail Problem {reason:"S3 transport error"},
         _ => ?
     }
