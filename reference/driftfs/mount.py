@@ -35,16 +35,22 @@ def _check_path_size(relative):
 
 
 def _check_move(node, destination):
-    if node.children:
-        todo = [(node, len(destination[1:].encode("utf-8")))]
-        while todo:
-            current, prefix = todo.pop()
+    # A shorter path can turn a previously confined relative link into an escape.
+    todo = [(node, destination[1:])]
+    while todo:
+        current, path = todo.pop()
+        if current.attrs["kind"] == "link":
+            try:
+                check_target(current.attrs["target"], path)
+            except ValueError:
+                _fail(errno.EINVAL)
+        if current.children:
             for name, child in current.children.items():
-                length = prefix + 1 + len(name.encode("utf-8"))
-                if length > 4095:
+                new = path + "/" + name
+                if len(new.encode("utf-8")) > 4095:
                     _fail(errno.ENAMETOOLONG)
-                if child.children:
-                    todo.append((child, length))
+                if child.children or child.attrs["kind"] == "link":
+                    todo.append((child, new))
 
 
 @dataclass(slots=True)
@@ -102,10 +108,10 @@ class Overlay:
             if node.local not in self.checkpoints.frozen:
                 node.local.unlink(missing_ok=True)
 
-    def _node(self, attrs, source=None):
+    def _node(self, attrs, source=None, *, path=None):
         if attrs["kind"] == "link":
             try:
-                check_target(attrs["target"])
+                check_target(attrs["target"], source if path is None else path)
                 if self.spool is not None and len(attrs["target"].encode("utf-8")) > 4095:
                     _fail(errno.ENAMETOOLONG)
             except ValueError:
@@ -237,7 +243,7 @@ class Overlay:
         if name in parent.children:
             _fail(errno.EEXIST)
         now = time.time_ns()
-        node = self._node(dict(kind=kind, mode=mode & 0o777, mtime=now, **extra))
+        node = self._node(dict(kind=kind, mode=mode & 0o777, mtime=now, **extra), path=path[1:])
         if kind == "file":
             self._copy_up(node)
         parent.children[name] = node

@@ -37,9 +37,20 @@ def check_path(path):
     return path
 
 
-def check_target(target):
-    if not target or target.startswith("/") or ".." in target.split("/") or "\0" in target:
+def check_target(target, path=None):
+    """Parent steps are safe only before traversing any possibly linked name."""
+    if not isinstance(target, str) or not target or target.startswith("/") or "\0" in target:
         raise ValueError(f"unsafe symlink target: {target!r}")
+    parents = check_path(path).count("/") if path is not None else 0
+    for part in target.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parents:
+                raise ValueError(f"unsafe symlink target: {target!r}")
+            parents -= 1
+        else:
+            parents = 0
     return target
 
 
@@ -52,7 +63,7 @@ def check_entry(path, entry):
     ):
         raise Corrupt(f"invalid metadata: {path!r}")
     if entry["kind"] == "link":
-        check_target(entry["target"])
+        check_target(entry["target"], path)
     elif entry["kind"] == "file":
         length = 0
         for chunk_id, n, pack, off, total, frames in entry["chunks"]:
@@ -218,7 +229,7 @@ def scan(root: Path, packer):
             rel = f"{path}/{name}" if path else name
             s = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if stat.S_ISLNK(s.st_mode):
-                target = check_target(os.readlink(name, dir_fd=fd))
+                target = check_target(os.readlink(name, dir_fd=fd), rel)
                 entries[rel] = dict(kind="link", target=target, **attrs(s))
             elif stat.S_ISREG(s.st_mode):
                 content = packer.file(name, fd=fd, expected=s)

@@ -17,7 +17,9 @@ A descriptor contains v=1, parents (zero, one or two IDs), message, time_ns, non
 
 Starting at the first path, break after a path whose SHA-256 over os.fsencode(path) ends in a zero byte, or after 1,024 entries. Split oversized pages recursively to stay under 64 MiB uncompressed. The root records the actual boundaries. Changing a file usually changes one page. Path insertions can affect later pages until a stable break. There is no separate directory object per path. Renaming a subtree changes every path in it, while preserving the chunk references.
 
-Each entry has kind, mode (low nine bits) and mtime (Unix nanoseconds). A dir adds no fields. A link adds target, a nonempty relative string without NUL or a dot-dot component. A file adds size and chunks. Chunks concatenate in file order. An empty file has zero chunks. A locator has this order
+Each entry has kind, mode (low nine bits) and mtime (Unix nanoseconds). A dir adds no fields. A link stores its original target as a nonempty relative string without NUL. A `..` component may ascend from the link's containing directory as far as the workspace root, only before the first named component. Ignore empty components and `.` when applying this rule. For example, `.bin/tool → ../pkg/cli.js` is valid. A link at the root pointing to `../pkg` or a target of `alias/../pkg` anywhere is invalid. A named component could itself be a link. Never cancel it against a subsequent `..`. Recheck containment after renames, at permission boundaries and when [restoring a folder as a new root](NODE-MODULES.md). Older readers that forbid every `..` reject pages containing these package links.
+
+A file adds size and chunks. Chunks concatenate in file order. An empty file has zero chunks. A locator has this order
 
 ```text
 [chunk_sha256, length, pack_sha256, pack_offset, pack_length, frame_hashes]
