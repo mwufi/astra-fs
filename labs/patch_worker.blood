@@ -1,0 +1,65 @@
+namespace drift.worker
+
+// Lab only. The trusted driver owns the private working directory and writes
+// one manifest at a time. No path, branch, store or message comes from stdin.
+priv fn reply(value: str) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let frame = std.bytes.Bytes.new()
+    frame.push_u64_le(value.len())
+    frame.push_str(value)
+    std.sys.Stdio.write_out_no_sigpipe(frame.view_of())?
+}
+
+priv fn serve(mut s: drift.Session) -> u8 needs {std.sys.Host, std.os.Libc}
+    fails {std.sys.IoError, drift.format.Invalid, drift.store.Problem} {
+    let frame = std.bytes.Bytes.new()
+    while true {
+        frame.clear()
+        while frame.len() < 68 {
+            let left = 68 - frame.len()
+            if std.sys.Stdio.read_in_max(mut frame, left)? == 0 {
+                if frame.len() == 0 { return 0 }
+                return 2
+            }
+        }
+        let raw = frame.view_of()
+        if raw[1] != '1' || raw[2] != ' ' || raw[67] != '\n' { return 2 }
+        let base = std.text.from_utf8_slice(raw[3..67]) catch { std.Malformed {..} => return 2 }
+        if !std.enc.is_lower_hex(base) { return 2 }
+        if raw[0] == 'H' && base == std.text.repeat("0", 64) {
+            reply(s.head("main")?)?
+        } else if raw[0] == 'P' {
+            // Recover only from a definite rejection. Any I/O, store or
+            // pipe failure ends the session and requires reconciliation.
+            let result = s.patch_file("main", base, "image", "manifest", "snapshot") catch {
+                drift.store.Problem {reason:"conflict"} => "CONFLICT",
+                drift.format.Invalid {..} => "INVALID",
+                _ => ?
+            }
+            reply(result)?
+        } else { return 2 }
+    }
+    0
+}
+
+priv fn run() -> u8 needs {std.sys.Host, std.os.Libc}
+    fails {std.sys.IoError, drift.format.Invalid, drift.store.Problem} {
+    let args = std.os.args()
+    if args.len() != 1 || args[0] != "--private-lab" { return 2 }
+    let cwd = std.sys.Fs.lstat(".")?
+    let dir = std.sys.Fs.lstat("store")?
+    if (cwd.mode.to_u64() & 63) != 0 || !(dir.kind is .Dir) { return 2 }
+    let root = std.sys.Fs.resolve("store")?
+    let client = drift.store.connect(root)?
+    let s = drift.Session {root, cache:"", client}
+    defer {
+        let drift.Session {client, ..} = move s
+        drift.store.close(move client)
+    }
+    serve(mut s)?
+}
+
+pub fn main() -> u8 needs {std.sys.Host, std.os.Libc} {
+    try { run()? } catch {
+        drift.format.Invalid {..} | drift.store.Problem {..} | std.sys.IoError {..} => 1
+    }
+}
