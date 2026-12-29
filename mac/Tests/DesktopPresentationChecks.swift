@@ -56,6 +56,10 @@ extension FolderTransferForm {
         precondition(path == folderName && selectedRevision == pin && model.tree?.commit != pin)
     }
 
+    fileprivate func checkAction(_ expected: String, enabled: Bool) {
+        precondition(command == expected && canSubmit == enabled, expected)
+    }
+
     @MainActor fileprivate init(sample model: Workspace, phase: String) {
         self.init(model: model, restoring: phase == "restore")
         _local = State(initialValue: URL(fileURLWithPath: "/Example/" + folderName, isDirectory: true))
@@ -65,10 +69,14 @@ extension FolderTransferForm {
                           base: action == "plan" ? pin : nil, commit: action == "plan" ? nil : pin,
                           files: 1, directories: 1, links: 0, bytes: 19205)
         }
-        if !restoring { _plan = State(initialValue: receipt("plan")) }
+        if phase == "blocked" {
+            _issue = State(initialValue: "A hard link has another name outside this folder. Choose a self-contained folder or make an independent copy of the reviewed files.")
+        } else if !restoring {
+            _plan = State(initialValue: receipt("plan"))
+        }
         if phase == "retry" {
             _published = State(initialValue: receipt("import"))
-            _issue = State(initialValue: "Published, verification incomplete. Keep your local copy.")
+            _issue = State(initialValue: "The folder and the selected revision differ. Keep your local copy.")
         }
         if phase == "verify" || phase == "restore" { _complete = State(initialValue: receipt(phase)) }
     }
@@ -127,9 +135,14 @@ struct DesktopPresentationChecks {
         try desktop("workspace")
         try render(FinderDriveForm(model: model), "drive")
         try render(FolderTransferForm(model: model, restoring: false), "copy")
-        for phase in ["plan", "retry", "verify"] {
-            try render(FolderTransferForm(sample: model, phase: phase), phase)
+        try render(FolderCopyDetails(), "copy-details")
+        for (phase, action) in [("plan", "Copy and Verify"), ("blocked", "Review Again"),
+                                ("retry", "Retry Verification")] {
+            let form = FolderTransferForm(sample: model, phase: phase)
+            form.checkAction(action, enabled: true)
+            try render(form, phase)
         }
+        try render(FolderTransferForm(sample: model, phase: "verify"), "verify")
         let folder = model.visible.first!
         precondition(folder.isFolder && model.mountedItem(folder) == nil)
         model.open(folder)
@@ -143,6 +156,8 @@ struct DesktopPresentationChecks {
         try render(restore, "restore-after-change")
         model.simulateDrive(pending: 1)
         precondition(!model.canCopyFolder)
+        FolderTransferForm(sample: model, phase: "blocked").checkAction("Review Again", enabled: false)
+        FolderTransferForm(sample: model, phase: "retry").checkAction("Retry Verification", enabled: true)
         model.simulateDrive(pending: 0)
         precondition(model.canCopyFolder && model.mountedItem(folder)?.lastPathComponent == folderName)
         try desktop("mounted")
