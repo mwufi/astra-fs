@@ -95,10 +95,16 @@ final class MovieSession: ObservableObject {
 
     func update() {
         guard let source, let activeURL, let clip = player.currentItem else { return }
-        let latest = history.reading(activeURL, source.traffic)
+        let load = source.loadState
+        let latest = history.reading(activeURL, load.traffic)
         if latest != usage { usage = latest }
-        if clip.status == .failed || player.status == .failed {
-            if failure == nil { failure = "Playback stopped. Check your connection, access token and video format." }
+        // AVPlayer can keep advancing its clock after a range has failed.
+        if load.failed || clip.status == .failed || player.status == .failed {
+            if failure == nil {
+                player.pause()
+                ready = false
+                failure = "Playback stopped. Check your connection, access token and video format."
+            }
             return
         }
         let length = clip.duration.seconds

@@ -110,7 +110,7 @@ struct VideoPages {
         return page.subdata(in: start..<(start + count))
     }
 
-    func missing(_ range: Range<Int64>, ahead: inout VideoReadAhead) -> Range<Int64> {
+    func missing(_ range: Range<Int64>, ahead: inout VideoReadAhead, allowPair: Bool = false) -> Range<Int64> {
         var start = range.lowerBound - range.lowerBound % pageSize
         // A high-bitrate video frame can occupy a whole page between AAC
         // samples. Fill a single such gap to avoid alternating small requests
@@ -119,7 +119,8 @@ struct VideoPages {
             start = previous
         }
         let needed = 1 + (range.upperBound - start - 1) / pageSize
-        let count = min(8, max(needed, ahead.batchPages(from: start)))
+        let burst = ahead.batchPages(from: start, allowPair: allowPair && capacity >= 16)
+        let count = max(min(8, needed), burst)
         let limit = start + min(count * pageSize, size - start)
         var end = start + min(pageSize, limit - start)
         while end < limit && pages[end] == nil { end += min(pageSize, limit - end) }
@@ -225,9 +226,12 @@ struct VideoReadAhead {
         return true
     }
 
-    mutating func batchPages(from start: Int64) -> Int64 {
+    mutating func batchPages(from start: Int64, allowPair: Bool = false) -> Int64 {
         adjacent = sequentialEnd == start ? adjacent + 1 : 0
         guard adjacent >= 3 else { return 1 }
+        // Only pair requests when 2 MiB fits within about two seconds at
+        // the estimated bitrate. The lead above represents six seconds.
+        if allowPair && playing && lead >= 6 << 20 { return 16 }
         // Trim one burst per paused seek. Sustained demand and interleaved
         // tracks then use full bursts even before play resumes.
         guard trimNextBurst else { return 4 }

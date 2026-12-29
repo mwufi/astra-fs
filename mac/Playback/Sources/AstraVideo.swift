@@ -24,7 +24,10 @@ public final class AstraVideo {
 
     /// Body bytes delivered by URLSession, including partial reads. Cache hits add zero.
     public var bytesReceived: Int64 { traffic.received }
-    public var traffic: VideoTraffic { loader.queue.sync { loader.traffic } }
+    public var traffic: VideoTraffic { loadState.traffic }
+    var loadState: (traffic: VideoTraffic, failed: Bool) {
+        loader.queue.sync { (loader.traffic, loader.failed) }
+    }
 
     /// Report AVPlayer progress about four times a second to bound audio
     /// read-ahead. Image generators and other consumers need no updates.
@@ -55,6 +58,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
 {
     let queue = DispatchQueue(label: "astra.video.ranges", qos: .userInitiated)
     private(set) var traffic = VideoTraffic()
+    private(set) var failed = false
     private let source: URL
     private let size: Int64
     private let commit: String?
@@ -75,6 +79,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         let read: Read
         let task: URLSessionDataTask
         let range: Range<Int64>
+        let window: Range<Int64>
         var tag: String?
         var digest: String?
         var body = Data()
@@ -84,15 +89,16 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
             return SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined() == digest
         }
 
-        init(read: Read, task: URLSessionDataTask, range: Range<Int64>) {
+        init(read: Read, task: URLSessionDataTask, range: Range<Int64>, window: Range<Int64>) {
             self.read = read
             self.task = task
             self.range = range
+            self.window = window
         }
     }
 
     private var waiting: [Read] = []
-    private var active: Transfer?
+    private var inFlight = [Transfer]()
     private var cache: VideoPages
     private var ahead = VideoReadAhead(
         adaptiveScrub: ProcessInfo.processInfo.arguments.contains("--astra-adaptive-scrub")
@@ -162,8 +168,8 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         wake = nil
         cache.removeAll()
         session.invalidateAndCancel()
-        if let active { waiting.append(active.read) }
-        active = nil
+        if let first = inFlight.first { waiting.append(first.read) }
+        inFlight.removeAll()
         for read in waiting where read.live {
             read.request.finishLoading(with: error)
         }
@@ -206,8 +212,8 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         didCancel request: AVAssetResourceLoadingRequest) {
         waiting.removeAll { $0.request === request }
-        if let active, active.read.request === request {
-            active.task.cancel()
+        for transfer in inFlight where transfer.read.request === request {
+            transfer.task.cancel()
         }
         pump()
     }
@@ -222,9 +228,10 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
         }
     }
 
-    // Keep the slot until didComplete, including when the underlying task is cancelling.
+    // One sample at a time, even while cancelling. For a sustained run of tiny
+    // interleaved samples we can overlap two verified GETs on the pinned ETag.
     private func pump() {
-        guard active == nil, let session, var request = base else { return }
+        guard inFlight.isEmpty, let session, var request = base else { return }
         var deferred = 0
         while waiting.count > deferred {
             let read = waiting.removeFirst()
@@ -250,13 +257,18 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
                 resume(at: .now() + .milliseconds(200))
                 continue
             }
-            let range = cache.missing(remaining, ahead: &ahead)
-            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
-            request.setValue(etag, forHTTPHeaderField: "If-Match")
-            let task = session.dataTask(with: request)
-            active = Transfer(read: read, task: task, range: range)
-            traffic.request(range)
-            task.resume()
+            let window = cache.missing(remaining, ahead: &ahead, allowPair: read.smallSequence && etag != nil)
+            var start = window.lowerBound
+            while start < window.upperBound {
+                let range = start..<(start + min(8 * cache.pageSize, window.upperBound - start))
+                request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+                request.setValue(etag, forHTTPHeaderField: "If-Match")
+                let task = session.dataTask(with: request)
+                inFlight.append(Transfer(read: read, task: task, range: range, window: window))
+                traffic.request(range)
+                task.resume()
+                start = range.upperBound
+            }
             return
         }
     }
@@ -269,7 +281,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        guard let active, active.task === dataTask, active.read.live, active.tag == nil,
+        guard let active = inFlight.first(where: { $0.task === dataTask }), active.read.live, active.tag == nil,
               let http = response as? HTTPURLResponse, http.url == base?.url, http.statusCode == 206,
               http.value(forHTTPHeaderField: "Content-Range") ==
                 "bytes \(active.range.lowerBound)-\(active.range.upperBound - 1)/\(size)",
@@ -296,7 +308,7 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard session === self.session else { return }
         traffic.receive(data.count)
-        guard let active, active.task === dataTask, active.read.live, active.tag != nil,
+        guard let active = inFlight.first(where: { $0.task === dataTask }), active.read.live, active.tag != nil,
               data.count <= active.range.count - active.body.count
         else {
             dataTask.cancel()
@@ -306,24 +318,28 @@ private final class VideoRangeLoader: NSObject, AVAssetResourceLoaderDelegate,
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let active, active.task === task else { return }
-        self.active = nil
+        guard let index = inFlight.firstIndex(where: { $0.task === task }) else { return }
+        let active = inFlight.remove(at: index)
         let read = active.read
         guard read.live else {
             pump()
             return
         }
         guard error == nil, let tag = active.tag, active.validBody,
-              active.range.contains(read.data.currentOffset)
+              active.window.contains(read.data.currentOffset)
         else {
-            read.request.finishLoading(with: URLError(.badServerResponse))
+            failed = true
+            // stop finishes the shared request once, even if its peer is still running.
+            if inFlight.isEmpty { waiting.append(read) }
             stop(URLError(.badServerResponse))
             return
         }
         etag = tag
         traffic.verify(active.range)
         cache.insert(active.range, body: active.body)
-        ahead.completed(active.range)
+        // The two GETs may finish out of order. Advance the sequential cursor once.
+        guard inFlight.isEmpty else { return }
+        ahead.completed(active.window)
         waiting.insert(read, at: 0)
         pump()
     }
