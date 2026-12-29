@@ -73,8 +73,40 @@ class AgentWorktree(unittest.TestCase):
         self.assertEqual(final, original)
         self.cli("verify", result["commit"])
 
+    def test_merge_keeps_both_parents_and_leaves_the_local_git_tree_alone(self):
+        result = self.example("demo", "--merge", "readme")
+        plan = result["preview"]
+        self.assertEqual((result["status"], plan["status"]), ("merged", "clean"))
+        self.assertEqual(plan["ancestor"], result["pin"])
+        self.assertEqual(self.cli("head", "main").decode().strip(), result["commit"])
+        log = json.loads(self.cli("log", "main", "--json"))
+        self.assertEqual(log[0]["parents"], [plan["base"], plan["incoming"]])
+        self.assertEqual(self.cli("cat", "main", EDIT), self.git("show", result["git_tip"] + ":" + EDIT))
+        self.assertEqual(self.cli("cat", "main", README), b"Forecasts update daily.\n")
+        self.assertEqual(self.cli("stat", "main", "unused.bin"), self.cli("stat", result["pin"], "unused.bin"))
+        self.assertEqual(json.loads(self.cli("verify", "main", "--history"))["commits"], 4)
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+        self.assertEqual((self.work / README).read_bytes(), b"One forecast per line.\n")
+        self.assertFalse((self.work / ".git").exists())
+
+    def test_merge_collision_preserves_the_two_versions(self):
+        result = self.example("demo", "--merge", "forecast", status=3)
+        plan = result["preview"]
+        self.assertEqual((result["status"], plan["status"]), ("conflict", "conflict"))
+        self.assertEqual(plan["conflicts"], [EDIT])
+        self.assertEqual(self.cli("head", "main").decode().strip(), plan["base"])
+        self.assertEqual(self.cli("head", "second").decode().strip(), plan["incoming"])
+        self.assertEqual(self.cli("cat", "main", EDIT), b"Sunny\n")
+        self.assertEqual(self.cli("cat", "second", EDIT), b"Rain\n")
+        self.assertEqual(self.cli("cat", plan["ancestor"], EDIT), b"Cloudy\n")
+        self.assertEqual(self.git("rev-parse", "HEAD").decode().strip(), result["git_tip"])
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+
     def test_granted_mode_never_seeds_and_cannot_publish_a_local_task(self):
         self.assertIn("separate grants", self.example("demo", "--r2", status=2))
+        self.example("demo", "--r2", "--merge", "readme", status=2)
+        self.example("start", "--merge", "readme", status=2)
+        self.example("demo", "--peer", "--merge", "forecast", status=2)
         self.assertFalse(self.root.exists())
         original = self.example("start")
         self.assertIn("does not match", self.example("publish", "--r2", status=1))

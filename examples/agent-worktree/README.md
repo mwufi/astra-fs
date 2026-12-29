@@ -33,6 +33,20 @@ python3 -IB "$demo" publish "$job"
 
 Publication requires a clean worktree and a committed change to the forecast alone. The script exports that Git blob to a private temporary file and runs `drift replace` with the saved `--base`. Never push a partial checkout as a complete snapshot. Omitted files would be deleted.
 
+## Merge a second task locally
+
+Use `lab` and `demo` from the first example. Both tasks start from the same Astra pin. The first checks Git object integrity and publishes the committed forecast to `main`. The second uses `drift replace` on a fork called `second`. The demo previews a merge scoped to the second task’s file and reuses the exact commit IDs and scope on success.
+
+```sh
+python3 -IB "$demo" demo "$lab/join" --merge readme
+./drift --store "$lab/join/store" cat main packages/weather/README.md
+python3 -IB "$demo" demo "$lab/clash" --merge forecast || test "$?" = 3
+./drift --store "$lab/clash/store" cat main packages/weather/forecast.txt
+./drift --store "$lab/clash/store" cat second packages/weather/forecast.txt
+```
+
+The first run returns `merged`. Astra keeps `Sunny` and adds `Forecasts update daily.` The local Git checkout stays at its own commit. The second run exits 3 and names the collision in `preview.conflicts`. Both versions remain available for review, `Sunny` on `main` and `Rain` on `second`. Git checks cover object integrity and the permitted file change. This demo uses no signature keys.
+
 ## Try a competing writer and a tight budget
 
 ```sh

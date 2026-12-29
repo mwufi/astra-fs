@@ -13,7 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PLANNER = ROOT / "scripts" / "checkout_plan.py"
 EDIT = "packages/weather/forecast.txt"
-FILES = {EDIT: b"Cloudy\n", "packages/weather/README.md": b"One forecast per line.\n"}
+README = "packages/weather/README.md"
+FILES = {EDIT: b"Cloudy\n", README: b"One forecast per line.\n"}
 
 
 @contextlib.contextmanager
@@ -78,14 +79,17 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--bin", type=Path, default=Path("./drift"))
     parser.add_argument("--r2", action="store_true", help="use an existing workspace via stdin grant")
-    parser.add_argument("--peer", action="store_true", help="let a peer publish first in demo")
+    second = parser.add_mutually_exclusive_group()
+    second.add_argument("--peer", action="store_true", help="let a peer publish first in demo")
+    second.add_argument("--merge", choices=("readme", "forecast"),
+                        help="merge a second local task editing this file in demo")
     parser.add_argument("--max-gets", type=int, help="cold checkout GET limit (default 3)")
     parser.add_argument("--max-get-bytes", type=int, help="cold checkout limit (default 1024)")
     args = parser.parse_args()
     if args.r2 and args.action == "demo":
         parser.error("use separate grants with start and publish")
-    if args.peer and args.action != "demo":
-        parser.error("--peer requires demo")
+    if (args.peer or args.merge) and args.action != "demo":
+        parser.error("--peer and --merge require demo")
     for limit in (args.max_get_bytes, args.max_gets):
         if limit is not None and (args.action == "publish" or not 0 <= limit < 1 << 63):
             parser.error("use a nonnegative checkout limit with start or demo")
@@ -186,6 +190,8 @@ def main():
             or not git("ls-tree", tip, "--", EDIT).startswith(b"100644 blob ")):
         raise ValueError(f"expected only a regular file edit to {EDIT}")
 
+    if args.merge:
+        git("fsck", "--strict", "--full", "--no-progress")
     with tempfile.TemporaryDirectory(dir=state) as temp:
         payload = Path(temp) / "forecast.txt"
         payload.write_bytes(git("cat-file", "blob", f"{tip}:{EDIT}"))
@@ -195,8 +201,27 @@ def main():
     if result.returncode:
         print(json.dumps(dict(task, status="conflict", git_tip=tip)))
         return 3
-    print(json.dumps(dict(task, status="published", git_tip=tip, commit=result.stdout.decode().strip())))
-    return 0
+    published = result.stdout.decode().strip()
+    report = dict(task, status="published", git_tip=tip, commit=published)
+    if args.merge:
+        # Both proposals start at the original pin. Only Astra combines them.
+        path = README if args.merge == "readme" else EDIT
+        peer = state / "second.txt"
+        peer.write_bytes(b"Forecasts update daily.\n" if path == README else b"Rain\n")
+        run(*drift, "fork", pin, "second")
+        proposal = run(*drift, "replace", path, peer, "-b", "second", "--base", pin)
+        incoming = proposal.stdout.decode().strip()
+        merge = (*drift, "merge", incoming, "--base", published, "--allow-path", path)
+        result = run(*merge, "--dry-run", allowed=(0, 3))
+        report["preview"] = json.loads(result.stdout)
+        if not result.returncode:
+            result = run(*merge, allowed=(0, 3))
+        if result.returncode:
+            report.update(status="conflict")
+        else:
+            report.update(status="merged", commit=result.stdout.decode().strip())
+    print(json.dumps(report))
+    return result.returncode
 
 
 if __name__ == "__main__":
