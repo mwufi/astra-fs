@@ -206,6 +206,7 @@ class Snapshot:
             self.reader = _Stream(engine, revision, *self._options)
             self.id, self.entries = self.reader.id, self.reader.entries
         self._frames = OrderedDict()
+        self._on_frame_hit = getattr(engine, "on_frame_hit", None)
         self._bounds = lru_cache(maxsize=64)(self._chunk_bounds)
 
     def close(self):
@@ -285,6 +286,8 @@ class Snapshot:
                 key = (path, pos)
                 if key not in self._frames:
                     self._fill(path, pos, end, bounds[index], bounds[index + 1])
+                elif self._on_frame_hit is not None:
+                    self._on_frame_hit()
                 self._frames.move_to_end(key)
                 frame = self._frames[key]
                 result.extend(frame[offset - pos : end - pos])

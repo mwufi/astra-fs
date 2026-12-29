@@ -72,9 +72,15 @@ class R2Meter:
             with self.lock:
                 self.counts[field] += amount
 
-    def snapshot(self):
+    def frame_hit(self):
+        with self.lock:
+            self.counts["cache_hits"] += 1
+
+    def snapshot(self, metadata_hits=None):
         with self.lock:
             result = dict(self.counts)
+        if metadata_hits is not None:
+            result["cache_hits"] = result.get("cache_hits", 0) + metadata_hits
         result["received_bytes"] = result["pack_bytes"] + result["metadata_bytes"]
         result["get_requests"] = result["pack_requests"] + result["metadata_requests"]
         return result

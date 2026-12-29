@@ -24,7 +24,7 @@ from scripts.astra_auth import validate
 def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     engine = parser.add_mutually_exclusive_group(required=True)
-    engine.add_argument("--bin", type=Path, help="trusted Linux drift executable")
+    engine.add_argument("--bin", type=Path, help="trusted native drift executable")
     engine.add_argument("--reference", action="store_true", help="development only, Python codec")
     parser.add_argument("--store", required=True)
     parser.add_argument("--auth-file", type=Path, required=True)

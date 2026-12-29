@@ -3,11 +3,12 @@
 set -euo pipefail
 
 usage() {
-    echo 'Usage: mac/build.sh [--output DIR] [--universal] [--with-finder] [--with-workspace] [--with-r2] [--app-only | --zip]'
+    echo 'Usage: mac/build.sh [--output DIR] [--universal] [--with-finder] [--with-workspace] [--with-r2] [--with-blood] [--app-only | --zip]'
     echo 'The default build produces an app, a read-only disk image and a SHA-256 file.'
     echo 'Use --with-finder to bundle the live Finder drive.'
     echo 'Use --with-workspace to include a local workspace and the generated sample video.'
     echo 'Use --with-r2 to include the workspace, private R2 helper and bundled Python S3 SDK.'
+    echo 'Use --with-blood to include the verified native engine on Apple Silicon with macOS 15 or newer.'
     echo 'Use --zip to add an app archive or --app-only to skip all packaging.'
 }
 
@@ -22,6 +23,7 @@ mode=dmg
 finder=no
 workspace=no
 r2=no
+blood=no
 arch="$(uname -m)"
 while (($#)); do
     case "$1" in
@@ -34,6 +36,7 @@ while (($#)); do
         --with-finder) finder=yes ;;
         --with-workspace) workspace=yes ;;
         --with-r2) workspace=yes; r2=yes ;;
+        --with-blood) workspace=yes; blood=yes ;;
         --app-only|--zip)
             [[ "$mode" == dmg ]] || fail 'Choose either --app-only or --zip'
             mode="${1#--}" ;;
@@ -47,6 +50,9 @@ case "$arch" in
     *) fail "Unsupported build host $arch" ;;
 esac
 [[ "$(uname -s)" == Darwin ]] || fail 'A macOS build host is required'
+if [[ "$blood" == yes && "$arch" != arm64 ]]; then
+    fail 'Blood builds currently require a native Apple Silicon target'
+fi
 [[ "$output" == /* ]] || output="$PWD/$output"
 mkdir -p "$output"
 output="$(cd "$output" && pwd -P)"
@@ -100,6 +106,10 @@ resources="$app/Contents/Resources"
 exe="$app/Contents/MacOS/$binary"
 mkdir -p "$resources" "$app/Contents/MacOS"
 cat "$info" > "$app/Contents/Info.plist"
+if [[ "$blood" == yes ]]; then
+    minimum=15.0
+    plutil -replace LSMinimumSystemVersion -string "$minimum" "$app/Contents/Info.plist"
+fi
 cat LICENSE > "$resources/LICENSE.txt"
 xcrun --sdk macosx swift -swift-version 5 mac/Packaging/Icon.swift "$work/Astra.iconset"
 iconutil -c icns "$work/Astra.iconset" -o "$resources/Astra.icns"
@@ -113,6 +123,16 @@ if [[ "$workspace" == yes ]]; then
         fail 'Missing workspace directory'
     python3 scripts/media_lab/sample.py "$resources/Workspace/Tide.mp4"
     [[ -s "$resources/Workspace/Tide.mp4" ]] || fail 'Missing sample video'
+fi
+if [[ "$blood" == yes ]]; then
+    mkdir -p "$app/Contents/Helpers"
+    native="$app/Contents/Helpers/drift"
+    args=(--emit-binary "$native")
+    if [[ -n "${ASTRA_BLOOD_ARCHIVE:-}" ]]; then args+=(--archive "$ASTRA_BLOOD_ARCHIVE"); fi
+    bash scripts/check-blood-mac.sh "${args[@]}"
+    codesign --force --sign - --options runtime --timestamp=none --identifier "$bundle.blood" "$native"
+    codesign --verify --strict "$native"
+    printf 'drift\n' > "$resources/Workspace/blood-engine"
 fi
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"

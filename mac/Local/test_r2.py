@@ -8,6 +8,7 @@ import io
 import json
 import os
 import select
+import shutil
 import stat
 import subprocess
 import sys
@@ -139,6 +140,15 @@ class Packaged(unittest.TestCase):
         subprocess.run(
             ["bash", HERE / "package.sh", cls.package, "--with-r2"], check=True, timeout=180
         )
+        cls.engine = "reference"
+        if os.environ.get("ASTRA_TEST_BLOOD"):
+            source = Path(os.environ["ASTRA_TEST_BLOOD"]).resolve(strict=True)
+            helpers = cls.package.parents[1] / "Helpers"
+            helpers.mkdir()
+            shutil.copyfile(source, helpers / "drift")
+            (helpers / "drift").chmod(0o755)
+            (cls.package / "blood-engine").write_bytes(b"drift\n")
+            cls.engine = "blood"
         cls.command = [sys.executable, "-ISB", "-c", BOOTSTRAP, cls.package, "--home"]
 
     def setUp(self):
@@ -292,6 +302,7 @@ class Packaged(unittest.TestCase):
             with self.gateway(self.root / "second") as (_, peer):
                 pin = peer("head").decode().strip()
                 before = json.loads(peer("meter", name="viewer"))
+                self.assertEqual(before["engine"], self.engine)
                 self.assertEqual(before["r2"]["pack_bytes"], 0)
                 self.assertGreater(before["r2"]["metadata_bytes"], 0)
                 self.assertEqual(

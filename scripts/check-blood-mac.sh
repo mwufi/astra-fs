@@ -5,13 +5,14 @@ umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 usage() {
-    echo 'Usage: scripts/check-blood-mac.sh [--archive FILE] [--strict]'
+    echo 'Usage: scripts/check-blood-mac.sh [--archive FILE] [--strict] [--emit-binary NEW_FILE]'
     echo 'Downloads the pinned release unless given a local archive.'
     echo 'Use --strict to fail on known filesystem limitations too.'
 }
 fail() { echo "$*" >&2; exit 1; }
 
 archive=
+emit=
 strict=no
 while (( $# )); do
     case "$1" in
@@ -20,6 +21,11 @@ while (( $# )); do
             archive=$2
             shift ;;
         --strict) strict=yes ;;
+        --emit-binary)
+            [[ -n ${2:-} && ! -e $2 && ! -L $2 && -d $(dirname "$2") ]] ||
+                fail 'Expected a new file in an existing directory'
+            emit=$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")
+            shift ;;
         --help|-h) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -154,3 +160,9 @@ else
 fi
 echo "Native arm64 build, Blood tests and demo passed. Filesystem limitations observed: $gaps"
 [[ $strict != yes || $gaps == 0 ]] || fail 'Strict filesystem checks failed'
+if [[ -n $emit ]]; then
+    (set -C; cat "$work/src/drift" > "$emit")
+    chmod 755 "$emit"
+    isolated codesign --verify --strict "$emit"
+    isolated xcrun lipo -verify_arch arm64 "$emit"
+fi

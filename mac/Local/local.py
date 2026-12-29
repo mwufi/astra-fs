@@ -149,6 +149,28 @@ def prepare(home):
         sync(home.parent)
 
 
+def engine_options():
+    """Resolve the bundled engine without trusting the caller's PATH or home."""
+    marker = ROOT / "blood-engine"
+    if not marker.exists() and not marker.is_symlink():
+        return ["--reference"]
+    contents = ROOT.parent.parent
+    binary = contents / "Helpers/drift"
+    if (
+        marker.is_symlink()
+        or not marker.is_file()
+        or marker.read_bytes() != b"drift\n"
+        or contents.name != "Contents"
+        or ROOT.parent.name != "Resources"
+        or binary.parent.is_symlink()
+        or binary.is_symlink()
+        or not binary.is_file()
+        or not os.access(binary, os.X_OK)
+    ):
+        raise ValueError("invalid packaged Blood engine")
+    return ["--bin", str(binary)]
+
+
 @contextlib.contextmanager
 def workspace(home):
     from scripts import astra_auth, astra_gateway
@@ -180,7 +202,7 @@ def workspace(home):
             raise ValueError("missing local identity")
         args = astra_gateway.options(
             [
-                "--reference",
+                *engine_options(),
                 "--store",
                 str(home / "objects"),
                 "--auth-file",

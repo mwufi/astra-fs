@@ -274,7 +274,7 @@ def workspace(home, config, store, stopping):
             mark(home, identity + b"ready\n")
         args = astra_gateway.options(
             [
-                "--reference",
+                *local.engine_options(),
                 "--store",
                 store,
                 "--auth-file",
@@ -285,8 +285,15 @@ def workspace(home, config, store, stopping):
                 "0",
             ]
         )
-        with astra_gateway.serve(args) as server, local.publish_port(home / "access", server):
-            yield server
+        # Start the relay after the SDK has built the single scoped store. Close
+        # the native readers before the relay to allow their final acknowledgments.
+        with contextlib.ExitStack() as relay, astra_gateway.serve(args) as server:
+            if args.bin:
+                import r2_native
+
+                relay.enter_context(r2_native.transport(server.origin.repo.io.store))
+            with local.publish_port(home / "access", server):
+                yield server
     finally:
         os.close(lock)
 
@@ -392,8 +399,11 @@ def main():
             with workspace(home, config, store, stopping) as server:
                 if not stopping.is_set():
                     cache = server.origin.repo.cache
+                    if server.origin.engine:
+                        server.origin.engine.on_frame_hit = meter.frame_hit
                     server.storage_meter = lambda: {
-                        "r2": dict(meter.snapshot(), cache_hits=cache.hits)
+                        "engine": "blood" if server.origin.engine else "reference",
+                        "r2": meter.snapshot(cache.hits),
                     }
                     announced = True
                     local.serve(server, stopping)
