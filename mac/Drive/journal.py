@@ -161,16 +161,19 @@ class Pages:
         page = self.cache.get((pin, path, start))
         return page if isinstance(page, bytes) else None
 
-    def _fetch(self, pin, path, size, start, end):
+    def _fetch(self, pin, path, size, start, end, read=None):
         out = io.BytesIO()
-        self.api.read(pin, path, out, size, start, end - start)
+        if read is None:
+            read = self.api.read
+        read(pin, path, out, size, start, end - start)
         data = out.getvalue()
         if len(data) != end - start or not data:
             raise OSError(errno.EIO, "Incomplete pinned range")
         self.received += len(data)
         return data
 
-    def part(self, pin, path, size, start, end):
+    def part(self, pin, path, size, start, end, *, read=None):
+        """A custom reader may drop the caller's cache lock for immutable I/O only."""
         if not 0 <= start <= end <= size:
             raise OSError(errno.EINVAL, "Invalid pinned range")
         # A scattered seek gets one small verified range. A second miss in
@@ -184,8 +187,9 @@ class Pages:
                 if page is None:
                     dense, self._dense = self._dense, None
                     if dense != (pin, path):
-                        data = self._fetch(pin, path, size, start, end)
-                        self.cache[key] = self._Probe(start, data)
+                        data = self._fetch(pin, path, size, start, end, read)
+                        # A full page may have arrived while this probe was in flight.
+                        self.cache.setdefault(key, self._Probe(start, data))
                         if len(self.cache) > self.limit:
                             self.cache.popitem(last=False)
                         return data
@@ -216,7 +220,7 @@ class Pages:
                 prior = self.cache.get(key)
                 data = prior.data if isinstance(prior, self._Probe) and prior.start == first else b""
                 if first + len(data) < limit:
-                    data += self._fetch(pin, path, size, first + len(data), limit)
+                    data += self._fetch(pin, path, size, first + len(data), limit, read)
                 for pos in range(first, limit, PAGE):
                     self.cache[pin, path, pos] = data[pos - first : pos - first + PAGE]
                     self.cache.move_to_end((pin, path, pos))

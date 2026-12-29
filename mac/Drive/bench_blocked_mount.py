@@ -90,10 +90,10 @@ def rpc_jobs(fs, sources):
 def measure(fs, jobs):
     entered, release, expired = threading.Event(), threading.Event(), threading.Event()
     start = None
-    read = fs.api.read
+    read = type(fs.api).read
     fetches = []
 
-    def gated(pin, path, *args):
+    def gated(api, pin, path, *args):
         nonlocal start
         fetches.append(path)
         if path == COLD and not entered.is_set():
@@ -102,7 +102,7 @@ def measure(fs, jobs):
             if not release.wait(3):  # Independent backstop below the NFS RPC timeout.
                 expired.set()
                 release.set()
-        return read(pin, path, *args)
+        return read(api, pin, path, *args)
 
     def timed(name):
         operation, expected = jobs[name]
@@ -113,7 +113,7 @@ def measure(fs, jobs):
             raise AssertionError(f"incorrect {ROLES[name]} result")
         return begin, end
 
-    with patch.object(fs.api, "read", gated), ThreadPoolExecutor(3) as pool:
+    with patch.object(type(fs.api), "read", gated), ThreadPoolExecutor(3) as pool:
         futures = {COLD: pool.submit(timed, COLD)}
         try:
             if not entered.wait(3):

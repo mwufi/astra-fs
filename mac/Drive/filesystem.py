@@ -140,6 +140,10 @@ class Node:
     edit: Edit | None = None
 
 
+class _ReaderBusy(Exception):
+    """Retry the pinned lookup after the current miss populates the cache."""
+
+
 class FileSystem:
     """Single-writer journal with concurrent pinned reads and async publication."""
 
@@ -164,6 +168,10 @@ class FileSystem:
         self.upload_metadata = access.get("upload_metadata") is True
         self.lock = threading.RLock()
         self.sync_lock = threading.Lock()
+        self._idle = threading.Condition(self.lock)
+        self._reader = None
+        self._fetching = False
+        self._reads = 0
         self.closed = False
         self.changed = threading.Event()
         self.delay = delay
@@ -460,6 +468,18 @@ class FileSystem:
 
     @operation
     def read(self, ino, offset, count):
+        return self._read(ino, offset, count, self.pages.part)
+
+    @operation
+    def read_with_attrs(self, ino, offset, count):
+        """Capture bytes and post-READ attributes from one inode generation."""
+        attrs = self.getattr(ino)
+        # Preserve subclass overlays and adapters with their own page providers.
+        if type(self).read is not FileSystem.read or type(self.pages) is not Pages:
+            return self.read(ino, offset, count), attrs
+        return self._read(ino, offset, count, self._pinned_part), attrs
+
+    def _read(self, ino, offset, count, part):
         node = self._node(ino)
         if node.kind != "file":
             fail(errno.EISDIR if node.kind == "dir" else errno.EINVAL)
@@ -471,7 +491,50 @@ class FileSystem:
             return self.system[node.path][1][offset:offset + count]
         if node.edit:
             return self.journal.read(self.pages, node.edit, offset, count)
-        return self.pages.part(self.pin, node.path, node.size, offset, min(node.size, offset + count))
+        return part(self.pin, node.path, node.size, offset, min(node.size, offset + count))
+
+    def _pinned_part(self, pin, path, size, start, end):
+        # Never revisit the live inode after releasing the lock. Refresh,
+        # rename or a local edit may have changed its mapping in the meantime.
+        self._reads += 1
+        try:
+            while True:
+                # A miss waiting for the reader did not consume the promotion
+                # hint. Restore it before letting the next caller use the cache.
+                dense = self.pages._dense
+                try:
+                    return self.pages.part(pin, path, size, start, end, read=self._read_range)
+                except _ReaderBusy:
+                    self.pages._dense = dense
+                    self._idle.wait()
+                    if self.closed:
+                        fail(errno.ESTALE)
+        finally:
+            self._reads -= 1
+            if self.closed and not self._reads:
+                self._idle.notify_all()
+
+    def _read_range(self, *args):
+        # Called under the inode lock only on a miss. Keep one dedicated
+        # connection so ordinary reads and mutations retain exclusive use of api.
+        if self.closed:
+            fail(errno.ESTALE)
+        if self._fetching:
+            raise _ReaderBusy
+        if self._reader is None:
+            reader = astra.Gateway.session(self.api.origin, self.api.token)
+            reader.read_attempts = self.api.read_attempts
+            reader.operation_timeout = self.api.operation_timeout
+            self._reader = reader
+        self._fetching = True
+        lock = self.lock
+        lock.release()
+        try:
+            self._reader.read(*args)
+        finally:
+            lock.acquire()
+            self._fetching = False
+            self._idle.notify_all()
 
     def _edit(self, node):
         self._check(node.path)
@@ -1292,7 +1355,11 @@ class FileSystem:
         with self.sync_lock, self.lock:
             if not self.closed:
                 self.closed = True
+                self._idle.notify_all()
+                self._idle.wait_for(lambda: not self._reads)
                 with ExitStack() as cleanup:
+                    if self._reader is not None:
+                        cleanup.callback(self._reader.close)
                     cleanup.callback(self.remote.close)
                     cleanup.callback(self.api.close)
                     self.journal.close()

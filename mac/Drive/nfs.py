@@ -178,6 +178,8 @@ class _Protocol:
         self.retained = {}
         self.unlinked = set()
         self.lock = threading.Lock()
+        self._idle = threading.Condition()
+        self._reads = 0
 
     def handle(self, ino):
         return _q(ino) + hmac.digest(self.key, _q(ino), "sha256")[:16]
@@ -349,8 +351,12 @@ class _Protocol:
             args.done()
             if pos > _MAX_SIZE:
                 raise _Status(27)
-            data = self.fs.read(ino, pos, count)
-            attr = self.fs.getattr(ino)
+            combined = getattr(self.fs, "read_with_attrs", None)
+            if combined is not None:
+                data, attr = combined(ino, pos, count)
+            else:
+                data = self.fs.read(ino, pos, count)
+                attr = self.fs.getattr(ino)
             eof = pos + len(data) >= attr["size"]
             if len(data) > count or (count and not data and not eof):
                 raise _Status(5)
@@ -469,6 +475,7 @@ class _Protocol:
 
     def request(self, data):
         args = _XDR(data)
+        args.received = data.received if isinstance(data, _Call) else time.monotonic()
         xid = args.u()
         prefix = _u(xid, 1, 0, 0, 0)  # REPLY, MSG_ACCEPTED, empty verifier
         try:
@@ -492,11 +499,26 @@ class _Protocol:
             if not self._authorized(auth, creds):
                 return _u(xid, 1, 1, 1, 5)  # AUTH_TOOWEAK
             with self.lock:
+                # Hold admission closed while draining earlier READs. Only READ
+                # leaves this lock, so LOOKUP probes and replay stay serialized.
+                if program == _MOUNT or proc not in (1, 6):
+                    with self._idle:
+                        self._idle.wait_for(lambda: self._reads == 0)
                 if program == _MOUNT:
                     return prefix + self._mount(proc, args)
                 if proc >= len(_ERROR_ATTRS):
                     return prefix + _u(3)
+                if proc != 6:
+                    return prefix + _u(0) + self._dispatch(proc, args)
+                with self._idle:
+                    self._reads += 1
+            try:
                 return prefix + _u(0) + self._dispatch(proc, args)
+            finally:
+                with self._idle:
+                    self._reads -= 1
+                    if not self._reads:
+                        self._idle.notify_all()
         except _Malformed:
             return prefix + _u(4)  # GARBAGE_ARGS
 
@@ -506,7 +528,7 @@ class _Protocol:
         if proc in _MUTATIONS:
             key = hashlib.sha256(args.data).digest()
             saved = self.replies.get(key)
-            if saved and saved[0] > time.monotonic():
+            if saved and saved[0] > args.received:
                 return saved[1]
         try:
             result = _u(0) + self._nfs(proc, args)
@@ -548,7 +570,14 @@ def _receive(client, length, deadline):
     return data
 
 
-def _record(client):
+class _Call(bytes):
+    """Timestamp a complete RPC before either READ barrier can delay replay."""
+
+    def __init__(self, data):
+        self.received = time.monotonic()
+
+
+def _record(client, record_type=bytes):
     # Idle mounts must survive a long sleep. Once a record starts, limit both
     # its size and how long the peer can occupy a worker with partial data.
     client.settimeout(None)
@@ -565,20 +594,84 @@ def _record(client):
             raise _Malformed
         data.extend(_receive(client, count, deadline))
         if marker & 0x80000000:
-            return bytes(data)
+            return record_type(data)
     raise _Malformed
 
 
 class _Worker(socketserver.BaseRequestHandler):
+    _LIMIT = 4
+    # CALL, RPC v2, NFS v3, GETATTR or READ. The XID precedes these words.
+    _GETATTR = _u(0, 2, _NFS, 3, 1)
+    _READ = _u(0, 2, _NFS, 3, 6)
+
+    class _Reader:
+        """Wait indefinitely for the first byte without changing the shared fd to blocking."""
+
+        def __init__(self, client):
+            import select
+
+            self.recv = client.recv
+            self.timeout = client.settimeout
+            self.ready = select.poll()
+            self.ready.register(client, select.POLLIN)
+
+        def settimeout(self, seconds):
+            if seconds is None:
+                self.ready.poll()
+            else:
+                self.timeout(seconds)
+
     def handle(self):
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
         client = self.request
-        try:
-            while True:
-                reply = self.server.protocol.request(_record(client))
-                client.settimeout(15)
-                client.sendall(_u(len(reply) | 0x80000000) + reply)
-        except (OSError, EOFError, _Malformed):
-            return
+        reader = self._Reader(client)
+        send_lock = threading.Lock()
+
+        def abort():
+            # Wake an idle reader on background failure, even if the peer stays open.
+            with contextlib.suppress(OSError):
+                client.shutdown(socket.SHUT_RDWR)
+
+        def exchange(data):
+            try:
+                reply = self.server.protocol.request(data)
+            except BaseException:
+                abort()
+                raise
+            with send_lock:
+                try:
+                    sender.sendall(_u(len(reply) | 0x80000000) + reply)
+                except BaseException:
+                    abort()  # A partial frame makes the entire stream unusable.
+                    raise
+
+        # dup separates Python timeouts, but both wrappers share O_NONBLOCK.
+        client.settimeout(15)
+        with client.dup() as sender, ThreadPoolExecutor(self._LIMIT) as pool:
+            sender.settimeout(15)
+            pending = set()
+            try:
+                while True:
+                    if len(pending) == self._LIMIT:
+                        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                        for task in done:
+                            task.result()
+                    data = _record(reader, _Call)
+                    # A CALL needs at least ten words. Protocol still validates every call.
+                    call = data[4:24] if len(data) >= 40 else None
+                    if call == self._READ:
+                        pending.add(pool.submit(exchange, data))
+                        continue
+                    # GETATTR needs only local metadata. Keep it on the socket
+                    # thread. All other procedures are stream ordering barriers.
+                    if call != self._GETATTR:
+                        for task in pending:
+                            task.result()
+                        pending.clear()
+                    exchange(data)
+            except (OSError, EOFError, _Malformed):
+                return
 
 
 class _Server(socketserver.ThreadingUnixStreamServer):

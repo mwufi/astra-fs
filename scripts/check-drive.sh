@@ -25,6 +25,10 @@ echo "Checking drive behavior on $pin with temporary loopback storage"
         mac/Drive/test_rename_recovery.py \
         mac/Drive/test_eject_recovery.py \
         mac/Local/test_restart.py \
+        mac/Drive/test_read_snapshot.py \
+        mac/Drive/test_worker.py \
+        mac/Drive/test_rpc_order.py \
+        mac/Drive/test_nfs_replay.py \
         mac/Drive/test_filesystem.py \
         tests/test_astra_gateway.py \
         tests/test_astra_sync.py \

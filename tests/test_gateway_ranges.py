@@ -6,8 +6,11 @@ import contextlib
 import random
 import socket
 import sys
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +64,42 @@ class Ranges(unittest.TestCase):
         self.check(6 * PAGE, 8)
         self.check(10 * PAGE + 1, 8)
         self.assertEqual(self.calls[-1], (10 * PAGE + 1, 8))
+
+    def test_waiting_miss_keeps_full_page_promotion(self):
+        fs = FileSystem.__new__(FileSystem)
+        fs.pages = self.pages
+        fs.lock = threading.RLock()
+        fs._idle = threading.Condition(fs.lock)
+        fs._reads = 0
+        fs.closed = fs._fetching = False
+        entered, release = threading.Event(), threading.Event()
+
+        def gated(pin, path, *args):
+            if path == "other":
+                entered.set()
+                self.assertTrue(release.wait(3))
+            self.read(pin, path, *args)
+
+        fs._reader = SimpleNamespace(read=gated)
+
+        def cold_read():
+            with fs.lock:
+                return fs._pinned_part("a", "other", len(self.body), 0, 4096)
+
+        self.check(0, 4096)
+        with ThreadPoolExecutor(1) as pool:
+            cold = pool.submit(cold_read)
+            self.assertTrue(entered.wait(3))
+            with fs.lock:
+                self.check(PAGE - 4096, 4096)
+                # The cold read cannot clear its busy flag until this miss waits.
+                release.set()
+                got = fs._pinned_part("a", "clip", len(self.body), PAGE + 4096, PAGE + 8192)
+            self.assertEqual(cold.result(), self.body[:4096])
+        self.assertEqual(got, self.body[PAGE + 4096:PAGE + 8192])
+        self.check(PAGE + 8192, 4096)
+        self.assertEqual(self.calls, [(0, PAGE), (0, PAGE), (PAGE, PAGE)])
+        self.assertEqual(self.pages.received, 3 * PAGE)
 
     def test_partial_tail_and_mixed_multi_page_reads(self):
         self.check(12 * PAGE + 5, 16)
