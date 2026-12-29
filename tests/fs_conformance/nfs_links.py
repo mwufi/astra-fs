@@ -81,6 +81,11 @@ class Client:
         reply.done()
         return handle
 
+    def walk(self, parent, path):
+        for part in path.split(b"/"):
+            parent = self.lookup(parent, part)
+        return parent
+
     def readlink(self, handle):
         attrs = self.call(1, opaque(handle))
         check(attrs.uint() == NF3LNK, "GETATTR did not return NF3LNK")
@@ -142,6 +147,10 @@ class LinkTests(unittest.TestCase):
         self.alias = self.fixture / "folder/alias"
         self.alias.symlink_to(TARGET.decode())
         (self.fixture / "folder/dangling").symlink_to("absent")
+        modules = self.fixture / "node_modules"
+        (modules / ".bin").mkdir(parents=True)
+        (modules / "pkg/bin").mkdir(parents=True)
+        (modules / "pkg/bin/tool").write_bytes(b"tool")
 
         # Seed the store before booting the gateway. Reading an existing link
         # must be testable independently of NFS and gateway creation support.
@@ -182,9 +191,7 @@ class LinkTests(unittest.TestCase):
         target = self.client.readlink(alias)
         self.assertEqual(target, TARGET)
         # The NFS client resolves the target from the containing directory.
-        handle = self.folder
-        for part in target.split(b"/"):
-            handle = self.client.lookup(handle, part)
+        handle = self.client.walk(self.folder, target)
         self.client.write(handle, b"edit")
         self.alias.write_bytes(b"edit")
         for publish in (False, True):
@@ -193,9 +200,7 @@ class LinkTests(unittest.TestCase):
             link = self.client.lookup(self.folder, b"alias")
             self.assertEqual(self.client.readlink(link), TARGET)
             for path in ("folder/files/動画", "files/動画"):
-                handle = self.client.root
-                for name in path.split("/"):
-                    handle = self.client.lookup(handle, name.encode())
+                handle = self.client.walk(self.client.root, path.encode())
                 self.assertEqual(self.client.read(handle), (self.fixture / path).read_bytes())
 
     def test_safe_creation(self):
@@ -207,8 +212,26 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(self.client.readlink(handle), TARGET)
         self.assertEqual(self.repo.snapshot().entries["folder/created"]["target"], TARGET.decode())
 
+    def test_contained_parent_links(self):
+        for path, target in (("folder/parent", "../files/動画"),
+                             ("node_modules/.bin/tool", "../pkg/bin/tool")):
+            with self.subTest(path=path):
+                local = self.fixture / path
+                local.symlink_to(target)
+                directory, name = path.encode().rsplit(b"/", 1)
+                parent = self.client.walk(self.client.root, directory)
+                self.client.symlink(parent, name, target.encode())
+                self.drive.restart(publish=True)
+                self.connect()
+                parent = self.client.walk(self.client.root, directory)
+                handle = self.client.lookup(parent, name)
+                stored = self.client.readlink(handle)
+                self.assertEqual(stored, target.encode())
+                resolved = self.client.walk(parent, stored)
+                self.assertEqual(self.client.read(resolved), local.read_bytes())
+
     def test_reject_unsafe_targets(self):
-        for target in (b"", b"/absolute", b"../outside", b"files/../../outside",
+        for target in (b"", b"/absolute", b"../../outside", b"files/../../../outside",
                        b"files/../doc", b"bad\0target", b"\xff"):
             with self.subTest(target=target):
                 self.client.symlink(self.folder, b"escape", target, (1, 13, 22))
