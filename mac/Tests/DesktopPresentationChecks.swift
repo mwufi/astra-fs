@@ -139,29 +139,39 @@ struct DesktopPresentationChecks {
                        local: false, r2: true, quality: "Original")
         }
 
+        // Reproduce a 71.5 MB movie with 77.45% read. Playback state is independent.
+        let clipSize: Int64 = 71_500_000
+        let read = clipSize * 7745 / 10_000
+        for start in stride(from: Int64(0), to: read, by: Int(span)) {
+            fetch(start..<min(start + span, read))
+        }
+        let clip = VideoMeter(usage: history.reading(original, traffic), size: clipSize,
+                              local: true, r2: false, quality: nil)
+        precondition(clip.readSummary == "\(fileBytes(read)) read from this file")
+        precondition(clip.transfers == "Player received \(fileBytes(read)) locally")
+        traffic = VideoTraffic()
+
         // Seek near EOF, then overlap half the first range. No media allocation.
-        precondition(meter().percent == "0%")
+        precondition(meter().readSummary == "0 B read from the original")
         let end = size - 1
         fetch((end - span)..<end)
         fetch((end - span / 2)..<size)
         let seek = meter()
         precondition(seek.usage.selected.unique == span + 1 && seek.usage.repeated == span / 2)
-        precondition(!seek.exceedsFileSize && !seek.transfers.contains("across qualities"))
-        precondition(seek.percent == (0.0001).formatted(.percent.precision(.fractionLength(2))))
+        precondition(seek.readSummary == "\(fileBytes(span + 1)) read from the original")
+        precondition(!seek.transfers.contains("across qualities"))
+        precondition(seek.transfers.contains("\(fileBytes(span / 2)) in repeat reads"))
 
         // Cover all but one byte. Both sizes round to the same GB label, and
         // cumulative delivery already exceeds file size before full coverage.
-        var offset: Int64 = 1
-        while offset < end - span {
-            let next = min(offset + span, end - span)
-            fetch(offset..<next)
-            offset = next
+        for start in stride(from: Int64(1), to: end - span, by: Int(span)) {
+            fetch(start..<min(start + span, end - span))
         }
         let almost = meter()
-        precondition(almost.exceedsFileSize && almost.percent == ">99.99%")
-        precondition(almost.coverage == "\(fileBytes(1)) left to verify")
+        precondition(almost.usage.received > size && almost.usage.selected.unique == size - 1)
+        precondition(almost.readSummary == "\(fileBytes(size - 1)) read from the original")
         fetch(0..<1)
-        precondition(meter().percent == "100%" && meter().usage.repeated == span / 2)
+        precondition(meter().usage.selected.unique == size && meter().usage.repeated == span / 2)
         history.finish(original, traffic)
         traffic = VideoTraffic()
         fetch(0..<span)
@@ -169,12 +179,13 @@ struct DesktopPresentationChecks {
         traffic.receive(4096)
         let switched = VideoMeter(usage: history.reading(preview, traffic), size: 2 * span,
                                   local: false, r2: true, quality: "Preview")
-        precondition(switched.exceedsFileSize && switched.percent == (0.5).formatted(.percent))
+        precondition(switched.readSummary == "\(fileBytes(span)) read from the preview")
         precondition(switched.usage.selected.unique == span)
         precondition(switched.usage.otherUnique == size && switched.usage.repeated == span / 2)
         precondition(switched.usage.received == size + span + span / 2 + 4096)
         precondition(switched.usage.unverified == 4096 && switched.transfers.contains("across qualities"))
         try render(VStack(spacing: 20) {
+            clip
             seek
             almost
             switched

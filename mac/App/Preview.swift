@@ -251,37 +251,19 @@ struct VideoMeter: View {
         count == 0 ? "0 B" : fileBytes(count)
     }
 
-    var percent: String {
-        let read = usage.selected.unique
-        guard size > 0, read > 0 else { return "0%" }
-        if read == size { return "100%" }
-        let share = Double(read) / Double(size)
-        if share < 0.0001 { return "<0.01%" }
-        if share > 0.9999 { return ">99.99%" }
-        return share.formatted(.percent.precision(.fractionLength(0...2)))
-    }
-
-    var coverage: String {
-        let read = usage.selected.unique
-        let checked = amount(read), total = amount(size)
-        // Rounded sizes can match even with missing ranges in a large file.
-        if read < size && checked == total { return "\(amount(size - read)) left to verify" }
-        return "\(checked) of \(total)"
+    var readSummary: String {
+        let source = quality.map { "the \($0.lowercased())" } ?? "this file"
+        return "\(amount(usage.selected.unique)) read from \(source)"
     }
 
     var transfers: String {
         var detail = "Player received \(amount(usage.received))"
         if local { detail += " locally" }
-        if r2 { detail += " from the helper" }
-        detail += usage.received > usage.selected.received ? " across qualities" : " this session"
-        var breakdown: [String] = []
-        if usage.repeated > 0 { breakdown.append("\(amount(usage.repeated)) in repeat reads") }
-        if usage.unverified > 0 { breakdown.append("\(amount(usage.unverified)) unverified") }
-        if !breakdown.isEmpty { detail += "\n" + breakdown.joined(separator: " · ") }
+        if usage.received > usage.selected.received { detail += " across qualities" }
+        else if r2 { detail += " from the helper" }
+        if usage.repeated > 0 { detail += " · \(amount(usage.repeated)) in repeat reads" }
         return detail
     }
-
-    var exceedsFileSize: Bool { size > 0 && usage.received > size }
 
     private func row(_ label: String, _ count: Int64, bytes: Bool = true) -> some View {
         HStack(alignment: .firstTextBaseline) {
@@ -301,7 +283,7 @@ struct VideoMeter: View {
             row("Received by player", usage.received)
             row("Unverified", usage.unverified)
             Divider()
-            Text("Verified data").font(.headline)
+            Text("Verified ranges").font(.headline)
             row(quality.map { "Unique \($0.lowercased()) data" } ?? "Unique file data",
                 usage.selected.unique)
             if quality != nil {
@@ -312,7 +294,8 @@ struct VideoMeter: View {
             row("Total verified", usage.verified).fontWeight(.semibold)
             Divider()
             Group {
-                Text("Seeking can fetch the same bytes again. Requests include read-ahead. Partial or rejected data stays unverified.")
+                Text("Playback can start with part of the file. Astra checks each range before use. Partial or rejected responses stay unverified.")
+                Text("Seeking can fetch the same bytes again. Repeat reads and quality changes can push the player total above the file size.")
                 if r2 {
                     Text("The player receives data from the local helper. Its R2 reads in Workspace details can overlap with the player total.")
                 } else {
@@ -327,29 +310,24 @@ struct VideoMeter: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("\(percent) verified").font(.headline).monospacedDigit()
-                Spacer()
-                Text([quality, coverage].compactMap { $0 }.joined(separator: " · "))
-                    .foregroundStyle(.secondary).monospacedDigit()
+                Text(readSummary).font(.callout.weight(.medium)).monospacedDigit()
+                    .accessibilityLabel(quality.map { "Unique \($0.lowercased()) data read" } ?? "Unique file data read")
+                    .accessibilityValue(usage.selected.unique == 1 ? "1 byte" : "\(usage.selected.unique.formatted()) bytes")
+                Spacer(minLength: 8)
                 Button { showingDetails.toggle() } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.plain).help("Show preview transfer details")
-                    .accessibilityLabel("Show preview transfer details")
+                    .buttonStyle(.plain).help("Show video read details")
+                    .accessibilityLabel("Show video read details")
                     .popover(isPresented: $showingDetails) { details }
             }
-            ProgressView(value: Double(usage.selected.unique), total: Double(max(1, size)))
-                .controlSize(.small).accessibilityLabel("Unique file data verified")
-                .accessibilityValue(percent)
-                .help("Each verified byte counts once for the selected video, including read-ahead.")
-            VStack(alignment: .leading, spacing: 2) {
+            Group {
+                Text("Each byte counts once, including data read ahead.")
                 Text(transfers).monospacedDigit()
-                if exceedsFileSize {
-                    Text("The total can exceed the file size. The bar counts each byte once.")
-                }
             }
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .font(.caption).foregroundStyle(.secondary)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
     }
 }
