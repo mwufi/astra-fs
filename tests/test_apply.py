@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
@@ -258,6 +259,47 @@ class ApplyTests(unittest.TestCase):
         dest = self.root / "broken"
         self.cli("checkout", tip, dest, "--only", filename, expect=1)
         self.assertFalse(dest.exists(), "a corrupt long file left a partial tree")
+
+    def test_bundle_sources_open_one_component_at_a_time(self):
+        # The relative name fits v1, but adding the bundle prefix exceeds PATH_MAX.
+        part = "p" * 63
+        parents = [part] * 63
+        source = "/".join([*parents, part])
+        self.assertEqual(len(source), 4095)
+        (self.bundle / "payload").write_bytes(self.payload)
+        with ExitStack() as stack:
+            fd = os.open(self.bundle, os.O_RDONLY | os.O_DIRECTORY)
+            stack.callback(os.close, fd)
+            for name in parents:
+                os.mkdir(name, dir_fd=fd)
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+                stack.callback(os.close, fd)
+            os.rename(self.bundle / "files", "extra", dst_dir_fd=fd)
+            os.rename(self.bundle / "payload", part, dst_dir_fd=fd)
+
+        # Both inputs exist. Only the second is within the 64 component limit.
+        too_deep = "/".join([*parents, "extra", "input"])
+        self.apply([{"op": "create", "path": "new", "source": too_deep}], expect=1)
+        tip = self.apply([{"op": "create", "path": "new", "source": source}])
+        self.assertEqual(self.cli("cat", tip, "new"), self.payload)
+
+    def test_manifest_at_byte_limit_and_unsafe_bundle_inputs(self):
+        ops = [
+            {"op": "create", "path": "old/new", "source": "files/input"},
+            {"op": "symlink", "path": "archive/current", "target": "../old/new"},
+        ]
+        self.manifest.write_bytes(json.dumps({"v": 1, "ops": ops}).encode().ljust(1 << 20))
+        alias = self.root / "alias"
+        alias.symlink_to(self.bundle, target_is_directory=True)
+        self.cli("apply", alias / "ops.json", "--base", self.base, expect=1)
+        fifo = self.bundle / "fifo"
+        os.mkfifo(fifo)
+        self.cli("apply", fifo, "--base", self.base, expect=1)
+        tip = self.cli("apply", self.manifest, "--base", self.base).decode().strip()
+        dest = self.root / "out"
+        self.cli("checkout", tip, dest)
+        self.assertEqual(os.readlink(dest / "archive/current"), "../old/new")
+        self.assertEqual((dest / "archive/current").read_bytes(), self.payload)
 
     def test_bad_schema_and_unsafe_manifest(self):
         for data in [

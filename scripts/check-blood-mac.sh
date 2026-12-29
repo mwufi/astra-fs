@@ -117,16 +117,20 @@ else
     expect_error "$?" 'no such branch: MAIN$'
 fi
 
-echo changed > payload
-echo '{"v":1,"ops":[{"op":"replace","path":"file","source":"payload"}]}' > ops.json
-if tip=$(drift apply "$work/ops.json" --base "$base" 2>error); then
-    [[ $(drift head main) == "$tip" && $(drift cat "$tip" file) == changed ]] ||
-        fail 'Incorrect apply result'
-else
-    expect_error "$?" 'No such file or directory /proc/self/fd/[0-9]+/ops\.json$'
-    [[ $(drift head main) == "$base" ]] || fail 'Failed apply moved main'
-    limited 'apply requires /proc/self/fd for its manifest and sources'
-fi
+mkdir payloads
+echo changed > payloads/new
+cat > ops.json <<'JSON'
+{"v":1,"ops":[
+  {"op":"replace","path":"file","source":"payloads/new"},
+  {"op":"mkdir","path":"links"},
+  {"op":"symlink","path":"links/current","target":"../file"}
+]}
+JSON
+tip=$(drift apply "$work/ops.json" --base "$base")
+[[ $(drift head main) == "$tip" ]] || fail 'Incorrect apply head'
+drift checkout "$tip" "$work/applied" --only file --only links/current
+[[ $(readlink applied/links/current) == ../file ]] || fail 'Incorrect apply symlink'
+cmp payloads/new applied/links/current
 
 drift prefetch "$base" --cache "$work/disk"
 drift --stats cat "$base" file --cache "$work/disk" > fetched 2>stats

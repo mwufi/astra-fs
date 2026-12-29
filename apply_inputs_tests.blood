@@ -1,0 +1,33 @@
+namespace drift
+
+test "apply reads the pinned bundle even after its name is replaced" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("drift-apply")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bundle = tmp.join("bundle")?
+        let moved = tmp.join("moved")?
+        std.sys.Fs.create_dir_mode(bundle, 448)?
+        std.sys.Fs.create_dir_mode(at_path(bundle, "files"), 448)?
+        std.sys.Fs.write_atomic(at_path(bundle, "files/data"), "original")?
+        let ops = r#"{"v":1,"ops":[{"op":"create","path":"new","source":"files/data"}]}"#
+        std.sys.Fs.write_atomic(at_path(bundle, "ops.json"), ops)?
+        let dir = std.sys.Fs.open(bundle, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move dir)
+
+        std.sys.Fs.rename(bundle, moved)?
+        std.sys.Fs.create_dir_mode(bundle, 448)?
+        std.sys.Fs.create_dir_mode(at_path(bundle, "files"), 448)?
+        std.sys.Fs.write_atomic(at_path(bundle, "files/data"), "swapped")?
+        std.sys.Fs.write_atomic(at_path(bundle, "ops.json"), "{}")?
+        let changes = read_manifest(dir, "ops.json")?
+        let fd = open_source(dir, changes[0].source.split("/"))?
+        defer std.sys.Fs.close_quiet(move fd)
+        assert std.bytes.eq(std.sys.Fs.read_exact_at(fd, 0, 8)?, "original")
+
+        // The next traversal must reject a replaced intermediate directory.
+        std.sys.Fs.rename(at_path(moved, "files"), at_path(moved, "old"))?
+        std.sys.Fs.symlink("../bundle/files", at_path(moved, "files"))?
+        let again: Option<std.sys.Stat> = try inspect_source(dir, changes[0].source)
+        assert again.is_none()
+    }
+}

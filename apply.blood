@@ -95,20 +95,33 @@ priv fn Edits.change(mut edits: Edits, edit: format.Change) fails { format.Inval
     edits.nodes.insert(path.clone(), Staged { row, source: edit.source.clone() })
 }
 
-// Resolve exactly one user-supplied component per no-follow open. Keep each
-// directory pinned while descending, even if a name is swapped concurrently.
+// openat only refuses links in its final component. Give it one name per
+// call and keep the containing directory pinned throughout each descent.
 priv fn open_source(dir: std.os.Fd, parts: [str]) -> std.os.Fd from {}
-    needs { std.sys.Fs } fails { std.sys.IoError, format.Invalid } {
-    let path = "/proc/self/fd/${dir.borrow().raw_fd()}/${parts[0]}"
-    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, format.Invalid } {
+    let name = parts[0]
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\0") {
+        fail bad("expected a single input name")
+    }
+    let flags = std.sys.open_flags(.ReadNonBlockNoFollow)
+    if parts.len() > 1 { flags = flags | std.os.o_directory() }
+    let fd = std.os.openat(dir, name, flags, 0) catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, name)
+    }
     if parts.len() == 1 { return move fd }
     defer std.sys.Fs.close_quiet(move fd)
-    if !(std.sys.Fs.stat_fd(fd)?.kind is .Dir) { fail bad("expected source directory") }
     open_source(fd, parts[1..parts.len()])?
 }
 
+priv fn read_manifest(dir: std.os.Fd, move file: str) -> Vec<format.Change>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, format.Invalid } {
+    let fd = open_source(dir, [file])?
+    defer std.sys.Fs.close_quiet(move fd)
+    format.decode_changes(std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576)?)?
+}
+
 priv fn inspect_source(dir: std.os.Fd, name: str) -> std.sys.Stat
-    needs { std.sys.Fs } fails { std.sys.IoError, format.Invalid } {
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, format.Invalid } {
     let fd = open_source(dir, name.split("/"))?
     defer std.sys.Fs.close_quiet(move fd)
     let info = std.sys.Fs.stat_fd(fd)?
@@ -119,7 +132,7 @@ priv fn inspect_source(dir: std.os.Fd, name: str) -> std.sys.Stat
 }
 
 pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, message: str) -> str
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, format.Invalid, store.Problem } {
     format.check_id(base)?
     let old = s.start(branch, base)?
@@ -128,8 +141,7 @@ pub fn Session.apply(mut s: Session, branch: str, base: str, manifest: str, mess
     let dir = std.sys.Fs.open(if parent.is_empty() { "." } else { parent }, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move dir)
     let file = std.path.file_name(manifest) catch { _ => fail bad("expected a manifest file") }
-    let path = "/proc/self/fd/${dir.borrow().raw_fd()}/$file"
-    let changes = format.decode_changes(std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576)?)?
+    let changes = read_manifest(dir, move file)?
 
     // Validate the whole namespace and every input before uploading any pack.
     let packer = Packer.start(old)

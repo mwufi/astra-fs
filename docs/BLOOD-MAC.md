@@ -1,10 +1,8 @@
 # The Blood engine on Apple Silicon
 
-**The existing `drift` CLI builds and runs natively on arm64 macOS.** At
-`b22cbd2`, all 24 native Blood tests and the local [branch and merge demo](../scripts/demo.sh)
-passed. Four filesystem limitations still block an unrestricted local store on the
-tested Mac. Keep the [desktop build](MAC-BUILD.md) and its current workspace
-runtime separate from this experiment.
+**The `drift` CLI builds and runs natively on arm64 macOS.** The local
+[branch and merge demo](../scripts/demo.sh) and [batch edits](APPLY.md) work on
+Apple Silicon. The [desktop build](MAC-BUILD.md) uses its own workspace runtime.
 
 ## Reproduce the check
 
@@ -78,7 +76,29 @@ Both variants ran the demo on the same Mac. Neither establishes runtime support
 on macOS 14 or coverage of the [app's 14.0 minimum](../mac/Packaging/Info.plist).
 Intel, universal packaging, signing for distribution and Finder integration remain untested.
 
-## Filesystem results
+## Portable batch edits
+
+[`apply`](../apply.blood) now reads the manifest and each payload relative to
+the open bundle directory with Blood's [`openat`](https://github.com/anomalyco/blood/blob/v0.0.25/std/os/fd.blood#L458-L463).
+The Mac probe requires a nested replacement and a declared symlink to survive
+checkout. It still reported branch aliasing, disk cache and path length limits
+on the test volume.
+
+| Suite with the directory-relative implementation | macOS arm64 | Linux |
+| --- | ---: | ---: |
+| Native Blood tests | 25/25 | 25/25 |
+| [Batch edits](../tests/test_apply.py) | 8/10 | 10/10 |
+| [Package links](../tests/test_native_package_links.py) | 5/5 | 5/5 |
+
+Both Mac failures occurred at **checkout** after successful publication and
+verification. One destination exceeded the system path limit. The other used
+a 4,095-byte symlink target. A direct symlink creation on the same volume
+accepted 1,023 bytes and failed with `ENAMETOOLONG` at 1,024. A 4,095-byte
+input path with 64 components worked on both platforms.
+
+## Initial filesystem results at `b22cbd2`
+
+These measurements predate the batch edit fix. All 24 original Blood tests passed.
 
 | Probe | Observed behavior | Implication |
 | --- | --- | --- |
