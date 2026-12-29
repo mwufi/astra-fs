@@ -149,10 +149,111 @@ class TailTests(unittest.TestCase):
             peer(self.s).load()
         self.assertTrue(stream.closed)
 
+    def reject(self, call, *args):
+        before = self.s.objects.copy()
+        self.s.calls.clear()
+        with self.assertRaises(ValueError):
+            call(*args)
+        self.assertEqual(self.s.objects, before)
+        self.assertFalse(any(op[0] == "PUT" for op in self.s.calls))
+
+    def test_trusted_binding_and_late_invalid_pending_edit(self):
+        bare = publish.Mirror(self.s, BUCKET, PREFIX)
+        self.reject(tail.Tail, bare, BASE, SIZES)
+        self.reject(tail.Tail, mirror(self.s), b"!" * 32, SIZES)
+        self.reject(tail.Tail, mirror(self.s), BASE, {2: 10, 10: 8})
+        sizes = SIZES.copy()
+        bound = publish.Mirror(self.s, BUCKET, PREFIX, base=BASE, sizes=sizes)
+        writer = tail.Tail(bound, BASE, sizes)
+        sizes.update({7: 1, 2: 10, 10: 9})
+        first = writer.save(pack(), writer.load())
+        for bad in [(7, 0, b"x"), (2, 9, b"x"), (10, 7, b"xx")]:
+            data = pack(edits=EDITS + [bad])
+            self.reject(writer.save, data, first)
+            self.assertEqual(self.s.calls, [])
+            valid = self.s.objects[HOT]
+            self.s.objects[HOT] = tail._encode(first._replace(data=data)), '"damaged"'
+            self.reject(peer(self.s).load)
+            self.reject(peer(self.s).save, data, first)
+            self.s.objects[HOT] = valid
+        self.assertEqual(writer.load(), first)
+
+    def test_cold_rejects_bad_oldest_even_on_sealed_recovery(self):
+        for oldest in [pack(edits=[(7, 0, b"x")]), pack(edits=[(2, 9, b"x")]),
+                       pack(edits=[(10, 7, b"xx")]), pack(base=b"!" * 32)]:
+            middle = pack((sha256(oldest).digest(), None), 2)
+            ref = sha256(middle).digest(), '"ref"'
+            pending = pack(ref, 3, MORE)
+            self.s.objects = {key(oldest): (oldest, "a"), key(middle): (middle, "b"), REF: ref}
+            self.reject(peer(self.s).load)
+            for sealed in (False, True):
+                head = tail.Head(tail.Anchor(), pending, sealed, '"bad"')
+                self.s.objects[HOT] = tail._encode(head), head.tag
+                self.reject(peer(self.s).load)
+                self.assertEqual(self.s.calls, [("GET", HOT), ("GET", key(middle)),
+                                                 ("GET", key(oldest))])
+                self.reject(peer(self.s).flush, head)
+
+    def test_real_edit_limit_counts_prior_pack_once_and_every_pending_edit(self):
+        old = mirror(self.s).publish(pack(edits=[(2, 0, b"x")] * 65535), EMPTY)
+        start = self.w.load()
+        pending = pack(old, 2, [(2, 1, b"a")])
+        full = self.w.save(pending, start)
+        self.assertEqual(peer(self.s).load(), full)
+        over = pack(old, 2, [(2, 1, b"a"), (2, 2, b"b")])
+        self.reject(self.w.save, over, full)
+        valid = self.s.objects[HOT]
+        self.s.objects[HOT] = tail._encode(full._replace(data=over)), '"oversize"'
+        self.reject(peer(self.s).load)
+        self.s.objects[HOT] = valid
+        sealed = self.w.flush(full)
+        self.assertEqual(sealed.promoted().edits, 65536)
+        self.reject(self.w.save, pack((sealed.digest, None), 3, MORE), sealed)
+
+    def test_cold_reserves_pending_bytes_through_oldest_and_seal(self):
+        legacy = mirror(self.s)
+        oldest = pack(edits=[(2, 0, b"abc")])
+        middle = pack(legacy.publish(oldest, EMPTY), 2, MORE)
+        ref = legacy.publish(middle, legacy.load())
+        writer = peer(self.s)
+        start = writer.load()
+        data = pack(ref, 3, EDITS)
+        encoded = len(oldest) + len(middle) + len(data)
+        wal = 40 + 3 * 96 + (1 + len(MORE) + len(EDITS)) * 48 + 3 + sum(
+            len(body) for _, _, body in MORE + EDITS
+        )
+        for module, name, size in [(apply, "MAX_BYTES", encoded), (publish, "MAX_WAL", wal)]:
+            with patch.object(module, name, size - 1):
+                self.reject(writer.save, data, start)
+                self.assertEqual(self.s.calls, [])
+        with patch.object(apply, "MAX_BYTES", encoded), patch.object(publish, "MAX_WAL", wal):
+            full = writer.save(data, start)
+            self.assertEqual(peer(self.s).load(), full)
+        get = self.s.get_object
+        for module, name, size in [(apply, "MAX_BYTES", encoded), (publish, "MAX_WAL", wal)]:
+            stream = io.BytesIO(oldest)
+
+            def checked(**kw):
+                if kw["Key"] == key(oldest):
+                    return {"ContentLength": len(oldest), "Body": stream}
+                return get(**kw)
+
+            with patch.object(module, name, size - 1):
+                self.reject(writer.flush, full)
+                self.assertEqual(self.s.calls, [])
+                with (patch.object(self.s, "get_object", checked),
+                      patch.object(stream, "read", side_effect=AssertionError) as read):
+                    self.reject(peer(self.s).load)
+                    read.assert_not_called()
+                    self.assertTrue(stream.closed)
+        with patch.object(apply, "MAX_BYTES", encoded), patch.object(publish, "MAX_WAL", wal):
+            self.assertEqual(writer.flush(full).digest, sha256(data).digest())
+
     def test_exact_size_limit_and_aggregate_receiver_budget(self):
         n = tail.MAX_DATA - 88 - 16
         base = fingerprint({1: bytes(n+1)})
-        w = tail.Tail(mirror(self.s), base, {1: n+1})
+        bound = publish.Mirror(self.s, BUCKET, PREFIX, base=base, sizes={1: n+1})
+        w = tail.Tail(bound, base, {1: n+1})
         start = w.load()
         with self.assertRaises(ValueError):
             w.save(pack(edits=[(1, 0, bytes(n+1))], base=base), start)
@@ -346,7 +447,8 @@ class Model(Objects):
 def simulate(n, hot, rtt, throttle):
     s = Model(rtt, throttle)
     base, sizes = fingerprint({1: bytes(n * 4096)}), {1: n * 4096}
-    writer, reader = mirror(s), mirror(s)
+    writer = publish.Mirror(s, BUCKET, PREFIX, base=base, sizes=sizes)
+    reader = publish.Mirror(s, BUCKET, PREFIX, base=base, sizes=sizes)
     if hot:
         writer, reader = tail.Tail(writer, base, sizes), tail.Tail(reader, base, sizes)
     previous = writer.load()
@@ -380,7 +482,7 @@ def simulate(n, hot, rtt, throttle):
         digest = writer.flush(previous).digest if hot else previous[0]
         flush = s.now - before
         before = s.now
-        history.pin(mirror(s), "bench", base, sizes, expected=digest)
+        history.pin(writer.mirror if hot else writer, "bench", base, sizes, expected=digest)
         return (median(saves), median(polls), flush, s.now - before, s.now,
                 len(s.calls), s.transferred, s.rejections)
 

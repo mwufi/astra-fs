@@ -16,6 +16,7 @@ MAGIC = b"ATAIL01\n"
 LIMIT = 64 << 10  # Entire object, including flag and trailing SHA-256.
 MAX_DATA = LIMIT - len(MAGIC) - 1 - 32
 START = publish.HEADER.size
+MIN_PACK = START + publish.EDIT.size + 1
 
 
 class Anchor(NamedTuple):
@@ -46,12 +47,20 @@ def _encode(head):
     return body + sha256(body).digest()
 
 
+def _remaining(size, edits, sequence):
+    # Same fresh ALOG/02 replay as Mirror._history, one batch per final APACK.
+    framing = 40 + sequence * (96 - START) + edits * (48 - publish.EDIT.size)
+    available = min(publish.MAX_PACK, apply.MAX_BYTES, publish.MAX_WAL - framing) - size
+    if edits > apply.MAX_EDITS or available < 0:
+        raise ValueError("tail exceeds replay budget")
+    return available
+
+
 def _check(data, anchor, parsed):
-    parent, sequence, edits = parsed
+    parent, sequence, count = parsed
     if parent != anchor.digest or sequence != anchor.sequence + 1:
         raise publish.Conflict("wrong tail predecessor")
-    if anchor.edits + len(edits) > apply.MAX_EDITS or anchor.size + len(data) > apply.MAX_BYTES:
-        raise ValueError("tail exceeds snapshot budget")
+    _remaining(anchor.size + len(data), anchor.edits + count, sequence)
 
 
 def _extends(previous, data, sealed):
@@ -67,33 +76,47 @@ class Tail:
 
     def __init__(self, mirror, base, sizes):
         apply._base(base, sizes)
-        self.mirror, self.base, self.sizes = mirror, base, sizes.copy()
+        if type(sizes) is not dict or (base, sizes) != (mirror._base, mirror._sizes):
+            raise ValueError("tail requires a mirror bound to the same base and sizes")
+        self.mirror = mirror
         self._key = dict(Bucket=mirror.bucket, Key=f"{mirror.prefix}/{KEY}")
         self._seen = self._flushed = None
 
-    def _anchor(self, digest):
+    def _inspect(self, data):
+        return publish._inspect(data, self.mirror._base, self.mirror._sizes)
+
+    def _anchor(self, digest, pending=0, count=0, expected=None):
         old = self._seen or Head(Anchor())
         anchor = old.anchor
-        if digest == anchor.digest:
-            return anchor
         if old == self._flushed and old.data and digest == old.digest:
-            return old.promoted()
-        size = anchor.size
-
-        def fetch(key):
-            nonlocal size
-            data = self.mirror.fetch(bytes.fromhex(key.removeprefix("layers/")))
-            size += len(data)
-            if size > apply.MAX_BYTES:
-                raise ValueError("tail ancestors exceed snapshot budget")
-            if data[40:72] == anchor.digest:
-                _extends(old, data, True)
-            return data
-
-        sequence, edits = apply.verify_chain(
-            fetch, digest, anchor.digest, anchor.sequence, self.base, self.sizes
-        )
-        return Anchor(digest, sequence, size, anchor.edits + len(edits))
+            anchor = old.promoted()
+        cursor = digest
+        size, edits, sequence = anchor.size, anchor.edits, anchor.sequence
+        while cursor != anchor.digest:
+            # Reserve the pending tail, trusted prefix, and at least one edit
+            # per missing pack before allowing even the oldest body to be read.
+            missing = 1 if expected is None else expected - anchor.sequence
+            if cursor == apply.ZERO or missing < 1:
+                raise ValueError("tail does not descend from observed anchor")
+            limit = _remaining(size + pending, edits + count + missing,
+                               sequence + missing + bool(pending))
+            if limit < missing * MIN_PACK:
+                raise ValueError("tail ancestors exceed replay budget")
+            raw = self.mirror._object(cursor, limit - (missing - 1) * MIN_PACK)
+            cursor, number, n = self._inspect(raw)
+            if expected is not None and number != expected:
+                raise ValueError("discontinuous tail history")
+            if (cursor == anchor.digest) != (number == anchor.sequence + 1):
+                raise ValueError("wrong tail ancestor")
+            if cursor == anchor.digest:
+                _extends(old, raw, True)
+            size += len(raw)
+            edits += n
+            sequence += 1
+            expected = number - 1
+            del raw
+        _remaining(size + pending, edits + count, sequence + bool(pending))
+        return Anchor(digest, sequence, size, edits)
 
     def _read(self):
         try:
@@ -119,8 +142,9 @@ class Tail:
         tag = publish._etag(obj.get("ETag"))
         data, sealed = raw[9:-32], bool(raw[8])
         # Check framing, base and local ranges before following any remote link.
-        parsed = apply.parse_pack(data, sha256(data).digest(), self.base, self.sizes)
-        anchor = self._anchor(parsed[0])
+        parsed = self._inspect(data)
+        parent, number, count = parsed
+        anchor = self._anchor(parent, len(data), count, number - 1)
         _check(data, anchor, parsed)
         if self._seen and self._seen.anchor == anchor:
             _extends(self._seen, data, sealed)
@@ -188,7 +212,7 @@ class Tail:
         else:
             anchor = previous.anchor
             _extends(previous, data, False)
-        _check(data, anchor, apply.parse_pack(data, sha256(data).digest(), self.base, self.sizes))
+        _check(data, anchor, self._inspect(data))
         return self._cas(previous, Head(anchor, data))
 
     def flush(self, previous):
@@ -196,6 +220,7 @@ class Tail:
         head = self._expect(previous) or previous
         if not head.data:
             raise ValueError("nothing to flush")
+        _check(head.data, head.anchor, self._inspect(head.data))
         if not head.sealed:
             head = self._cas(head, head._replace(sealed=True, tag=None))
         current = self.mirror.load()

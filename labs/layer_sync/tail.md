@@ -26,8 +26,7 @@ use the last flushed `refs/layer`. There is no atomic transaction across keys.
   one bounded GET and verifies the envelope, fingerprint, sequence, ranges
   and previously seen prefix. Crossing a flush also fetches unseen immutable
   ancestors. On first use an absent tail adds a legacy head lookup. A cold
-  reader verifies the chain from the base. Receiver budgets of 128 MiB and
-  65,536 edits apply to the whole chain including the pending pack.
+  reader verifies the chain from the base.
 * Flush conditionally seals those exact bytes before calling the unchanged
   `Mirror.publish`. This prevents a concurrent append from being stranded on
   the old parent. A peer can finish a sealed flush after a crash. If the
@@ -42,12 +41,15 @@ use the last flushed `refs/layer`. There is no atomic transaction across keys.
   batch, cannot silently rebase the save. A failed confirmation leaves the
   outcome uncertain. Reload before deciding whether to retry.
 
-Use a separate `Tail` per observer with a trusted ABASE01 fingerprint and
-size table. Keep the previous observation and exact bytes for retries.
+Use a separate `Tail` per observer. Bind the mirror and tail to the same
+trusted ABASE01 fingerprint and ID-to-length table derived from the local
+immutable files. A bare read-only mirror cannot back a tail. Keep the
+previous observation and exact bytes for retries.
 
 ```python
-from labs.layer_sync import history, tail
+from labs.layer_sync import history, publish, tail
 
+mirror = publish.Mirror(client, bucket, prefix, base=base, sizes=sizes)
 writer = tail.Tail(mirror, base, sizes)
 head = writer.load()
 if head.sealed:
@@ -64,6 +66,34 @@ no independently retrievable revision. Always flush before naming and retain
 the selected digest on pin retries. The checksum detects damage. Storage
 permissions must prevent deletion, unauthorized replacement and rollback
 for clients without an earlier observation.
+
+## Replay limits
+
+The tail uses the publisher's bound size table and pack inspection from
+`b759f17`. Every edit must name a known file and fit entirely within it.
+Saves and seals validate the whole candidate before a conditional write.
+Cold reads verify every ancestor through the oldest, including hash, framing,
+sequence, base and ranges. Warm reads rely on the immutability of verified
+ancestors. A failed check leaves the last verified observation unchanged.
+
+The budget counts the trusted prefix, unseen ancestors and pending pack once.
+The enclosing tail checksum and flag stay out of the portable history. The
+chain permits at most 65,536 edits and 128 MiB of encoded APACKs. It must
+also fit a fresh 128 MiB ALOG/02 WAL. For one synced batch per final APACK,
+that costs 40 bytes plus 96 per pack, 48 per edit and all edit payloads.
+Cold verification reserves at least one nonempty record per missing pack
+before reading each ancestor body. Exact counts are checked as packs arrive.
+More frequent syncs, replaying intermediate cumulative versions, or appending
+to an existing WAL can require more space. Local I/O failures remain possible.
+This check does not authenticate the base or protect a compromised namespace.
+
+The tests cover missing IDs, edits past EOF, an invalid oldest ancestor,
+the actual edit ceiling and reduced byte limits at and one byte beyond the
+boundary. An additional local synthetic check streamed 32 generated ancestors
+and one pending edit. It admitted 134,216,368 portable bytes corresponding to
+exactly 134,217,728 WAL bytes. A one-byte overrun failed before a save PUT
+and before reading the oldest body on cold open. This checked accounting
+only. The native replay test uses small fixtures.
 
 ## Simulated network cost
 
