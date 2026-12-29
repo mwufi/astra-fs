@@ -170,7 +170,7 @@ extension Companion {
         var config: [String: Any] = [
             "origin": origin.url.absoluteString, "token": origin.token, "personal": personal,
             "branch": selection.branch, "subtree": selection.subtree, "fileLimit": selection.fileLimit,
-            "commit": selection.commit, "notifyChanges": true, "reviewDeletes": true
+            "commit": selection.commit, "notifyChanges": true, "reviewDeletes": true, "quietPolling": true
         ]
         if let resumeKey { config["resumeKey"] = resumeKey }
         if let approvedDeletes { config["approvedDeletes"] = approvedDeletes }
@@ -191,6 +191,13 @@ extension Companion {
 // guarded two-way scan used on launch, on a dropped event and on a timer.
 final class WorkingFolderWatch {
     private let stream: FSEventStreamRef
+    private let signal: FileHandle
+
+    // The pipe is non-blocking. Lost hints only delay the next full scan.
+    private static func notify(_ handle: FileHandle, _ value: UInt8) {
+        var byte = value
+        _ = Darwin.write(handle.fileDescriptor, &byte, 1)
+    }
 
     init?(directory: URL, helper: Companion) {
         guard let signal = helper.changeSignal() else { return nil }
@@ -206,8 +213,7 @@ final class WorkingFolderWatch {
         let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
             guard let info else { return }
             let handle = Unmanaged<FileHandle>.fromOpaque(info).takeUnretainedValue()
-            var byte: UInt8 = 1
-            _ = Darwin.write(handle.fileDescriptor, &byte, 1)
+            WorkingFolderWatch.notify(handle, 1)
         }
         let created = withExtendedLifetime(signal) {
             FSEventStreamCreate(nil, callback, &context, [directory.path] as CFArray,
@@ -222,10 +228,13 @@ final class WorkingFolderWatch {
             return nil
         }
         stream = created
+        self.signal = signal
+        Self.notify(signal, 2)
     }
 
     deinit {
         FSEventStreamStop(stream)
+        Self.notify(signal, 0)
         FSEventStreamInvalidate(stream)
         FSEventStreamRelease(stream)
     }
