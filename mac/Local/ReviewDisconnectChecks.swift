@@ -56,6 +56,12 @@ struct ReviewDisconnectChecks {
                   await workspace.disconnect() else {
                 throw AstraError("Expected review of the peer deletion before disconnect.")
             }
+        case "unknown":
+            let copy = try await wait(for: .blocked)
+            guard saved?.key == copy.status.key, !copy.resume, copy.status.reviewKey == nil,
+                  SavedWorkingFolder.read(args[1]) == nil, await workspace.disconnect() else {
+                throw AstraError("Unrecognized status must pause without authorizing resume.")
+            }
         case "reopen":
             guard saved == nil, workspace.offline == nil, await workspace.disconnect() else {
                 throw AstraError("Disconnect during deletion review retained automatic resume.")

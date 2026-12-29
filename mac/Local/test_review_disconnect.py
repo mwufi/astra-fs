@@ -16,6 +16,12 @@ import test_offline
 @unittest.skipUnless(sys.platform == "darwin", "headless Mac working-folder integration")
 class ReviewDisconnect(unittest.TestCase):
     def test_disconnect_on_review_does_not_rearm_saved_choice(self):
+        self.check_reopen("review")
+
+    def test_unknown_review_phase_stays_paused_after_relaunch(self):
+        self.check_reopen("unknown")
+
+    def check_reopen(self, phase):
         mac = test_offline.Offline()
         self.addCleanup(mac.doCleanups)
         mac.setUp()
@@ -45,17 +51,29 @@ class ReviewDisconnect(unittest.TestCase):
         note.unlink()
         removed = mac.lab.invoke(mac.lab.a)["commit"]
 
-        # Only the disposable package copy waits after main returns. The real
-        # status has flushed, but stdout stays open until Companion.stop closes stdin.
-        with (mac.package / "offline.py").open("a") as worker:
-            worker.write("""
+        # Change only the disposable package. Exercise the real status decoder
+        # and monitor when a newer helper reports an unfamiliar review phase.
+        script = mac.package / "offline.py"
+        if phase == "unknown":
+            source = script.read_text()
+            marker = "    def report(message):\n"
+            self.assertEqual(source.count(marker), 1)
+            script.write_text(source.replace(marker, marker + """
+        if message["phase"] == "review":
+            message = dict(message, phase="unknown-stage")
+"""))
+        else:
+            # The review has flushed. Hold stdout open until Companion.stop closes stdin.
+            with script.open("a") as worker:
+                worker.write("""
 import os, select
 from pathlib import Path
 if __name__ == "__main__" and select.select([0], [], [], 15)[0] and os.read(0, 1) == b"":
     (Path.home() / "stopped-before-exit").touch()
 """)
-        launch("review")
-        self.assertTrue((mac.home / "stopped-before-exit").is_file())
+        launch(phase)
+        if phase == "review":
+            self.assertTrue((mac.home / "stopped-before-exit").is_file())
         self.assertEqual(mac.api.head("shots"), removed)
         self.assertEqual((folder / "note.txt").read_bytes(), b"base")
 

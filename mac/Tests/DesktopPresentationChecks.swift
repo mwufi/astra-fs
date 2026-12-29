@@ -65,6 +65,17 @@ extension Workspace {
         offline = OfflineCopy(selection: copy, status: status, resume: !status.paused)
     }
 
+    // Exercise the same decoder as the status pipe, including missing fields.
+    fileprivate func receiveStatus(_ phase: String, busy: Int? = nil) throws {
+        guard var copy = offline else { throw AstraError("Expected a working folder.") }
+        var message: [String: Any] = ["phase": phase, "key": pin, "commit": pin,
+                                     "conflicts": 0, "skipped": 0, "deferredConflicts": 0]
+        if let busy { message["busyCount"] = busy }
+        let data = try JSONSerialization.data(withJSONObject: message)
+        copy.status = try OfflineStatus.parse(data, key: copy.status.key)
+        offline = copy
+    }
+
     fileprivate func advanceBranch() {
         tree = FileTree(commit: String(repeating: "c", count: 64), entries: entries)
         navigate()
@@ -201,12 +212,33 @@ struct DesktopPresentationChecks {
 
         model.navigate()
         model.simulateAgent(model.branch)
-        model.simulateSync(.starting)
+        let identity = model.api!.origin.url.absoluteString
+        model.simulateSync(.starting, skipped: 0)
         precondition(model.resumePending)
         try render(OfflineFolderForm(model: model), "sync-pending")
+        try model.receiveStatus("syncing")
+        try menu("sync-menu-first-pass")
+        precondition(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        precondition(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        precondition(reopened == 1 && model.resumePending && SavedWorkingFolder.read(identity) == nil)
+
+        try model.receiveStatus("retrying", busy: 1)
+        let waiting = model.offline!.status
+        precondition(waiting.title == "Waiting for open files" && waiting.busyCount == 1)
+        precondition(!waiting.paused && waiting.skipped == 0 && model.resumePending)
+        precondition(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        try menu("sync-menu-open-file")
+        try render(OfflineFolderForm(model: model), "sync-open-file")
+        let invalid: [(String, Int?)] = [("retrying", 0), ("retrying", -1), ("ready", 1),
+                                         ("unknown", nil), ("review", nil)]
+        for (phase, count) in invalid {
+            precondition((try? model.receiveStatus(phase, busy: count)) == nil)
+        }
+        precondition(model.offline?.status == waiting)
+        try model.receiveStatus("retrying")
+        precondition(model.offline?.status.busyCount == nil && model.offline?.status.title != waiting.title)
         model.simulateSync(.ready)
         try menu("sync-menu-active")
-        let identity = model.api!.origin.url.absoluteString
         SavedWorkingFolder(key: pin, branch: model.branch, subtree: "", fileLimit: 32 << 20).save(identity)
         precondition(SavedWorkingFolder.read(identity)?.key == pin && !model.resumePending)
         let active = model.offline!
@@ -239,8 +271,10 @@ struct DesktopPresentationChecks {
             }
             if phase == .moved { try render(OfflineFolderForm(model: model), "sync-moved") }
         }
-        precondition(reopened == phases.count)
+        precondition(reopened == 1 + phases.count)
         try menu("sync-menu-review")
+        model.sheet = .offline
+        try menu("sync-menu-review-sheet")
         let stopped = await model.pauseOffline()
         precondition(stopped && model.offline == nil && delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
     }
