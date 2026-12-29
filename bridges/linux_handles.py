@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import tempfile
@@ -13,6 +14,63 @@ from itertools import groupby
 from astra_live import MAX_IO, Batch
 from filesystem import fail
 from journal import PAGE, Edit, _pieces
+
+
+class FuseRequests:
+    """Identify libfuse's internal renames without reserving user filenames.
+
+    With hard_remove, Linux fstat on an unlinked fd can fail inside libfuse
+    before getattr is called. By default libfuse probes a temporary name and
+    calls rename(old, temporary) for BOTH unlink and rename-over. Only the
+    former should remove the old name. Observe the opcode on the existing
+    single-threaded session, leaving all request bytes untouched.
+    """
+
+    # Linux fuse.h opcodes. The receive callback handles one request.
+    GETATTR, UNLINK, RENAME, RELEASE, DESTROY, RENAME2, STATX = 3, 10, 12, 18, 38, 45, 52
+
+    def __init__(self):
+        self.opcode = 0
+        self.probe = None
+        self.aliases = {}
+
+    def install(self, lib):
+        if not hasattr(lib, "fuse_session_custom_io"):
+            return False
+        pointer = ctypes.c_void_p
+        lib.fuse_get_session.argtypes = [pointer]
+        lib.fuse_get_session.restype = pointer
+        lib.fuse_session_fd.argtypes = [pointer]
+        lib.fuse_session_custom_io.argtypes = [pointer, pointer, ctypes.c_int]
+        session = lib.fuse_get_session(lib.fuse_get_context().contents.fuse)
+        fd = lib.fuse_session_fd(session)
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.read.argtypes = [ctypes.c_int, pointer, ctypes.c_size_t]
+        libc.read.restype = ctypes.c_ssize_t
+        libc.writev.argtypes = [ctypes.c_int, pointer, ctypes.c_int]
+        libc.writev.restype = ctypes.c_ssize_t
+        read = ctypes.CFUNCTYPE(ctypes.c_ssize_t, *libc.read.argtypes, pointer, use_errno=True)
+        writev = ctypes.CFUNCTYPE(ctypes.c_ssize_t, *libc.writev.argtypes, pointer, use_errno=True)
+
+        class CustomIO(ctypes.Structure):
+            _fields_ = [("writev", writev), ("read", read), ("splice_receive", pointer),
+                        ("splice_send", pointer), ("clone_fd", pointer)]
+
+        @read
+        def receive(fd, buf, size, userdata):
+            count = libc.read(fd, buf, size)
+            # fuse_in_header starts with uint32_t len, opcode.
+            self.opcode = ctypes.c_uint32.from_address(buf + 4).value if count >= 8 else 0
+            self.probe = None
+            return count
+
+        @writev
+        def send(fd, iov, count, userdata):
+            return libc.writev(fd, iov, count)
+
+        # Retain both callbacks for the session. No splice or fd cloning.
+        self.io = CustomIO(send, receive)
+        return lib.fuse_session_custom_io(session, ctypes.byref(self.io), fd) == 0
 
 
 @dataclass

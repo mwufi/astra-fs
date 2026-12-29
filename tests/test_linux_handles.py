@@ -300,6 +300,37 @@ folder.rmdir()
         self.assertEqual(ops.fs.status()["pending"], 0)
 
     @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
+    def test_kernel_replace_open_remote_name_without_publishing_hidden_steps(self):
+        self.peer.seed(b"retired")
+        before = self.peer.api.head("shots")
+        with self.mount.kernel() as point:
+            self.mount.client(point, """
+check = unittest.TestCase()
+note = path.with_name("note.txt")
+with note.open("r+b", buffering=0) as old:
+    path.write_bytes(b"new")
+    path.replace(note)
+    check.assertEqual(os.fstat(old.fileno()).st_nlink, 0)
+    check.assertEqual(old.read(), b"retired")
+    os.pwrite(old.fileno(), b"private", 0)
+    os.fsync(old.fileno())
+    check.assertEqual(note.read_bytes(), b"new")
+""")
+        tip = self.peer.api.head("shots")
+        # A mode change can be a separate commit. Inspect every intervening
+        # tree for both a deletion window and any published temporary names.
+        log = self.peer.api.json(f"log?ref={tip}&limit=8")["commits"]
+        boundary = [commit["id"] for commit in log].index(before)
+        self.assertGreater(boundary, 0)
+        for commit in log[:boundary]:
+            paths = {e["path"] for e in self.peer.api.tree(commit["id"])["entries"]}
+            self.assertIn("work/note.txt", paths)
+            self.assertFalse(any(".fuse_hidden" in p for p in paths))
+        self.assertEqual(self.peer.paths(), {"work", "work/note.txt"})
+        self.peer.invoke(self.peer.b)
+        self.assertEqual((self.peer.b / "note.txt").read_bytes(), b"new")
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "opt-in Linux FUSE 3 test")
     def test_kernel_unlink_and_replace(self):
         self.peer.seed()
         with self.mount.kernel() as point:
@@ -314,13 +345,22 @@ with path.open("w+b", buffering=0) as old:
         other = path.with_name("incoming")
         other.write_bytes(b"third")
         other.replace(path)
+        check.assertEqual(os.fstat(target.fileno()).st_nlink, 0)
         check.assertEqual(os.pwrite(old.fileno(), b"!", 5), 1)
+        check.assertEqual(os.fstat(old.fileno()).st_size, 6)
         os.ftruncate(target.fileno(), 3)
         os.fsync(target.fileno())
         check.assertEqual(os.pread(old.fileno(), 20, 0), b"first!")
         check.assertEqual(os.pread(target.fileno(), 20, 0), b"sec")
         check.assertEqual(path.read_bytes(), b"third")
         check.assertFalse(list(path.parent.glob(".fuse_hidden*")))
+# An application-supplied name that looks like a libfuse temporary is real.
+literal = path.parent / ".fuse_hidden0000000300000001"
+with path.open("r+b", buffering=0) as kept:
+    path.rename(literal)
+    check.assertEqual(literal.read_bytes(), b"third")
+    check.assertEqual(os.fstat(kept.fileno()).st_nlink, 1)
+    literal.rename(path)
 """)
         self.peer.invoke(self.peer.b)
         self.assertEqual((self.peer.b / "sample").read_bytes(), b"third")

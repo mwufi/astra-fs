@@ -37,7 +37,7 @@ from drive import Sync, journal_folder
 from filesystem import ROOT as ROOT_INO
 from filesystem import fail, local_name
 from journal import PAGE, private_folder
-from linux_handles import Unlinked
+from linux_handles import FuseRequests, Unlinked
 
 
 @dataclass
@@ -75,16 +75,24 @@ class Operations:
         self.handles = {}
         self.opens = Counter()
         self.unlinked = Unlinked(fs)
+        self.requests = FuseRequests()
 
     def close(self):
         with self.fs.lock:
             self.handles.clear()
             self.opens.clear()
+            self.requests.aliases.clear()
             self.unlinked.close()
 
     def init(self, path):
         if self.ready:
             self.ready()
+
+    def init_with_config(self, conn, config):
+        import mfusepy
+        if config is not None and self.fs.writable and self.requests.install(mfusepy._libfuse):
+            config.hard_remove = False
+        self.init("/")
 
     def _lookup(self, path, fh=None):
         if fh:
@@ -104,6 +112,8 @@ class Operations:
 
     def _parent(self, path):
         parts = astra_path(path)
+        if path in self.requests.aliases:
+            fail(errno.EBUSY)
         if local_name(path):
             # Mac-only Finder sidecars are ephemeral. Linux fsync promises
             # local durability for every file it allows the caller to create.
@@ -126,7 +136,15 @@ class Operations:
 
     @locked
     def getattr(self, path, fh=None):
-        ino = self._lookup(path, fh)
+        request = self.requests
+        if (request.opcode in (request.RENAME, request.RENAME2) and path
+                and path.rpartition("/")[2].startswith(".fuse_hidden")):
+            request.probe = path
+        ino = None
+        if not fh and path and request.opcode in (request.GETATTR, request.STATX):
+            ino = request.aliases.get(path)
+        if ino is None:
+            ino = self._lookup(path, fh)
         row = self._backend(ino).getattr(ino)
         directory = row["kind"] == "dir"
         kind = {"dir": stat.S_IFDIR, "file": stat.S_IFREG, "link": stat.S_IFLNK}[row["kind"]]
@@ -287,6 +305,11 @@ class Operations:
 
     @locked
     def unlink(self, path):
+        request = self.requests
+        if request.opcode in (request.RELEASE, request.DESTROY):
+            # libfuse removes its own temporary name after final release.
+            request.aliases.pop(path, None)
+            return 0
         target = self._parent(path)
         with self._retain(self.fs.lookup(*target)):
             self.fs.remove(*target)
@@ -299,6 +322,16 @@ class Operations:
 
     @locked
     def rename(self, old, new, flags=0):
+        request = self.requests
+        if request.opcode == request.UNLINK or request.probe and new == request.probe:
+            # A hide during rename-over is only a routing alias. The real
+            # rename follows in this same request and must remain atomic.
+            request.probe = None
+            ino = self._lookup(old)
+            if request.opcode == request.UNLINK:
+                self.unlink(old)
+            request.aliases[new] = ino
+            return 0
         if flags not in (0, 1):  # Linux RENAME_NOREPLACE
             fail(errno.EOPNOTSUPP)
         source, dest = self._parent(old), self._parent(new)
@@ -311,6 +344,9 @@ class Operations:
             fail(errno.EEXIST)
         with self._retain(target if target != ino else None):
             self.fs.rename(*source, *dest)
+        for alias in list(request.aliases):
+            if alias.startswith(old + "/"):
+                request.aliases[new + alias[len(old):]] = request.aliases.pop(alias)
         return 0
 
 
@@ -366,8 +402,7 @@ def serve(ops, point):
             fh = fip.contents.fh if fip else None
             return ops.utimens(os.fsdecode(path) if path else None, times, fh)
 
-    # libfuse's automatic .fuse_hidden renames would publish orphan data.
-    # Keep hard_remove and route pathless callbacks by their original handles.
+    # Fall back to hard_remove on older libfuse without request observation.
     Linux(
         ops, str(point), fsname="astra", foreground=True, nothreads=True,
         use_ino=True, hard_remove=True, default_permissions=True, ro=not ops.fs.writable,
