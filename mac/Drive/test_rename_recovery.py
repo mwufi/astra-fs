@@ -50,7 +50,7 @@ class Local:
             query = parse_qs(urlsplit(route).query)
             return {"commits": self.store.log(query["ref"][0], int(query["limit"][0]))}
         if route == "patch":
-            pin, _, _ = self.store.patch(Patch.parse(body), self, 8 << 20)
+            pin, _ = self.store.patch(Patch.parse(body), self, 8 << 20)
             return {"commit": pin}
         if route == "apply":
             if self.unanswered:
