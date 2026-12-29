@@ -540,6 +540,162 @@ sys.exit(astra_sync.main())
         self.assertEqual((self.a / "note.txt").read_bytes(), b"race")
         self.assertEqual((self.b / "note.txt").read_bytes(), b"peer")
 
+    @staticmethod
+    def same_time_edit(path):
+        st = path.stat()
+        with path.open("r+b") as stream:
+            stream.write(b"mine")
+            stream.flush()
+            os.utime(stream.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
+            os.fsync(stream.fileno())
+
+    def simultaneous_save(self, phase):
+        self.seed()
+        left, right = self.a / "note.txt", self.b / "note.txt"
+        if phase == "delete":
+            right.unlink()
+        else:
+            right.write_bytes(b"peer")
+        self.invoke(self.b)
+        calls = []
+        rename, link = os.rename, os.link
+
+        def move(src, dst, **kw):
+            if phase != "install" and dst == "old" and not calls:
+                self.same_time_edit(left)
+                calls.append(phase)
+            return rename(src, dst, **kw)
+
+        def install(src, dst, **kw):
+            link(src, dst, **kw)
+            if phase == "install" and src == "new" and not calls:
+                self.same_time_edit(left)
+                calls.append(phase)
+
+        with self.session(self.a) as (sync, api):
+            with patch.object(os, "rename", move), patch.object(os, "link", install):
+                sync.once(api)
+            self.assertEqual(calls, [phase])
+            reply = sync.once(api)
+            if phase == "install":
+                self.assertEqual(reply["uploaded"], 1)
+        self.invoke(self.b)
+        expected = {b"mine"} if phase != "replace" else {b"peer", b"mine"}
+        for folder in self.a, self.b:
+            self.assertEqual({p.read_bytes() for p in folder.iterdir()}, expected)
+
+    def test_same_size_save_with_restored_mtime_before_delete(self):
+        self.simultaneous_save("delete")
+
+    def test_same_size_save_with_restored_mtime_before_replace(self):
+        self.simultaneous_save("replace")
+
+    def test_same_size_save_with_restored_mtime_during_install(self):
+        self.simultaneous_save("install")
+
+    def stop_after_install(self, done):
+        self.seed()
+        (self.b / "note.txt").write_bytes(b"peer")
+        self.invoke(self.b)
+        if not done:
+            self.interrupt_operation("link", "new")
+            return
+        # Crash after committing the baseline but before unlinking the old inode.
+        code = """
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+from scripts import astra_sync
+unlink = os.unlink
+def crash(name, **kwargs):
+    if name == 'old':
+        os._exit(67)
+    unlink(name, **kwargs)
+os.unlink = crash
+sys.exit(astra_sync.main())
+"""
+        self.invoke(self.a, status=67, target=["-c", code, ROOT])
+
+    def edit_displaced(self, done):
+        self.stop_after_install(done)
+        (old,) = self.a.glob(".astra-sync-*/old")
+        self.same_time_edit(old)
+        self.assertIn(b"manual recovery", self.invoke(self.a, status=1))
+        self.assertEqual(old.read_bytes(), b"mine")
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"peer")
+
+    def test_recovery_preserves_displaced_edits_before_commit(self):
+        self.edit_displaced(False)
+
+    def test_recovery_preserves_displaced_edits_after_commit(self):
+        self.edit_displaced(True)
+
+    def edit_installed(self, done):
+        self.stop_after_install(done)
+        self.same_time_edit(self.a / "note.txt")
+        (self.b / "note.txt").write_bytes(b"last")
+        self.invoke(self.b)
+        self.invoke(self.a)
+        self.invoke(self.b)
+        for folder in self.a, self.b:
+            self.assertEqual({p.read_bytes() for p in folder.iterdir()}, {b"last", b"mine"})
+
+    def test_recovery_preserves_installed_edits_before_commit(self):
+        self.edit_installed(False)
+
+    def test_recovery_preserves_installed_edits_after_commit(self):
+        self.edit_installed(True)
+
+    def test_recovery_rechecks_before_losing_a_changed_inode(self):
+        self.seed()
+        (self.b / "note.txt").write_bytes(b"peer")
+        self.invoke(self.b)
+        self.interrupt_operation("rename", "old")
+        (old,) = self.a.glob(".astra-sync-*/old")
+        self.same_time_edit(old)
+        self.invoke(self.a)
+        self.invoke(self.b)
+        for folder in self.a, self.b:
+            self.assertEqual({p.read_bytes() for p in folder.iterdir()}, {b"peer", b"mine"})
+
+    def at_displacement(self, action):
+        self.seed()
+        (self.b / "note.txt").write_bytes(b"peer")
+        self.invoke(self.b)
+        rename = os.rename
+        calls = []
+
+        def move(src, dst, **kwargs):
+            if dst == "old" and not calls:
+                calls.append(1)
+                action(self.a / "note.txt")
+            return rename(src, dst, **kwargs)
+
+        with self.session(self.a) as (sync, api), patch.object(os, "rename", move):
+            sync.once(api)
+        self.assertEqual(calls, [1])
+
+    def test_read_only_change_at_displacement_is_respected(self):
+        self.at_displacement(lambda path: path.chmod(0o400))
+        target = self.a / "note.txt"
+        self.assertEqual(target.read_bytes(), b"peer")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o400)
+
+    def protect_at_displacement(self, key, value):
+        with self.assertRaisesRegex(astra.Error, key):
+            self.at_displacement(lambda path: self.put_xattr(path, key, value))
+        target = self.a / "note.txt"
+        self.assertEqual(target.read_bytes(), b"base")
+        self.assertEqual(self.read_xattr(target, key), value)
+        self.assertEqual(list(self.a.glob(".astra-sync-*")), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS file attributes")
+    def test_late_quarantine_blocks_replacement(self):
+        self.protect_at_displacement("com.apple.quarantine", b"0001;00000000;Astra;")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS file attributes")
+    def test_late_resource_fork_blocks_replacement(self):
+        self.protect_at_displacement("com.apple.ResourceFork", b"private data")
+
     def test_remote_update_and_rename_preserve_local_mode(self):
         self.seed()
         target = self.a / "note.txt"

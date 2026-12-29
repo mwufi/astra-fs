@@ -115,7 +115,7 @@ def same(a, b):
     return a is not None and b is not None and os.path.samestat(a, b)
 
 
-def finder_metadata(source, target, path):
+def finder_metadata(source, target, path, *, replacing=False):
     """Darwin's Python os module lacks descriptor-based xattr functions."""
     try:
         import ctypes
@@ -131,7 +131,7 @@ def finder_metadata(source, target, path):
     libc.fsetxattr.argtypes = read.argtypes
     protected = (b"com.apple.ResourceFork", b"com.apple.quarantine")
     tags = (b"com.apple.metadata:_kMDItemUserTags", b"com.apple.metadata:kMDItemFinderComment")
-    keys = protected + tags if target is not None else protected[:1]
+    keys = protected + tags if target is not None else protected[:2 if replacing else 1]
     for key in keys:
         size = read(source, key, None, 0, 0, 0)
         if size < 0:
@@ -372,12 +372,18 @@ class Folder:
                 raise
             os.fsync(fd)
 
-    def replicated(self, path, tmp, old):
+    def replicated(self, path, tmp, old, replacing):
         """Only release a displaced, unlinked file if its bytes are safely replicated."""
         previous = self.ledger.get("F" + path)
         if previous is None or old.st_nlink != 1:
             return False
         with astra.regular("old", directory=tmp) as stream:
+            if sys.platform == "darwin":
+                finder_metadata(stream.fileno(), None, path, replacing=replacing)
+            if replacing:
+                new = info(tmp, "new")
+                if new is None or new.st_mode & 0o600 != old.st_mode & 0o600:
+                    return False
             digest = Digest()
             shutil.copyfileobj(stream, digest, astra.BLOCK)
             return (
@@ -408,24 +414,27 @@ class Folder:
                     if old is not None:
                         # The user can edit the visible conflict file while we are
                         # stopped. In that case only release our second link.
-                        width = 2 if preserved or restored else 4
+                        returning = not job.get("done") and target is None and old.st_nlink == 1
+                        width = 2 if preserved or restored or returning else 4
                         require(
                             stat.S_ISREG(old.st_mode) and job["previous"]
                             and stamp(old)[:width] == job["previous"][:width],
                             f"changed file retained in {stage}/old, manual recovery required",
                         )
-                    if not job.get("done") and old and not (preserved or restored or installed):
-                        if target is None:
-                            os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
-                            os.fsync(fd)
-                        else:
-                            # An editor can install a new inode after our crash.
-                            # Keep it and only discard an exact, known baseline.
-                            require(
-                                not saved and stat.S_ISREG(target.st_mode)
-                                and self.replicated(path, tmp, old),
-                                f"concurrent file in {stage}/old, manual recovery required",
-                            )
+                        if not (preserved or restored):
+                            if returning:
+                                os.link("old", name, src_dir_fd=tmp, dst_dir_fd=fd)
+                                os.fsync(fd)
+                            else:
+                                # The published baseline may already have advanced.
+                                # Never drop an unfamiliar inode on restart.
+                                safe = (
+                                    job.get("verified") == stamp(old) if job.get("done")
+                                    else target is not None and stat.S_ISREG(target.st_mode)
+                                    and not saved and self.replicated(path, tmp, old, bool(job.get("incoming")))
+                                )
+                                require(safe, f"concurrent file in {stage}/old, manual recovery required")
+                                job["verified"] = stamp(old)
                     if not job.get("done") and (
                         installed or preserved or (old and target and not restored)
                     ):
@@ -438,6 +447,12 @@ class Folder:
                             self.ledger.put("F" + path, job.get("incoming") if installed else None)
                             self.ledger.put("local", dict(job, done=True))
                     if old is not None:
+                        if job.get("verified"):
+                            current = info(tmp, "old")
+                            require(
+                                current and stamp(current) == job["verified"] and current.st_nlink == 1,
+                                f"changed file retained in {stage}/old, manual recovery required",
+                            )
                         os.unlink("old", dir_fd=tmp)
                     if new is not None:
                         os.unlink("new", dir_fd=tmp)
@@ -483,8 +498,11 @@ class Folder:
                             os.fsync(stream.fileno())
                             require(stream.tell() == remote["size"], "incorrect download size")
                             digest = sink.sha.hexdigest()
-                            incoming = stamp(os.fstat(stream.fileno()))
-                        row = {"id": remote["id"], "sha": digest, "stamp": None}
+                            incoming = identity(os.fstat(stream.fileno()))
+                        # Linking/unlinking changes ctime and can mask a same-size
+                        # edit with restored mtime. Preserve inode move detection,
+                        # but let the next scan establish a trusted byte hash.
+                        row = {"id": remote["id"], "sha": digest, "stamp": incoming}
                     elif local and sys.platform == "darwin":
                         retain(None)
                     self.unchanged(path, local)
@@ -500,10 +518,13 @@ class Folder:
                         os.rename(name, "old", src_dir_fd=fd, dst_dir_fd=tmp)
                         os.fsync(tmp)
                         captured = info(tmp, "old")
-                        require(
-                            stamp(captured)[:4] == local["stamp"][:4] and captured.st_nlink == 1,
-                            "local file changed during replacement",
-                        )
+                        # A rename changes ctime. Matching size and mtime alone
+                        # cannot prove the displaced bytes are still the baseline.
+                        if (stamp(captured)[:4] != local["stamp"][:4] or captured.st_nlink != 1
+                                or not copy and not self.replicated(path, tmp, captured, bool(remote))):
+                            raise astra.Conflict("local file changed during replacement")
+                        if not copy:
+                            job["verified"] = stamp(captured)
                         if copy:
                             os.link("old", job["copy"], src_dir_fd=tmp, dst_dir_fd=fd)
                     if remote:
@@ -514,11 +535,6 @@ class Folder:
                         self.ledger.put("local", dict(job, done=True))
             finally:
                 self.recover()
-            if remote:
-                actual = info(fd, name)
-                if actual and stamp(actual)[:4] == incoming[:4]:
-                    with self.ledger.db:
-                        self.ledger.put("F" + path, dict(row, stamp=stamp(actual)))
         return bool(copy)
 
 
