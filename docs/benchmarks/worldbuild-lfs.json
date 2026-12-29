@@ -1,0 +1,36 @@
+{
+  "arch": "arm64",
+  "macos": "27.3.1",
+  "blender": "5.3.0",
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "git_lfs": "git-lfs/3.8.1 (GitHub; darwin arm64; go 1.27.3)",
+  "drift": "Astra FS 0.7.1 (drift, storage v1)",
+  "binary_sha256": "2916b151ce5414cb28a3ed6b096649f6b8ece0e255b8057e3996e5c592e2af2d",
+  "git_commit": "06d72de2b97e776026d8bc9fa88f573fc24db458",
+  "lfs_pin": "516a0366a5971d169bae0c9da57fe1378ca5dc99203b5700663fdac095d62560",
+  "direct_pin": "70bd2b696e39170729eb4f22bf66a54a47404a2573a3d5ba75b96f6d3970c0db",
+  "paths": [
+    "kit/beacon.blend",
+    "sets/headland.blend",
+    "shots/inlet.blend"
+  ],
+  "uploaded_objects": 4,
+  "fetched_objects": 3,
+  "payload_bytes": 323346,
+  "omitted": "sets/offshore.blend",
+  "omitted_bytes": 738465,
+  "direct_checkout": {
+    "gets": 4,
+    "get_bytes": 324308
+  },
+  "lfs_fetch": {
+    "gets": 12,
+    "get_bytes": 326994,
+    "commands": {
+      "head": 3,
+      "cat": 3
+    }
+  },
+  "matched_pixels": 49152,
+  "rgb_sha256": "62c60f783633d109a9fca03645d78f8e5d7d48074c44fd5572f87c1b3801458f"
+}
