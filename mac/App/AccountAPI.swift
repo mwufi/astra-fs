@@ -62,7 +62,8 @@ struct AccountAPI: Sendable {
     var now: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }
     var wait: @Sendable (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
 
-    private enum Route: String { case device, poll, session, logout }
+    private enum Route: String { case device, poll, session, logout, cancel = "device/cancel" }
+    private struct Acknowledgement: Decodable { let ok: Bool }
 
     private func post(_ route: Route, fields: [String: String] = [:], token: String? = nil,
                       registering: Bool = false) async throws -> (Int, Data) {
@@ -82,18 +83,26 @@ struct AccountAPI: Sendable {
         }
         request.httpBody = try JSONEncoder().encode(fields)
         let reply: (Int, Data)
-        do { reply = try await send(request) }
-        catch let error as AccountIssue { throw error }
+        do {
+            // Let /device finish before the cancellation reaches the worker.
+            // If /poll already issued a token the caller needs it for logout.
+            if route == .device || route == .poll {
+                reply = try await Task { [request] in try await send(request) }.value
+            } else {
+                reply = try await send(request)
+            }
+        } catch let error as AccountIssue { throw error }
         catch {
             try Task.checkCancellation()
             throw AccountIssue.offline
         }
-        try Task.checkCancellation()
+        if route != .poll { try Task.checkCancellation() }
         switch reply.0 {
         case 200,
              202 where route == .poll:
             guard reply.1.count <= 8192 else { throw AccountIssue.service }
             return reply
+        case 409 where route == .cancel: throw AccountIssue.alreadyApproved
         case 429: throw AccountIssue.busy
         case 401, 403, 404, 410:
             if reply.0 == 403 && (fields["invite"] != nil || registering) { throw AccountIssue.invalidInvite }
@@ -156,9 +165,14 @@ struct AccountAPI: Sendable {
         return try identity(data)
     }
 
+    func cancel(verifier: String) async throws {
+        guard validID(verifier) else { throw AccountIssue.random }
+        let (_, data) = try await post(.cancel, fields: ["verifier": verifier])
+        guard try decode(Acknowledgement.self, from: data).ok else { throw AccountIssue.service }
+    }
+
     func logout(_ token: String) async throws {
-        struct Reply: Decodable { let ok: Bool }
         let (_, data) = try await post(.logout, token: token)
-        guard try decode(Reply.self, from: data).ok else { throw AccountIssue.service }
+        guard try decode(Acknowledgement.self, from: data).ok else { throw AccountIssue.service }
     }
 }

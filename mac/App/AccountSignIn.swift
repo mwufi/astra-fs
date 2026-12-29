@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class AccountSignIn: ObservableObject {
     enum Stage: Equatable {
-        case idle, checking, starting, comparing(AccountChallenge), saving, signingOut
+        case idle, checking, starting, comparing(AccountChallenge), cancelling, saving, signingOut
     }
 
     @Published private(set) var stage: Stage = .idle
@@ -20,10 +20,16 @@ final class AccountSignIn: ObservableObject {
     private var openedWelcome = false
     private var token: String?
     private var expiry: Task<Void, Never>?
+    private var pendingVerifier: String?
+    private var cancellation: Task<Void, Error>?
+    private var usedInvitation = false
 
     var available: Bool { api != nil }
     var canRetrySession: Bool { token != nil && identity == nil }
-    var canSkipInvite: Bool { issue == .unsafeInvite || issue == .invalidInvite }
+    var canSkipInvite: Bool {
+        issue == .unsafeInvite || issue == .invalidInvite ||
+            (usedInvitation && (issue == .alreadyApproved || issue == .unconfirmedCancellation))
+    }
 
     init(api: AccountAPI? = AstraService.configured.map { AccountAPI(service: $0) },
          vault: any AccountVault = AccountKeychain(), invitationDirectory: URL? = nil,
@@ -45,10 +51,10 @@ final class AccountSignIn: ObservableObject {
             } catch {
                 if !Task.isCancelled { issue = error as? AccountIssue ?? .service }
             }
-            if !Task.isCancelled {
-                stage = .idle
-                job = nil
-            }
+            // Keep ownership through cancellation and any late session
+            // cleanup. A new attempt cannot inherit a previous job’s reply.
+            stage = .idle
+            job = nil
         }
     }
 
@@ -100,13 +106,44 @@ final class AccountSignIn: ObservableObject {
         run(.starting) { [self] api in
             let store = AccountInvitation.Store(service: api.service, directory: directory)
             let invitation = try skipInvite ? nil : store.load()
+            usedInvitation = invitation != nil
             let verifier = try AstraService.verifier()
-            let (challenge, page) = try await api.begin(verifier: verifier, invitation: invitation)
-            try Task.checkCancellation()
-            stage = .comparing(challenge)
-            guard openBrowser(page) else { throw AccountIssue.browser }
-            let (user, session) = try await api.poll(verifier: verifier, challenge: challenge)
-            try Task.checkCancellation()
+            defer { pendingVerifier = nil; cancellation = nil }
+            let challenge: AccountChallenge, user: AccountIdentity, session: String
+            do {
+                let page: URL
+                (challenge, page) = try await api.begin(verifier: verifier, invitation: invitation)
+                try Task.checkCancellation()
+                pendingVerifier = verifier
+                stage = .comparing(challenge)
+                guard openBrowser(page) else {
+                    stage = .cancelling
+                    try? await api.cancel(verifier: verifier)
+                    throw AccountIssue.browser
+                }
+                (user, session) = try await api.poll(verifier: verifier, challenge: challenge)
+            } catch where Task.isCancelled {
+                // If cancelled during startup, wait for /device to finish
+                // before cancelling. Otherwise cancel() already sent it.
+                let stop = cancellation ?? Task { try await api.cancel(verifier: verifier) }
+                do { try await stop.value }
+                catch AccountIssue.expired { issue = .expired }
+                catch AccountIssue.alreadyApproved { issue = .alreadyApproved }
+                catch { issue = .unconfirmedCancellation }
+                return
+            }
+            if Task.isCancelled {
+                // The poll consumed the request before cancellation arrived.
+                // Never save this session or remove the local invitation.
+                let revoke = Task { try await api.logout(session) }
+                _ = await cancellation?.result
+                do {
+                    try await revoke.value
+                    issue = .alreadyApproved
+                } catch AccountIssue.expiredSession { issue = .alreadyApproved }
+                catch { issue = .unconfirmedCancellation }
+                return
+            }
             stage = .saving
             if challenge.state == .register, let invitation {
                 do { try store.consume(invitation) }
@@ -125,10 +162,11 @@ final class AccountSignIn: ObservableObject {
     func cancel() {
         switch stage {
         case .starting, .comparing:
+            stage = .cancelling
+            if let api, let verifier = pendingVerifier {
+                cancellation = Task { try await api.cancel(verifier: verifier) }
+            }
             job?.cancel()
-            job = nil
-            stage = .idle
-            issue = nil
         default: break
         }
     }
@@ -213,10 +251,11 @@ struct AccountPanel: View {
                     Spacer()
                     cancelButton
                 }
-            case .checking, .starting, .saving, .signingOut:
+            case .checking, .starting, .cancelling, .saving, .signingOut:
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(account.stage == .signingOut ? "Signing out…" :
+                            account.stage == .cancelling ? "Cancelling… Close any Astra sign-in tab." :
                             account.stage == .starting ? "Opening your browser…" :
                             account.stage == .saving ? "Saving your session…" : "Checking your session…")
                     Spacer()

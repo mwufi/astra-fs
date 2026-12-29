@@ -32,7 +32,7 @@ struct AstraService: Equatable, Sendable {
 
 enum AccountIssue: Error, Equatable {
     case random, invalidInvite, unsafeInvite, browser, expired, denied, offline, busy, service
-    case keychain, expiredSession, localLogout, staleInvite
+    case keychain, expiredSession, localLogout, staleInvite, alreadyApproved, unconfirmedCancellation
 
     var message: String {
         switch self {
@@ -40,7 +40,9 @@ enum AccountIssue: Error, Equatable {
         case .invalidInvite: return "This invitation expired or was already used. Request a new one or use an existing passkey."
         case .unsafeInvite: return "The invitation on this Mac is unreadable or isn’t private. Replace it or use an existing passkey."
         case .browser: return "Couldn’t open the browser. Check your default browser and try again."
-        case .expired: return "This code expired. Start again for a new code."
+        case .expired: return "This request expired or was cancelled. Start again for a new code."
+        case .alreadyApproved: return "The browser already approved this request. This Mac stayed signed out. Close the sign-in tab."
+        case .unconfirmedCancellation: return "Sign-in stopped on this Mac. Astra couldn’t confirm cancellation. Close the sign-in tab."
         case .denied: return "Sign-in wasn’t approved. Start again and check that the codes match."
         case .offline: return "Couldn’t reach Astra. Check your connection or open a workspace directly."
         case .busy: return "Too many attempts. Wait a moment before trying again."

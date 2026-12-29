@@ -11,6 +11,7 @@ private let register = #"{"state":"register","code":"012345","interval":3,"expir
 private let login = #"{"state":"login","code":"902103","interval":3,"expires":1400}"#
 private let session = #"{"account":"\#(identity)","expires":4000}"#
 private let approved = #"{"account":"\#(identity)","expires":4000,"token":"\#(token)"}"#
+private let ok = #"{"ok":true}"#
 
 private actor MemoryVault: AccountVault {
     private(set) var saved: String?
@@ -42,15 +43,32 @@ private actor Script {
     private var replies: [(String, Int, String)]
     private var deviceID = ""
     private var invited: Bool
+    private var hold: String?
+    private var paused: CheckedContinuation<Void, Never>?
+    private(set) var cancelled = false
 
-    init(_ replies: [(String, Int, String)], invited: Bool = false) {
+    init(_ replies: [(String, Int, String)], invited: Bool = false, hold: String? = nil) {
         self.replies = replies
         self.invited = invited
+        self.hold = hold
     }
 
-    func done() { precondition(replies.isEmpty) }
+    func done() { precondition(replies.isEmpty && paused == nil) }
 
-    func run(_ request: URLRequest) throws -> (Int, Data) {
+    func waitForPause(afterCancellation: Bool = false) async throws {
+        for _ in 0..<500 {
+            if paused != nil && (!afterCancellation || cancelled) { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        preconditionFailure("Expected pending request was never observed")
+    }
+
+    func release() {
+        paused!.resume()
+        paused = nil
+    }
+
+    func run(_ request: URLRequest) async throws -> (Int, Data) {
         precondition(!replies.isEmpty)
         let (route, status, json) = replies.removeFirst()
         precondition(request.url?.absoluteString == service.origin + "/v1/" + route)
@@ -64,13 +82,19 @@ private actor Script {
             precondition(validID(deviceID) && authorization == nil)
             precondition(fields == (invited ? ["id": deviceID, "invite": invite] : ["id": deviceID]))
             invited = false
-        case "poll":
+        case "poll", "device/cancel":
             precondition(fields.count == 1 && authorization == nil)
             let verifier = fields["verifier"] ?? ""
             precondition(validID(verifier) && AstraService.digest(verifier) == deviceID)
+            if route == "device/cancel" { cancelled = true }
         case "logout", "session":
             precondition(fields.isEmpty && authorization == "Bearer " + token)
         default: preconditionFailure()
+        }
+        if route == hold {
+            hold = nil
+            await withCheckedContinuation { paused = $0 }
+            try Task.checkCancellation()
         }
         if status == 0 { throw URLError(.notConnectedToInternet) }
         return (status, Data(json.utf8))
@@ -86,6 +110,24 @@ enum AccountSignInChecks {
     private static func invalid(_ body: () throws -> Void) {
         do { try body(); preconditionFailure("Unsafe invitation accepted") }
         catch { check((error as? AccountIssue) == .unsafeInvite) }
+    }
+
+    // Send Escape only to our invisible panel, never through the system event queue.
+    private static func escape(_ account: AccountSignIn) async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 384, height: 500),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: AccountPanel(account: account).frame(width: 384, height: 500))
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                   context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                   isARepeat: false, keyCode: 53)!
+        check(!window.isVisible && window.performKeyEquivalent(with: key))
+        for _ in 0..<100 where account.stage != .cancelling { try await Task.sleep(for: .milliseconds(5)) }
+        check(account.stage == .cancelling)
     }
 
     private static func invitationChecks(_ directory: URL, _ file: URL) throws {
@@ -217,18 +259,92 @@ enum AccountSignInChecks {
         check(fallback.identity != nil && FileManager.default.fileExists(atPath: file.path))
         await retry.done()
 
-        let waiting = Script([("device", 200, register)], invited: true)
+        let initial = ("device", 200, register)
+        let stop = ("device/cancel", 200, ok)
+        let waiting = Script([initial, stop], invited: true, hold: "device/cancel")
         let pending = controller(waiting, MemoryVault(), pause: true)
         pending.start()
-        for _ in 0..<500 where pending.stage == .starting { await Task.yield() }
+        for _ in 0..<500 where pending.stage == .starting { try await Task.sleep(for: .milliseconds(5)) }
         check(pending.stage == .comparing(try JSONDecoder().decode(AccountChallenge.self, from: Data(register.utf8))))
         let active = pending.job
         try render(pending, "compare")
+        try await escape(pending)
+        try await waiting.waitForPause(afterCancellation: true)
         pending.cancel()
+        pending.start()
+        check(pending.stage == .cancelling)
+        try render(pending, "cancelling")
+        await waiting.release()
         await active?.value
         check(pending.identity == nil && pending.issue == nil && pending.stage == .idle)
         check(FileManager.default.fileExists(atPath: file.path))
         await waiting.done()
+
+        // Cancel while /device is still being created. Sending the cancellation
+        // before this response could leave a new request behind on the server.
+        browserOpened = false
+        let opening = Script([initial, stop], invited: true, hold: "device")
+        let early = controller(opening, MemoryVault())
+        early.start()
+        try await opening.waitForPause()
+        try await escape(early)
+        check(await !opening.cancelled)
+        await opening.release()
+        await early.job?.value
+        check(!browserOpened && early.stage == .idle && early.issue == nil)
+        await opening.done()
+
+        let cancellationCases: [(Int, String, AccountIssue?)] = [
+            (200, ok, nil), (409, "{}", .alreadyApproved), (410, "{}", .expired),
+            (0, "", .unconfirmedCancellation), (200, #"{"ok":false}"#, .unconfirmedCancellation),
+            (202, #"{"pending":true}"#, .unconfirmedCancellation)
+        ]
+        for (status, body, expected) in cancellationCases {
+            let script = Script([initial, ("poll", 202, #"{"pending":true}"#), ("device/cancel", status, body)],
+                                invited: true, hold: "poll")
+            let storage = MemoryVault()
+            let account = controller(script, storage)
+            account.start()
+            try await script.waitForPause()
+            account.cancel()
+            try await script.waitForPause(afterCancellation: true)
+            await script.release()
+            await account.job?.value
+            check(account.stage == .idle && account.issue == expected && account.identity == nil)
+            if status == 0 { try render(account, "cancel-offline") }
+            if status == 409 { try render(account, "approved-before-cancel") }
+            check(await storage.saved == nil)
+            check(FileManager.default.fileExists(atPath: file.path))
+            await script.done()
+        }
+
+        // The server already consumed the verifier and minted a token. Retire
+        // it even if cancel reports the request missing, then allow a new login.
+        for (status, invited) in [(200, true), (200, false), (401, true), (0, true)] {
+            let script = Script([invited ? initial : ("device", 200, login), ("poll", 200, approved), ("device/cancel", 410, "{}"),
+                                 ("logout", status, ok), ("device", 200, login), ("poll", 200, approved)],
+                                invited: invited, hold: "poll")
+            let storage = MemoryVault()
+            let account = controller(script, storage)
+            account.start(skipInvite: !invited)
+            try await script.waitForPause()
+            account.cancel()
+            try await script.waitForPause(afterCancellation: true)
+            account.start(skipInvite: true)
+            check(account.stage == .cancelling)
+            await script.release()
+            await account.job?.value
+            check(account.issue == (status == 0 ? .unconfirmedCancellation : .alreadyApproved))
+            check(account.canSkipInvite == invited)
+            check(account.identity == nil && !account.canRetrySession)
+            check(await storage.saved == nil)
+            check(FileManager.default.fileExists(atPath: file.path))
+            account.start(skipInvite: true)
+            await account.job?.value
+            check(account.identity?.account == identity && account.issue == nil)
+            check(await storage.saved == token)
+            await script.done()
+        }
 
         let errors: [([(String, Int, String)], AccountIssue)] = [
             ([("device", 0, "")], .offline), ([("device", 429, "")], .busy),
@@ -250,10 +366,12 @@ enum AccountSignInChecks {
             check(FileManager.default.fileExists(atPath: file.path))
             await script.done()
         }
-        let closed = controller(Script([("device", 200, register)], invited: true), MemoryVault(), browser: false)
+        let failedLaunch = Script([initial, stop], invited: true)
+        let closed = controller(failedLaunch, MemoryVault(), browser: false)
         closed.start()
         await closed.job?.value
         check(closed.issue == .browser)
+        await failedLaunch.done()
 
         let remote = Script([("session", 0, ""), ("logout", 0, "")])
         let unreachable = controller(remote, memory)
