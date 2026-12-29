@@ -30,6 +30,19 @@ python3 -IB scripts/boat-lab.py --revision "$(git rev-parse HEAD)" --new 2 --ext
 
 The separate [cloud movie test](CLOUD-VIDEO.md#reproduce) uses `--drive` for a direct AVFoundation seek on a regular mounted file, followed by a sparse write and two-way folder sync.
 
+### Concurrent writers without a mount
+
+The [contention test](../tests/drive_contention.py) starts a temporary loopback gateway and issues a different credential to each client. Each round starts from one shared revision. Every writer edits the same file, creates an independent result, and saves both to its own journal. One client closes and reopens its journal before the writers race. A fresh read-only client checks the winning file, every conflict copy, all independent results and the requested file modes. A final read checks the original, pinned contents. The Linux version also verifies every commit with Blood.
+
+```sh
+# macOS or Linux, using the Python reference store
+python3 -IB tests/drive_contention.py --clients 5 --rounds 5
+# Linux, with a built Blood executable
+python3 -IB tests/drive_contention.py --bin ./drift --clients 5 --rounds 5
+```
+
+The five-writer exercise preserved 20 conflict copies and 25 independent files alongside the current shared file. Native history verification covered 98 commits, including the separate mode changes for new files. The retry count depends on scheduling. The standard check runs a shorter three-writer exercise. These clients use the same filesystem implementation as the drives, with no kernel mount or remote account.
+
 ### Package a verified Linux build
 
 On the trusted controller, supply the exact local result directory from a successful extended run. Keep the corresponding Git commit available locally. This step uses no guest, network or credentials. It checks the recorded source archive and executable hashes, both peers and the self-host result, then packages the tested revision with the executable, source, notices, quick start and a SHA-256 manifest. It excludes lab logs and refuses to overwrite an existing package. The lab records are trusted inputs and the checksums are unsigned.
