@@ -75,3 +75,27 @@ test "bounded operation sizes and a full-cover read need no source bytes" {
         assert (try l.read(1,info,0,2,mut out)).is_err()
     }
 }
+
+test "fragmented page coverage needs no base and retains no shadowed ranges" {
+    provide {std.sys.Host} {
+        let tmp = std.r#test.TempDir.with_prefix("layer")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("1")?
+        std.sys.Fs.write_atomic(path,std.bytes.Bytes.zeroed(PAGE*2))?
+        let st = metadata(tmp.path(),1)?
+        let l = Layer {base:tmp.path().clone()}
+        assert l.stage(1,st,PAGE-5,"abcdefghij") == 0
+        assert l.stage(1,st,PAGE-3,"ABCDEF") == 0
+        assert l.stage(1,st,PAGE-7,"012") == 0
+        assert l.stage(1,st,PAGE+4,"xyz") == 0
+        for _ in 0..1024 { assert l.stage(1,st,PAGE-1,"!?") == 0 }
+        let .Some(left) = l.pages.get_view(Page {id:1,number:0}) else { assert false; return }
+        let .Some(right) = l.pages.get_view(Page {id:1,number:1}) else { assert false; return }
+        assert left.len() == 4 && right.len() == 4
+        std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
+        let out = std.bytes.Bytes.new()
+        l.read(1,st,PAGE-7,14,mut out)?
+        assert std.bytes.eq(out,"012bAB!?EFixyz")
+        assert (try l.read(1,st,PAGE-8,15,mut out)).is_err()
+    }
+}
