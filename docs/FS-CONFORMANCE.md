@@ -2,7 +2,7 @@
 
 Run the [suite](../tests/fs_conformance/run.py) from the repository root with Python 3.10+ on macOS or Linux. The default target is the shipping [Mac FileSystem](../mac/Drive/filesystem.py). It uses the [loopback fixture](../tests/drive_contention.py), temporary test credentials, the Python reference store and the actual SQLite journal. Every case starts empty. A separate native temporary directory supplies the expected results.
 
-No mount, account, VM, external service, Blood build or third-party Python package is required. Keep the system temporary directory on a native local filesystem.
+The default suite requires no mount, account, VM, external service, Blood build or third-party Python package. Keep the system temporary directory on a native local filesystem.
 
 ```sh
 python3 -IB tests/fs_conformance/run.py
@@ -34,7 +34,7 @@ The runner creates and cleans up a unique child per case. It never mounts or unm
 
 ## Test matrix
 
-On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The truncate and path-validation fixes bring the direct run to **9 passes and 5 gaps**. All 14 cases passed against an ordinary native temporary directory. The direct and native targets also completed 1,000 randomized steps with seed `88071`. No Finder volume was involved.
+On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The truncate and path-validation fixes brought the direct run to 9 passes and 5 gaps. Source `aee3cce` passed the symlink probe for **10 passes and 4 gaps**. All 14 cases passed against an ordinary native temporary directory. The direct and native targets also completed 1,000 randomized steps with seed `88071`. The direct and native controls used no Finder volume. The separate kernel regression below uses isolated scratch mounts.
 
 | Case | Required observation | Direct result |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ On macOS with Python 3.12.8, source `52441c9` had 7 passes and 7 gaps. The trunc
 | `negative-truncate` | Reject negative lengths on pending and published files with `EINVAL`. Preserve the original bytes and reserve `EFBIG` for lengths above the configured upload limit. | PASS |
 | `mtime` | Preserve an explicit modification time across fsync and reopen. | GAP. The clean file reverts to the publication time. |
 | `hardlink` | Share an inode and edits, decrement link count on unlink, and keep recreated names independent. | GAP. NFSv3 LINK returns 10004. |
-| `symlink` | Read the relative target, write through it, observe a dangling link after deletion and follow the recreated name. | GAP. NFSv3 SYMLINK and READLINK return 10004. |
+| `symlink` | Read the relative target, write through it, observe a dangling link after deletion and follow the recreated name. | PASS on `aee3cce` for NFSv3 creation, lookup, readlink and removal. Path mode exercises the full application sequence. |
 | `normalized-name` | Validate component and descendant byte limits before accepting a create or rename. Preserve existing work across rejection, reopen and publication. | PASS against the drive's source and NFC byte limits. |
 | `random` | Compare names, types, modes, lengths, bytes, EOF and selected read ranges after every seeded operation and again from a fresh client. | PASS |
 
@@ -71,6 +71,20 @@ The direct case also builds a 4,091-byte relative file path by inode, avoiding t
 
 A direct `fsync` protects a local journal edit. Publication drains a bounded queue with `synchronize(force=True)`, checks for conflicts and reopens the branch with a fresh journal and empty caches. Orderly reopen does not simulate a crash or power loss. Append is sequential. These checks do not establish concurrent append atomicity, distributed locking, memory mapping, Finder sidecar persistence or full POSIX certification. See the [drive recovery and contention tests](TEST-LAB.md) for separate coverage.
 
+## Retained descriptors on macOS
+
+Run this [kernel regression](../tests/fs_conformance/kernel_handles.py) as a regular macOS user. The explicit flag enables two temporary, writable, non-browsable NFS volumes in sequence. Each uses a private socket and its own disposable loopback store. The test never touches Finder Favorites or an existing workspace. It uses normal eject, verifies detachment and removes the empty mountpoint without recursive cleanup.
+
+```sh
+python3 -IB tests/fs_conformance/kernel_handles.py --mount
+```
+
+The direct inode probes above return `ESTALE` when the server removes a name or replaces its target. On Darwin 27.3.0, the kernel NFSv3 client first renames an open file to a temporary `.nfs.*` name. It removes that name on last close. Both open-unlink with recreation and open-replace passed on a Mac using source `71baa86` and again on `aee3cce`. No additional server-side inode retention is needed for these two application paths.
+
+A separate client process holds the original descriptor through a read, positional write, truncate, fsync and a forced publication. The test compares the old descriptor and current name, checks the published replacement, then closes the descriptor and verifies the final tree from a fresh journal. Any failed descriptor check, failed cleanup or unexpected final entry fails the run.
+
+**The old descriptor's writes can enter history.** Both runs published one temporary name while the descriptor was open and zero at the final head. After close the test could still read the four edited bytes from the intermediate commit. The JSON field `retained_edit_in_history` reports that observation separately from the POSIX result. Unlink and replacement do not guarantee that subsequent writes through retained descriptors stay private. The test publishes deliberately while the descriptor is open. It does not measure the prevalence of this timing in normal use.
+
 ## Independent NFSv3 symlink gate
 
 Run the [NFS probes](../tests/fs_conformance/nfs_links.py) separately. They use a generated native tree and a disposable local store. No kernel mount is required. The default command uses the reference gateway. The second selects a trusted Linux Blood executable for the gateway's native reads and publications.
@@ -87,4 +101,4 @@ The test client encodes NFSv3 requests and decodes replies independently of the 
 - SYMLINK must preserve leading parent steps within the workspace. From `folder/parent`, `../files/動画` reaches the root fixture. The npm-style link `node_modules/.bin/tool` must retain `../pkg/bin/tool` across publication.
 - Reject duplicate creation, absolute or empty targets, escapes such as `../../outside` from `folder/escape`, parent steps after potentially linked components, embedded NUL and invalid UTF-8. Check that no new path, queued edit or branch change remains. A read-only export must reject creation.
 
-This is a forward-looking gate. Unsupported operations fail here even when the general suite classifies them as gaps. On the pre-symlink revision, the regular-file write and read-only controls pass. The other seven test methods fail because imported links are hidden, NFSv3 procedures 5 and 10 return 10004 and the FSINFO capability is absent. Run individual methods by appending their names, for example `LinkTests.test_client_write_through`.
+All nine methods passed against the reference gateway on `aee3cce`. Unsupported operations fail here even when the general suite classifies them as gaps. Run individual methods by appending their names, for example `LinkTests.test_client_write_through`.
