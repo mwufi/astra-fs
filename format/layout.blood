@@ -62,10 +62,6 @@ pub fn check_path(path: str) fails { Invalid } {
     }
 }
 
-pub fn check_target(target: str) fails { Invalid } {
-    let _ = check_target_at("", target)?
-}
-
 /// Validate the raw target relative to the stored link, never a host path.
 /// Return the byte length of the highest directory reached, for path grants.
 pub fn check_target_at(path: str, target: str) -> u64 fails { Invalid } {
@@ -148,12 +144,12 @@ priv fn check_commit(commit: Commit) fails { Invalid } {
 
 test "restrict paths and link targets" {
     check_path("")?
-    check_target("./src/main.c")?
+    let _ = check_target_at("", "./src/main.c")?
     for path in ["/a", "../a", "./a", "a//b", "a/", "a\0b", "bad/../suffix"] {
         assert (try check_path(path)).is_err()
     }
     for target in ["", "/a", "bad/../suffix", "bad\0target"] {
-        assert (try check_target(target)).is_err()
+        assert (try check_target_at("", target)).is_err()
     }
 }
 

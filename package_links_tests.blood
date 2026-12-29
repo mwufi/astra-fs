@@ -1,7 +1,7 @@
 namespace drift
 
 test "link parents consume real containing directories before the first name" {
-    assert (try format.check_target("../foo/bin.js")).is_err()
+    assert (try format.check_target_at("", "../foo/bin.js")).is_err()
     assert format.check_target_at(".bin/foo", "../foo/bin.js")? == 0
     assert format.check_target_at("包/.bin/foo", "./..//foo/./bin.js")? == 3
     assert format.check_target_at("a/b/c", "..")? == 1
