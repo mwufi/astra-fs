@@ -8,7 +8,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -230,9 +229,10 @@ with sync.workspace(args, "test", pipe_token=True, guard_open_files=True) as fol
     folder.unlink_idle = stop
     local = folder.scan({}, None)[0]["note"]
     if sys.argv[2] == "True":
-        folder.install("note", local, dict(size=4, id="b" * 64), lambda out: out.write(b"peer"))
+        folder.install("note", local, dict(size=4, id="b" * 64),
+                       lambda out: out.write(b"peer"), revision="c" * 64)
     else:
-        folder.install("note", local)
+        folder.install("note", local, revision="c" * 64)
 """
         result = subprocess.run(
             [sys.executable, "-IB", "-c", code, ROOT, str(preflight), self.note.parent,
@@ -252,16 +252,8 @@ with sync.workspace(args, "test", pipe_token=True, guard_open_files=True) as fol
                 def stop():
                     raise Paused
 
-                # The real worker checks this pinned branch before recovering
-                # a staged local install, even when a pause is already pending.
-                api = SimpleNamespace(
-                    json=lambda route: {"branch": "main", "subtree": None},
-                    tree=lambda ref: {"commit": self.pin, "entries": [{
-                        "path": "note", "kind": "file", "content_id": "a" * 64, "size": 4,
-                    }]},
-                )
                 with self.assertRaises(Paused):
-                    sync.Sync(self.args, folder, checkpoint=stop).once(api)
+                    sync.Sync(self.args, folder, checkpoint=stop).once(None)
                 self.assertIsNone(folder.ledger.get("local"))
                 self.assertEqual(folder.ledger.rows("F"), self.base)
             self.assertTrue(os.path.samestat(os.fstat(writer.fileno()), self.note.stat()))

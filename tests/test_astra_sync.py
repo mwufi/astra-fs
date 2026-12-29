@@ -199,7 +199,7 @@ sys.exit(astra_sync.main())
             self.assertIsNotNone(sync.ledger.get("Unote.txt"))
         self.assertEqual((self.a / "note.txt").read_bytes(), b"published without acknowledgement")
 
-    def test_restored_branch_stops_before_recovering_local_install(self):
+    def test_restored_branch_stops_after_safe_local_recovery(self):
         self.seed()
         old = self.api.head("shots")
         (self.b / "note.txt").write_bytes(b"remote newer")
@@ -215,11 +215,12 @@ sys.exit(astra_sync.main())
                 raise RuntimeError("paused")
 
             worker = astra_sync.Sync(session.args, session.folder, checkpoint=pause)
-            with self.assertRaises(astra_sync.HistoryChanged):
+            with self.assertRaisesRegex(RuntimeError, "paused"):
                 worker.once(api)
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"base")
+        self.assertFalse(stage.exists())
         self.assertIn(b"branch history", self.invoke(self.a, status=1))
-        self.assertEqual((stage / "old").read_bytes(), b"base")
-        self.assertTrue(stage.exists())
+        self.assertEqual((self.a / "note.txt").read_bytes(), b"base")
 
     def test_forward_head_after_staged_install_preserves_new_local_edit(self):
         self.seed()

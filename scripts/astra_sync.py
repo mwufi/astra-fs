@@ -814,7 +814,8 @@ class Folder:
                         os.rmdir(stage, dir_fd=fd)
                         os.fsync(fd)
 
-    def install(self, path, local, remote=None, download=None, copy=None, *, reused=None):
+    def install(self, path, local, remote=None, download=None, copy=None, *, reused=None,
+                revision=None):
         """Publish without overwriting a racing writer. Capture only the scanned inode."""
         name = path.rpartition("/")[2]
         with self.parent(path) as fd:
@@ -831,6 +832,8 @@ class Folder:
                 "path": path, "previous": local and local["stamp"],
                 "copy": copy and copy.rpartition("/")[2],
             }
+            if revision is not None:
+                job["revision"] = astra.commit(revision)
             if self.guard_open_files and local:
                 job["guard_open_files"] = True
             with self.staging(fd, job, remote) as (tmp, stream):
@@ -1074,6 +1077,19 @@ class Sync:
         with self.ledger.db:
             self.ledger.put("trusted_head", astra.commit(self.pin))
 
+    def recover_trusted_local(self):
+        """Finish a journaled local operation without asking the remote branch."""
+        job = self.ledger.get("local")
+        if not job:
+            return False
+        trusted = self.ledger.get("trusted_head")
+        if (not isinstance(trusted, str) or not astra.COMMIT.fullmatch(trusted)
+                or job.get("revision") != trusted
+                or self.ledger.get("binding") != self.folder.binding):
+            return False
+        self.folder.recover()
+        return True
+
     def prove_ancestor(self, trusted, tip):
         if trusted == tip or (tip == getattr(self, "pin", None)
                               and trusted in self.history_children):
@@ -1087,8 +1103,7 @@ class Sync:
                 raise HistoryChanged(HISTORY_UNPROVEN)
             found = False
             for row in log:
-                if (not isinstance(row, dict) or row.get("id") != tip or tip in seen
-                        or not isinstance(row.get("message"), str)):
+                if not isinstance(row, dict) or row.get("id") != tip or tip in seen:
                     raise HistoryChanged(HISTORY_UNPROVEN)
                 seen.add(tip)
                 parents = row.get("parents")
@@ -1102,7 +1117,7 @@ class Sync:
                     if found:
                         return
                     raise HistoryChanged(HISTORY_CHANGED)
-                if from_head:
+                if from_head and isinstance(row.get("message"), str):
                     self.history_children[parents[0]] = row
                 tip = parents[0]
                 if tip == trusted:
@@ -1123,12 +1138,11 @@ class Sync:
                         or self.ledger.rows("F")):
                     raise HistoryChanged(HISTORY_LEGACY)
             self.record_head()
-            return
+            return False
         if not isinstance(trusted, str) or not astra.COMMIT.fullmatch(trusted):
             raise HistoryChanged("invalid trusted branch history in sync state")
         self.prove_ancestor(trusted, self.pin)
-        if trusted != self.pin:
-            self.record_head()
+        return trusted != self.pin
 
     def apply(self, operations):
         def send(batch):
@@ -1413,7 +1427,8 @@ class Sync:
         # Point any earlier leftovers directly at the new copy. The intermediate
         # name might be cleaned up before its predecessors on the next restart.
         reused = [source, *plan.predecessors.get(source, ())] if source else None
-        if self.folder.install(path, local.get(path), remote[path], download, copy, reused=reused):
+        if self.folder.install(path, local.get(path), remote[path], download, copy,
+                               reused=reused, revision=self.pin):
             with self.folder.parent(copy) as fd:
                 saved = info(fd, copy.rpartition("/")[2])
             require(
@@ -1441,8 +1456,10 @@ class Sync:
         self.pin = self.tree["commit"]
         remote, guarded_remote, missing = remote_files(self.tree, subtree)
         self.history_children.clear()
-        self.check_history()
+        advance_head = self.check_history()
         self.folder.recover()
+        if advance_head:
+            self.record_head()
         self.checkpoint()
         self.recover_uploads(remote)
         base = self.ledger.rows("F")
@@ -1562,7 +1579,7 @@ class Sync:
         for path in sorted(plan.remove_here):
             self.checkpoint()
             try:
-                self.folder.install(path, local[path])
+                self.folder.install(path, local[path], revision=self.pin)
             except _FileBusy:
                 if self.ledger.get("local") is not None:
                     raise
@@ -1598,12 +1615,13 @@ class Sync:
             self.mutating = False
             self.folder.check_root()
             probe = probe and attempt == 0 and self._can_probe()
-            # An interrupted local install needs guarded recovery even if the
-            # caller has already requested a pause. Preserve its visible name
-            # before honoring the pause, but never cross a rewound branch.
-            if self.ledger.get("local") is None:
-                self.checkpoint()
             try:
+                # A revision-bound journal was authorized while that head was
+                # durably trusted. Completing it is safe during an outage; the
+                # next remote pass still fences a restored or diverged branch.
+                self.recover_trusted_local()
+                if self.ledger.get("local") is None:
+                    self.checkpoint()
                 return self.reconcile(probe=probe)
             except (astra.Conflict, astra.Interrupted, FileExistsError) as exc:
                 if attempt == 3 or isinstance(exc, astra.Interrupted) and not self.mutating:
