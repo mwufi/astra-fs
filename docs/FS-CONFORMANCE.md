@@ -45,7 +45,7 @@ The baseline below is for macOS, Python 3.12.8 and source `52441c9`. The direct 
 | `fsync` | Fsync two edits, recover both from the same journal before publishing and verify them with an empty journal afterwards. | PASS |
 | `open-move` | Read, edit, truncate and fsync the original handle after rename. The moved file reflects the changes. | PASS |
 | `open-replace`, `open-unlink` | A retained descriptor continues to access the old bytes. Writes through it leave the replacement or recreated name alone. | GAP × 2. The retained inode returns `ESTALE` on read. |
-| `negative-truncate` | Reject a negative length with `EINVAL` and preserve the original file. | GAP. The callback returns `EFBIG`. |
+| `negative-truncate` | Reject negative lengths on pending and published files with `EINVAL`. Preserve the original bytes and reserve `EFBIG` for lengths above the configured upload limit. | Fixed since baseline. The direct case requires both error codes. |
 | `mtime` | Preserve an explicit modification time across fsync and reopen. | GAP. The clean file reverts to the publication time. |
 | `hardlink` | Share an inode and edits, decrement link count on unlink, and keep recreated names independent. | GAP. NFSv3 LINK returns 10004. |
 | `symlink` | Read the relative target, write through it, observe a dangling link after deletion and follow the recreated name. | GAP. NFSv3 SYMLINK and READLINK return 10004. |

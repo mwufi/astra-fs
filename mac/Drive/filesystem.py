@@ -480,7 +480,9 @@ class FileSystem:
         if size is not None:
             if node.kind == "dir":
                 fail(errno.EISDIR)
-            if not 0 <= size <= self.limit:
+            if size < 0:
+                fail(errno.EINVAL)
+            if size > self.limit:
                 fail(errno.EFBIG)
         mode = node.mode if mode is None else mode & 0o777
         stamp = mtime if mtime is not None else time.time_ns()

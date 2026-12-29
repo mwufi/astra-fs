@@ -227,22 +227,28 @@ def retained(t, change):
     t.do("publish")
 
 
+def rejected(code, operation, *args, **kwargs):
+    try:
+        operation(*args, **kwargs)
+    except OSError as exc:
+        if exc.errno != code:
+            raise
+    else:
+        raise AssertionError(f"{operation.__name__} should raise {errno.errorcode[code]}")
+
+
 def negative_truncate(t):
     t.do("put", "file", b"unchanged")
-    t.step = "truncate to -1"
-    for fs in (t.oracle, t.target):
-        with fs.handle("file") as handle:
-            try:
-                fs.truncate(handle, -1)
-            except OSError as exc:
-                if isinstance(fs, Drive) and exc.errno == errno.EFBIG:
-                    t.verify()
-                    raise Gap("negative size returns EFBIG, native ftruncate returns EINVAL") from exc
-                if exc.errno != errno.EINVAL:
-                    raise
-            else:
-                raise AssertionError("negative size accepted")
-    t.verify()
+    t.do("truncate", "file", -1, error=errno.EINVAL)
+    t.do("reopen")
+    t.do("publish")
+    t.do("truncate", "file", -1, error=errno.EINVAL)
+    if isinstance(t.target, Drive):
+        fs = t.target.fs
+        t.step = "truncate above the configured file limit"
+        rejected(errno.EFBIG, fs.setattr, fs.lookup(1, "file"), size=fs.limit + 1)
+        t.target.check_queue(0)
+        t.verify()
 
 
 def timestamp(t):
