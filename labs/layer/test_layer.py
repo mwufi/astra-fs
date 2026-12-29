@@ -101,9 +101,17 @@ def check(binary, root):
         n = min(MAX_IO, size + 48)
         require(call(p, b"READ", fid, lo, n) == expected[fid][lo:lo + n], (fid, offset, size))
 
+    wal = root / "layer.wal"
+    with daemon(*reader) as observer:
+        verify(observer)
+        stop(observer)
+    require(not wal.exists(), "reader initialized a log")
     with daemon(*writer) as p:
         verify(p)
         refuse(*writer)
+        for op in (b"SYNC", b"STOP"):
+            call(p, op, 1, error=errno.EINVAL)
+        call(p, b"STAT", 1, 1, error=errno.EINVAL)
         call(p, b"STAT", 3, error=errno.ENOENT)
         for fid in (0, LAST_ID + 1, 2**32 - 1):
             call(p, b"STAT", fid, error=errno.EINVAL)
@@ -154,13 +162,24 @@ def check(binary, root):
         stop(observer)
     for fid, data in original.items():
         require((base / str(fid)).read_bytes() == data, "base changed")
-    wal = root / "layer.wal"
+    with daemon(*writer) as p:
+        call(p, b"WRIT", 1, 0, data=b"lost")
+        moved = root / "moved"
+        wal.rename(moved)
+        wal.write_bytes(moved.read_bytes())
+        call(p, b"SYNC", error=errno.EIO)
+        require(p.wait(timeout=5) == 1 and not p.stdout.read(), "stale log accepted")
+        require(wal.read_bytes() == moved.read_bytes(), "wrote to the wrong log")
     damaged = bytearray(wal.read_bytes())
     damaged[len(damaged) // 2] ^= 1
     wal.write_bytes(damaged)
     refuse(*writer)
     refuse(*reader)
     require(wal.read_bytes() == damaged, "corrupt history silently repaired")
+    with wal.open("wb") as f:
+        f.truncate((128 << 20) + 1)
+    refuse(*reader)
+    refuse(*writer)
 
 
 if __name__ == "__main__":

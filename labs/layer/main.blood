@@ -17,7 +17,7 @@ priv fn reply(status: u32) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out_no_sigpipe(header)?
 }
 
-priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
+priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
     needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
     let req = std.bytes.Bytes.with_capacity(24)
     let data = std.bytes.Bytes.new()
@@ -31,7 +31,7 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
         if stop || std.bytes.eq(op,"SYNC") {
             if id != 0 || start != 0 || n != 0 { reply(22)?; continue }
             if !observer {
-                l.sync(fd) catch { e => { reply(5)?; fail e } }
+                l.sync(fd,path) catch { e => { reply(5)?; fail e } }
             }
             reply(0)?
             if stop { return }
@@ -58,11 +58,14 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, observer: bool)
             continue
         }
         if id == 0 || id > 1_000_000 { reply(22)?; continue }
-        let st = if !write && !stat && l.files.lookup(id) is .Some(known) { known }
-        else { metadata(l.base,id) catch {
-            std.sys.IoError {kind:.NotFound,..} => { reply(2)?; continue },
-            _ => { reply(5)?; continue }
-        } }
+        // An edited file's identity is fixed. A gap still validates the source
+        // descriptor before reading, even when a covered read needs no syscall.
+        let st = if !write && !stat && l.files.lookup(id) is .Some(known) { known } else {
+            metadata(l.base,id) catch {
+                std.sys.IoError {kind:.NotFound,..} => { reply(2)?; continue },
+                _ => { reply(5)?; continue }
+            }
+        }
         if write { reply(l.stage(id,st,start,data))?; continue }
         data.clear()
         data.push_bytes([0u8; 12])
@@ -94,7 +97,7 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
         std.sys.IoError {kind:.NotFound,..} => true,
         _ => ?
     }
-    if observer && fresh { serve(mut l,dir,true)?; return }
+    if observer && fresh { serve(mut l,dir,path,true)?; return }
     let how: std.sys.OpenHow = if observer { .ReadNonBlockNoFollow }
                                else if fresh { .ReadWriteCreateNew } else { .ReadWriteNoFollow }
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),how,384)?
@@ -113,7 +116,7 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
     }
     std.sys.Fs.lock(fd,.Unlock)?
-    serve(mut l,fd,observer)?
+    serve(mut l,fd,path,observer)?
 }
 
 pub fn main() -> u8 needs {std.sys.Host} {

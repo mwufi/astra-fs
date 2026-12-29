@@ -124,7 +124,7 @@ pub fn Layer.stage(mut l: Layer, id: u32, st: std.sys.Stat, start: u64, data: [u
 }
 
 // A failed append or sync is terminal. Never retry an uncertain append.
-pub fn Layer.sync(mut l: Layer, fd: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Layer.sync(mut l: Layer, fd: std.os.Fd, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if l.pending == 0 { return }
     let header = std.bytes.Bytes.with_capacity(HEADER)
     header.push_str("BATCH/1\n")
@@ -136,7 +136,9 @@ pub fn Layer.sync(mut l: Layer, fd: std.os.Fd) needs { std.sys.Fs } fails { std.
     let seal = std.crypto.sha256(l.bytes.view_range(l.end, l.bytes.len()))
     l.bytes.push_bytes(seal)
     std.sys.Fs.lock(fd, .Exclusive)?
-    if std.sys.Fs.stat_fd(fd)?.len != l.end { fail corrupt() }
+    // A renamed descriptor can still have the expected size and link count.
+    let st = std.sys.Fs.stat_fd(fd)?
+    if st.len != l.end || st.nlink != 1 || std.sys.Fs.lstat(path)? != st { fail corrupt() }
     let raw = l.bytes.view_range(l.end, l.bytes.len())
     if std.sys.Fs.write_at(fd, l.end, raw)? != raw.len() { fail corrupt() }
     // A chain alone cannot detect loss of an entire suffix. Update its

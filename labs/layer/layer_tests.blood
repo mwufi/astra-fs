@@ -28,12 +28,12 @@ test "unaligned multi-file overlaps agree in memory and after two barriers" {
         l.read(1,a,1,6,mut out)?
         assert std.bytes.eq(out,"AB!!EF")
         assert std.sys.Fs.stat_fd(fd)?.len == START
-        l.sync(fd)?
+        l.sync(fd,file)?
         let boundary = l.end
-        l.sync(fd)?
+        l.sync(fd,file)?
         assert std.sys.Fs.stat_fd(fd)?.len == boundary
         assert l.stage(1,a,4,"?") == 0
-        l.sync(fd)?
+        l.sync(fd,file)?
         let raw = std.sys.Fs.read(file)?
         let copy = load(tmp.path(),raw)?
         out.clear()
