@@ -65,6 +65,25 @@ On Linux at `ff9e879`, planning read 606 metadata bytes in two GETs. Checkout re
 
 Run `python3 -IB tests/test_agent_worktree.py ./drift` to check the budget boundary, Git history, omitted asset, binary edit, conflict and rejection of links or additional changes.
 
+## Plan a sparse worktree without checking out files
+
+Use [plan.py](plan.py) with a trusted local Astra store, a local Git directory and independently approved full commit IDs. The Git index must exactly match the pinned Git tree. Set the variables below to the local paths and pins for your project. The example selects a nested package and requires a tracked root README.
+
+```sh
+python3 -IB examples/agent-worktree/plan.py --bin "$DRIFT_BIN" \
+  --store "$STORE" --pin "$ASTRA_PIN" --git-dir "$GIT_META" --git-pin "$GIT_PIN" \
+  --include apps/team/weather --require-root README.md \
+  --max-logical-bytes 33554432 --max-get-bytes 25165824 --max-gets 64
+```
+
+Repeat `--include DIR` for more cones and `--require-root FILE` for more required files. Git includes every tracked root file and the files directly in each ancestor directory. Pass `--index FILE` to use an external index instead of `$GIT_META/index`. A private temporary directory holds copies of the indexes, Git trees and Astra metadata. The planner never takes a worktree destination or stages, checks out or publishes files.
+
+- Exit 0 returns `preview`. The sorted regular-file `paths` agree across Git's cone rules and the Astra index. This checks names only across systems. Verify contents separately before trusting a clean Git status.
+- Exit 3 returns `rejected` with the inclusive limits exceeded. Exit 4 returns `partial` for a regular-file subset. Inspect `skipped` for excluded Git symlinks and submodules. A budget rejection takes precedence. Invalid pins, staged changes, unmatched files or an unexpected Astra link fail with exit 1 or 2.
+- `logical_bytes` counts output. `cold_total` estimates GETs and bytes for one uncached checkout using one `--only` per exact path. The [checkout planner](../../scripts/checkout_plan.py) supplies the pack calculation. `planning` counts separate metadata reads, including a complete Astra index scan to detect extra files. These reads also occur on budget rejection.
+
+Use drift 0.7.1 and Git with `sparse-checkout check-rules` (tested on 2.54.0). The command accepts up to 128 directories and 128 KiB of exact checkout arguments. It rejects Git indexes over 64 MiB combined or a metadata report over 64 MiB. Run `python3 -IB tests/test_worktree_plan.py "$DRIFT_BIN"` for the offline checks.
+
 ## Use a private session for an existing package
 
 With `--r2`, **start reads an existing workspace**. Use an existing test workspace with two ordinary files named `packages/weather/README.md` and `packages/weather/forecast.txt` on `main`. These exact paths are the example's allowlist. The remote mode never seeds a store or discovers files by listing a bucket. Use the [private grant setup](../../docs/PRIVATE-R2.md#give-a-trusted-worker-one-command) for the pinned SDK, profile ID and SSH piping instructions.
