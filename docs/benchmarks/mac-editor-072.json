@@ -1,0 +1,140 @@
+{
+  "mounted": true,
+  "simulated_pack_delay_ms": 80,
+  "samples": [
+    {
+      "open_pack_bytes": 0,
+      "cold_jumps": {
+        "application_bytes": 65536,
+        "reads": 16,
+        "pack_gets": 16,
+        "pack_bytes": 2097152,
+        "total_ms": 1394.814,
+        "median_ms": 87.728,
+        "p95_ms": 89.01,
+        "max_ms": 89.01
+      },
+      "repeat_jumps": {
+        "application_bytes": 65536,
+        "reads": 16,
+        "pack_gets": 0,
+        "pack_bytes": 0,
+        "total_ms": 0.122,
+        "median_ms": 0.001,
+        "p95_ms": 0.041,
+        "max_ms": 0.041
+      },
+      "scan": {
+        "application_bytes": 4194304,
+        "reads": 64,
+        "pack_gets": 32,
+        "pack_bytes": 4194304,
+        "total_ms": 2818.086,
+        "median_ms": 42.167,
+        "p95_ms": 89.201,
+        "max_ms": 95.092
+      },
+      "repeat_scan": {
+        "application_bytes": 4194304,
+        "reads": 64,
+        "pack_gets": 0,
+        "pack_bytes": 0,
+        "total_ms": 0.521,
+        "median_ms": 0.008,
+        "p95_ms": 0.01,
+        "max_ms": 0.013
+      },
+      "drive_received": 6291456
+    },
+    {
+      "open_pack_bytes": 0,
+      "cold_jumps": {
+        "application_bytes": 65536,
+        "reads": 16,
+        "pack_gets": 16,
+        "pack_bytes": 2097152,
+        "total_ms": 1426.824,
+        "median_ms": 88.464,
+        "p95_ms": 94.131,
+        "max_ms": 94.131
+      },
+      "repeat_jumps": {
+        "application_bytes": 65536,
+        "reads": 16,
+        "pack_gets": 0,
+        "pack_bytes": 0,
+        "total_ms": 0.026,
+        "median_ms": 0.001,
+        "p95_ms": 0.006,
+        "max_ms": 0.006
+      },
+      "scan": {
+        "application_bytes": 4194304,
+        "reads": 64,
+        "pack_gets": 32,
+        "pack_bytes": 4194304,
+        "total_ms": 2875.865,
+        "median_ms": 42.122,
+        "p95_ms": 95.771,
+        "max_ms": 97.768
+      },
+      "repeat_scan": {
+        "application_bytes": 4194304,
+        "reads": 64,
+        "pack_gets": 0,
+        "pack_bytes": 0,
+        "total_ms": 0.448,
+        "median_ms": 0.007,
+        "p95_ms": 0.009,
+        "max_ms": 0.011
+      },
+      "drive_received": 6291456
+    },
+    {
+      "open_pack_bytes": 0,
+      "cold_jumps": {
+        "application_bytes": 65536,
+        "reads": 16,
+        "pack_gets": 16,
+        "pack_bytes": 2097152,
+        "total_ms": 1461.731,
+        "median_ms": 91.042,
+        "p95_ms": 99.943,
+        "max_ms": 99.943
+      },
+      "repeat_jumps": {
+        "application_bytes": 65536,
+        "reads": 16,
+        "pack_gets": 0,
+        "pack_bytes": 0,
+        "total_ms": 0.05,
+        "median_ms": 0.002,
+        "p95_ms": 0.008,
+        "max_ms": 0.008
+      },
+      "scan": {
+        "application_bytes": 4194304,
+        "reads": 64,
+        "pack_gets": 32,
+        "pack_bytes": 4194304,
+        "total_ms": 2888.514,
+        "median_ms": 41.586,
+        "p95_ms": 95.46,
+        "max_ms": 99.907
+      },
+      "repeat_scan": {
+        "application_bytes": 4194304,
+        "reads": 64,
+        "pack_gets": 0,
+        "pack_bytes": 0,
+        "total_ms": 0.317,
+        "median_ms": 0.005,
+        "p95_ms": 0.006,
+        "max_ms": 0.007
+      },
+      "drive_received": 6291456
+    }
+  ],
+  "drift": "3c91fccc4de5ca954febebf3d761caf1af77cb7f",
+  "measurement": "Real macOS NFS mount, four 8 MiB synthetic files, private native socket and in-process Moto. Only pack GETs have 80 ms injected delay. No network, Premiere or user data. Reads include kernel caching. Each trial starts a fresh workspace."
+}
