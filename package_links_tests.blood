@@ -1,0 +1,58 @@
+namespace drift
+
+test "link parents consume real containing directories before the first name" {
+    assert (try format.check_target("../foo/bin.js")).is_err()
+    assert format.check_target_at(".bin/foo", "../foo/bin.js")? == 0
+    assert format.check_target_at("包/.bin/foo", "./..//foo/./bin.js")? == 3
+    assert format.check_target_at("a/b/c", "..")? == 1
+    assert format.check_target_at("a/b/c", ".././../")? == 0
+    assert format.check_target_at("a/b/c", "./...//x")? == 3
+    for target in ["", "/abs", "//abs", "../x\0y", "../../..", "..//./../..", "x/..",
+                   "../alias/../x", "./x//./../y", ".../../x"] {
+        assert (try format.check_target_at("a/b/c", target)).is_err()
+    }
+    for path in ["", "root-link", "/x/link", "a//b", "a/../link", "a/./link"] {
+        assert (try format.check_target_at(path, "../file")).is_err()
+    }
+}
+
+test "v1 raw link targets are validated after JSON decoding and before encoding" {
+    let raw = r#"[[".bin/foo",{"kind":"link","mtime":1,"mode":511,"target":"\u002e\u002e\u002ffoo//./bin.js"}]]"#
+    let rows = format.decode_page(std.compress.deflate.deflate_zlib_level(raw, 1))?
+    assert rows[0].target == "../foo//./bin.js"
+    let again = format.decode_page(format.encode_page(rows)?)?
+    assert again[0].target == rows[0].target
+    rows[0].path = "foo"
+    assert (try format.encode_page(rows)).is_err()
+    let escaped = raw.replace(".bin/foo", "foo")
+    assert (try format.decode_page(std.compress.deflate.deflate_zlib_level(escaped, 1))).is_err()
+}
+
+test "sparse checkout checks caller-provided links before creating a destination" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-links")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("objects")?
+        let client = store.connect(root)?
+        let s = Session { root, cache:"", client }
+        defer close_session(move s)
+        let dest = tmp.join("checkout")?
+        let rows: Vec<format.Entry> = [
+            format.Entry { path: "", kind: "dir", mode: 493, mtime: 1 },
+            format.Entry { path: ".bin", kind: "dir", mode: 493, mtime: 1 },
+            format.Entry { path: ".bin/foo", kind: "link", mode: 511, mtime: 1, target: "../../foo" },
+        ]
+        let rejected = false
+        try {
+            s.checkout(rows, dest, [".bin/foo"])?
+        } catch {
+            format.Invalid { .. } => { rejected = true },
+            _ => ?
+        }
+        assert rejected
+        assert !std.sys.Fs.exists(dest)?
+        rows[2].target = "../foo/bin.js"
+        s.checkout(rows, dest, [".bin/foo"])?
+        assert std.sys.Fs.read_link(at_path(dest, ".bin/foo"))? == "../foo/bin.js"
+    }
+}

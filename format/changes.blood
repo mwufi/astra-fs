@@ -35,7 +35,7 @@ priv fn decode_change(node: std.json.DocNode) -> Change fails { Invalid } {
     } else if edit.op == "symlink" {
         edit.target = text(field(node, "target")?)?
         check_link_size(edit.target)?
-        check_target(edit.target)?
+        let _ = check_target_at(edit.path, edit.target)?
         fields += 1
     } else if edit.op != "mkdir" && edit.op != "delete" && edit.op != "chmod" {
         fail Invalid { reason: "unknown apply operation: ${std.json.encode(edit.op)}" }

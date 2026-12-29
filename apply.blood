@@ -22,6 +22,15 @@ priv fn Edits.touch_parent(mut edits: Edits, path: str) fails { format.Invalid }
     edits.nodes.insert(move parent, move node)
 }
 
+// A shallower destination can turn an unchanged target into an escape.
+// Check each move before capturing files, even if a later edit undoes it.
+priv fn Edits.insert_moved(mut edits: Edits, move to: str, move node: Staged) fails { format.Invalid } {
+    format.check_portable(to)?
+    node.row.path = to.clone()
+    if node.row.kind == "link" { format.check_entry(node.row)? }
+    edits.nodes.insert(move to, move node)
+}
+
 priv fn Edits.rename(mut edits: Edits, path: str, to: str, move node: Staged) fails { format.Invalid } {
     if edits.nodes.contains(to) || to == path { fail bad("rename destination already exists") }
     let prefix = "$path/"
@@ -34,13 +43,10 @@ priv fn Edits.rename(mut edits: Edits, path: str, to: str, move node: Staged) fa
         }
         for key in children {
             let .Some(child) = edits.nodes.remove(key) else { fail bad("missing rename source") }
-            child.row.path = "$to${key[path.len()..key.len()]}"
-            format.check_portable(child.row.path)?
-            edits.nodes.insert(child.row.path.clone(), move child)
+            edits.insert_moved("$to${key[path.len()..key.len()]}", move child)?
         }
     }
-    node.row.path = to.clone()
-    edits.nodes.insert(to.clone(), move node)
+    edits.insert_moved(to.clone(), move node)?
 }
 
 priv fn Edits.change(mut edits: Edits, edit: format.Change) fails { format.Invalid } {

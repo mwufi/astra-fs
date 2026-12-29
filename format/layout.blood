@@ -63,12 +63,31 @@ pub fn check_path(path: str) fails { Invalid } {
 }
 
 pub fn check_target(target: str) fails { Invalid } {
+    let _ = check_target_at("", target)?
+}
+
+/// Validate the raw target relative to the stored link, never a host path.
+/// Return the byte length of the highest directory reached, for path grants.
+pub fn check_target_at(path: str, target: str) -> u64 fails { Invalid } {
+    check_path(path)?
     if target.is_empty() || target.starts_with("/") || target.contains("\0") {
         fail Invalid { reason: "unsafe link target" }
     }
+    let end = std.text.rfind(path, "/") ?? 0
+    let named = false
     for part in target.split("/") {
-        if part == ".." { fail Invalid { reason: "link target contains a parent component" } }
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            // A name may itself be a symlink. Never cancel it against "..".
+            if named { fail Invalid { reason: "link target traverses a parent after a name" } }
+            if end == 0 { fail Invalid { reason: "link target escapes the workspace" } }
+            end -= 1
+            while end > 0 && path.byte(end) != '/' { end -= 1 }
+        } else {
+            named = true
+        }
     }
+    end
 }
 
 priv fn check_chunk(c: Locator) fails { Invalid } {
@@ -84,11 +103,15 @@ priv fn check_chunk(c: Locator) fails { Invalid } {
 }
 
 pub fn check_entry(entry: Entry) fails { Invalid } {
-    check_path(entry.path)?
     if entry.mode > 511 { fail Invalid { reason: "invalid file mode" } }
     if entry.path.is_empty() && entry.kind != "dir" {
         fail Invalid { reason: "the root must be a directory" }
     }
+    if entry.kind == "link" {
+        let _ = check_target_at(entry.path, entry.target)?
+        return
+    }
+    check_path(entry.path)?
     if entry.kind == "file" {
         let remaining = entry.size
         for c in entry.chunks {
@@ -97,8 +120,6 @@ pub fn check_entry(entry: Entry) fails { Invalid } {
             remaining -= c.size
         }
         if remaining != 0 { fail Invalid { reason: "incorrect file size" } }
-    } else if entry.kind == "link" {
-        check_target(entry.target)?
     } else if entry.kind != "dir" {
         fail Invalid { reason: "unknown entry type" }
     }

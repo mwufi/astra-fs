@@ -158,7 +158,7 @@ priv fn inventory(root: str, mut files:Map<str,std.sys.Stat>) -> Vec<format.Entr
         } else if st.kind is .Symlink {
             row.kind = "link"
             row.target = std.sys.Fs.read_link(full)?
-            format.check_target(row.target)?
+            format.check_entry(row)?
         } else {
             fail bad("unsupported special file: $full")
         }

@@ -205,11 +205,11 @@ priv fn Session.review(mut s:Session, old:Tree,left_tree:Tree,right_tree:Tree,al
     if !allowed.is_empty() {
         for edit in changes {
             let scope = edit.path.clone()
-            // A new link at a grant root could redirect the whole subtree
-            // into an unapproved sibling. Require its parent to be in scope.
+            // Cover the containing directory and any leading parent hops.
             if right_tree.positions.lookup(edit.path) is .Some(i) {
-                if right_tree.rows[i].kind == "link" {
-                    let end = std.text.rfind(edit.path,"/") ?? 0
+                let entry = right_tree.rows[i]
+                if entry.kind == "link" {
+                    let end = format.check_target_at(entry.path,entry.target)?
                     scope = edit.path[0..end].clone()
                 }
             }

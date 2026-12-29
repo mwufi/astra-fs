@@ -221,6 +221,8 @@ priv fn checkout_entry(path:str, e:format.Entry, finish:bool)
 pub fn Session.checkout(mut s: Session, rows: [format.Entry], root: str, only: [str])
     needs {std.sys.Fs, std.sys.Process, std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
+    // Even callers supplying rows directly must retain every real parent.
+    validate_tree(rows)?
     for item in only { let _ = file_index(rows, item)? }
     if root.is_empty() { fail bad("empty destination") }
     // Require an absent destination. Cleanup is restricted to this new private tree.
