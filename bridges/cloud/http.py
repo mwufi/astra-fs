@@ -85,6 +85,8 @@ class Gateway(ThreadingHTTPServer):
         self.patch_slots = threading.BoundedSemaphore(2)
         self.meter_lock = threading.Lock()
         self.meter = Counter(file_bytes=0, ranges=0, whole_files=0, upload_bytes=0)
+        if origin.batch_small:
+            self.meter.update(small_batches=0, small_files=0)
         self.storage_meter = None
         self.trace = trace
         self.next_gc = time.monotonic() + 60
@@ -182,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self._read(limit)
         # Large patches contain base64, a bounded number of objects and at
         # most 8 KiB of path and message. Avoid expanding huge arrays in RAM.
-        if limit > JSON_LIMIT and sum(raw.count(token) for token in (b"[", b"{", b",")) > 16384:
+        if limit == BLOCK and sum(raw.count(token) for token in (b"[", b"{", b",")) > 16384:
             raise Error(400, "too many JSON elements")
         try:
             obj = json.loads(raw.decode("utf8"), object_pairs_hook=unique)
@@ -216,6 +218,19 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.patch_slots.release()
         self._json(reply)
+
+    def _small(self):
+        fields = self._body(256 << 10)
+        data = self.server.origin.read_small(fields)
+        headers = {
+            "X-Astra-Commit": fields["commit"],
+            "X-Astra-SHA256": hashlib.sha256(data).hexdigest(),
+        }
+        with self.server.meter_lock:
+            self.server.meter.update(
+                small_batches=1, small_files=len(fields["paths"]), file_bytes=len(data)
+            )
+        self._reply(200, "application/octet-stream", data, headers)
 
     def _file(self, ref, path):
         file_path(path)
@@ -307,6 +322,7 @@ class Handler(BaseHTTPRequestHandler):
                         "patch_max": PATCH_MAX,
                         "patch_metadata": True,
                         "small_ranges": True,
+                        **({"batch_small": True} if origin.batch_small else {}),
                         "head_parents": True,
                         "upload_metadata": True,
                     }
@@ -334,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/v1/file" and params.keys() == {"path"}:
                 return self._file(ref, params["path"])
         if method == "POST" and not params:
+            if route == "/v1/small" and origin.batch_small:
+                return self._small()
             if route == "/v1/fork":
                 fields = self._body()
                 if fields.keys() != {"base", "branch"}:

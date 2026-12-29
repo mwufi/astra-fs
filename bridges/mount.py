@@ -40,6 +40,8 @@ from reference.driftfs.layout import FRAME, check_tree
 
 ID = re.compile(r"[0-9a-f]{64}")
 MAX_READ = 1 << 20
+MAX_SMALL_FILES = 2048
+MAX_SMALL_SIZE = 16 << 10
 MAX_FRAMES = 512
 MAX_INDEX = 512 << 20
 HELLO = struct.Struct("<8s64sQ")
@@ -86,11 +88,14 @@ class Engine:
 class _Stream:
     """One serial request in flight. A broken pipe invalidates the entire session."""
 
-    def __init__(self, engine, revision, prefetch_packs, stats, timeout):
+    def __init__(self, engine, revision, prefetch_packs, stats, timeout, batch_small=False):
+        self.batch_small = batch_small
         self.timeout = timeout
         cmd = [*engine.command(stats), "serve"]
         if prefetch_packs:
             cmd.append("--prefetch-packs")
+        if batch_small:
+            cmd.append("--batch-small")
         # A private process group lets us terminate a stalled SDK child as well.
         self.process = subprocess.Popen(
             [*cmd, "--", revision],
@@ -101,6 +106,9 @@ class _Stream:
             start_new_session=True,
         )
         try:
+            if batch_small:
+                # A 2,048-row request can exceed the pipe capacity.
+                os.set_blocking(self.process.stdin.fileno(), False)
             self.poll = select.poll()
             self.poll.register(self.process.stdout, select.POLLIN)
             deadline = time.monotonic() + timeout
@@ -134,10 +142,39 @@ class _Stream:
         return data
 
     def read(self, path, offset, length):
-        request = REQUEST.pack(self.rows[path], offset, length)
+        return self._exchange(REQUEST.pack(self.rows[path], offset, length), length)
+
+    def read_small(self, paths, length):
+        if not self.batch_small:
+            raise ValueError("batch reads disabled")
+        request = struct.pack(f"<QQQ{len(paths)}Q", (1 << 64) - 1, len(paths), length,
+                              *(self.rows[path] for path in paths))
+        return self._exchange(request, length)
+
+    def _send(self, request, deadline):
+        pending = memoryview(request)
+        fd = self.process.stdin.fileno()
+        while pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Blood reader stalled")
+            try:
+                sent = os.write(fd, pending)
+            except BlockingIOError:
+                poll = select.poll()
+                poll.register(fd, select.POLLOUT)
+                poll.poll(max(1, int(remaining * 1000)))
+                continue
+            if not sent:
+                raise OSError(errno.EIO, "incomplete Blood request")
+            pending = pending[sent:]
+
+    def _exchange(self, request, length):
         try:
             deadline = time.monotonic() + self.timeout
-            if self.process.stdin.write(request) != len(request):
+            if self.batch_small:
+                self._send(request, deadline)
+            elif self.process.stdin.write(request) != len(request):
                 raise OSError(errno.EIO, "incomplete Blood request")
             (size,) = LENGTH.unpack(self._receive(LENGTH.size, deadline))
             if size:
@@ -232,14 +269,17 @@ class Snapshot:
         legacy_reader=False,
         timeout=120,
         frames=None,
+        batch_small=False,
     ):
+        if batch_small and legacy_reader:
+            raise ValueError("batch reads require the persistent reader")
         if prefetch_packs and legacy_reader:
             raise ValueError("pack prefetch requires the persistent reader")
         self.engine = engine
         self.stats = stats
         self._lock = threading.Lock()
         self._closed = False
-        self._options = (prefetch_packs, stats, timeout)
+        self._options = (prefetch_packs, stats, timeout, batch_small)
         if legacy_reader:
             self.reader = None
             self.id = (
@@ -271,13 +311,37 @@ class Snapshot:
         sizes = (loc[1] for loc in self.entries[path]["chunks"])
         return array("Q", accumulate(sizes, initial=0))
 
+    def _stream(self):
+        if self.reader.process is None:
+            # A previous transport error was reported to the caller. Reopen
+            # only the pinned ID, even if someone has advanced this branch.
+            self.reader = _Stream(self.engine, self.id, *self._options)
+        return self.reader
+
+    def read_small(self, paths):
+        """Return a verified concatenation without populating the frame cache."""
+        if self.reader is None or not self.reader.batch_small:
+            raise ValueError("batch reads disabled")
+        if not 1 <= len(paths) <= MAX_SMALL_FILES or len(set(paths)) != len(paths):
+            raise ValueError("expected distinct paths")
+        length = 0
+        for path in paths:
+            entry = self.entries.get(path)
+            if not entry or entry["kind"] != "file":
+                raise FileNotFoundError("file unavailable")
+            length += entry["size"]
+            if entry["size"] > MAX_SMALL_SIZE or length > MAX_READ:
+                raise OverflowError("batch exceeds size limits")
+            if not entry["size"] or len(entry["chunks"]) != 1:
+                raise ValueError("expected nonempty single-chunk files")
+        with self._lock:
+            if self._closed:
+                raise OSError(errno.EBADF, "snapshot is closed")
+            return self._stream().read_small(paths, length)
+
     def _fetch(self, path, offset, length):
         if self.reader is not None:
-            if self.reader.process is None:
-                # A previous transport error was reported to the caller. Reopen
-                # only the pinned ID, even if someone has advanced this branch.
-                self.reader = _Stream(self.engine, self.id, *self._options)
-            return self.reader.read(path, offset, length)
+            return self._stream().read(path, offset, length)
         try:
             block = self.engine.run(
                 "cat",

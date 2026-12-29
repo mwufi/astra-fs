@@ -26,6 +26,7 @@ def options(argv):
     engine = parser.add_mutually_exclusive_group(required=True)
     engine.add_argument("--bin", type=Path, help="trusted native drift executable")
     engine.add_argument("--reference", action="store_true", help="development only, Python codec")
+    parser.add_argument("--batch-small", action="store_true", help="enable pinned small-file batches")
     parser.add_argument("--store", required=True)
     parser.add_argument("--auth-file", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
@@ -38,6 +39,8 @@ def options(argv):
         "--trace", action="store_true", help="record read sizes and native counters"
     )
     args = parser.parse_args(argv)
+    if args.batch_small and not args.bin:
+        parser.error("--batch-small requires --bin")
     if not 0 < args.max_upload_bytes <= args.max_staged_bytes < 1 << 63:
         parser.error("expected positive file limit <= staging budget")
     if not 0 <= args.port <= 65535:
@@ -63,7 +66,9 @@ def serve(args):
     if args.bin:
         os.environ["DRIFT_S3_BRIDGE"] = str(ROOT / "store/s3_bridge.py")
     with contextlib.ExitStack() as stack:
-        origin = stack.enter_context(contextlib.closing(Origin(store, args.bin, stats=args.trace)))
+        origin = stack.enter_context(contextlib.closing(
+            Origin(store, args.bin, stats=args.trace, batch_small=args.batch_small)
+        ))
         if store.startswith("s3://"):
             s3 = origin.repo.io.store
             namespace = json.dumps([s3.client.meta.endpoint_url, s3.bucket, s3.prefix])

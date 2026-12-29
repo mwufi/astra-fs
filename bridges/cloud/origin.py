@@ -24,7 +24,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
-from bridges.mount import Engine, Snapshot, VerifiedFrames, revision_id
+from bridges.mount import MAX_SMALL_FILES, Engine, Snapshot, VerifiedFrames, revision_id
 from reference.driftfs.cache import Corrupt, digest
 from reference.driftfs.layout import FRAME, MAX_PAGE, Packer, check_path, check_target, encode, key
 from reference.driftfs.repo import Repo
@@ -560,7 +560,10 @@ def _close(view):
 
 
 class Origin:
-    def __init__(self, store, binary=None, *, readers=4, stats=False):
+    def __init__(self, store, binary=None, *, readers=4, stats=False, batch_small=False):
+        if batch_small and not binary:
+            raise ValueError("batch reads require a native engine")
+        self.batch_small = batch_small
         self.repo = Repo(store, workers=2)
         self.engine = Native(binary, store) if binary else None
         if self.engine and not stats:
@@ -631,7 +634,8 @@ class Origin:
     def _open_view(self, pin):
         if self.engine:
             try:
-                return Snapshot(self.engine, pin, stats=self.stats, frames=self._frames)
+                return Snapshot(self.engine, pin, stats=self.stats, frames=self._frames,
+                                batch_small=self.batch_small)
             except OSError:
                 # Translate a missing commit to 404 without requiring a
                 # duplicate descriptor GET before every native reader.
@@ -682,6 +686,30 @@ class Origin:
                 _close(future.result())
             self._views.clear()
             self._frames.clear()
+
+    def read_small(self, fields):
+        if not self.batch_small:
+            raise Error(404, "unknown operation")
+        if fields.keys() != {"commit", "paths"}:
+            raise Error(400, "expected commit and paths")
+        pin, paths = fields["commit"], fields["paths"]
+        if not isinstance(pin, str) or not ID.fullmatch(pin):
+            raise Error(400, "expected a pinned commit")
+        if not isinstance(paths, list) or not paths:
+            raise Error(400, "expected a nonempty list of paths")
+        if len(paths) > MAX_SMALL_FILES:
+            raise Error(413, "too many files")
+        if len({file_path(path) for path in paths}) != len(paths):
+            raise Error(400, "duplicate path")
+        with self.view(pin) as view:
+            try:
+                return view.read_small(paths)
+            except FileNotFoundError:
+                raise Error(404, "file unavailable") from None
+            except OverflowError:
+                raise Error(413, "batch exceeds size limits") from None
+            except ValueError:
+                raise Error(400, "expected nonempty single-chunk files") from None
 
     def tree(self, ref):
         with self.view(ref) as view:
