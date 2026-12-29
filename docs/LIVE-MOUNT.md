@@ -35,17 +35,44 @@ with open(sys.argv[1], "rb", buffering=0) as movie:
 PY
 ```
 
+## Choose a branch or a fixed commit
+
+Use a branch to exchange edits. Even with `--read-only`, a branch still polls for updates. For a repeatable build or video review, use the settings above to mount one commit at a separate empty location.
+
+```sh
+pin=$(python3 -IB scripts/astra.py head) &&
+    python3 -IB scripts/astra_mount.py "$HOME/Astra-review" --read-only --pin "$pin"
+```
+
+`--pin` requires a full 64-character lowercase hexadecimal commit ID and `--read-only`. Omit `--branch`. The startup JSON reports a null branch. Only a pinned mount allows 60 seconds of kernel caching for attributes, names and negative lookups. Live branches set those timeouts to zero. A pin still needs gateway access for uncached bytes.
+
+- **Git worktrees.** Keep the index, refs and objects in a [separate local Git directory](benchmarks/monorepo-ed66df8.md) per worktree. A mounted `.git` has failed during commit and the sparse export client reserves that name. On a writable mount, switching Git branches can publish checkout changes to the same Astra branch. A Git commit alone gives no guarantee that peers can see them. Prefer [local sparse worktrees](../examples/agent-worktree/README.md) for active builds.
+- **Video.** Pin the reviewed media and project together. Give each mutable project one editor and keep the editing database, indexes and scratch files local. The [movie handoff](../examples/video-team/README.md) checked individual frames across a merge using a native reader and a sample playlist. Test sustained playback and locking in your own editor. A player can scan the entire file.
+
 ## Reads, writes and conflicts
 
-- The mount loads the branch metadata tree and checks for newer commits in the background. File bytes arrive in verified 128 KiB pages with adjacent misses combined up to 1 MiB. The shared engine budgets 32 MiB for read pages and 8 MiB for publication reads. Metadata, transient buffers and dirty pages use separate space. A repeated seek can hit memory. An application that scans an entire file can still download it all.
-- FUSE direct I/O avoids stale kernel file data. Applications that require shared memory mapping, execution from the volume, links or complete POSIX semantics should use ordinary local files. The mount hides stored symlinks and reserves Finder sidecar names. It supports regular files, directories, append, truncate, permission changes and rename including no-replace. Exchange rename is unsupported.
-- Writes become visible to other handles immediately. Linux buffers up to 256 writes or 1 MiB of payload for one file, whichever limit comes first. Overlapping writes count toward both limits. The latest write wins on each byte. Switching files for a write, changing metadata or names, and background refresh can commit a batch early.
+- The mount loads the metadata tree and requests file bytes on demand. It combines adjacent 128 KiB page misses up to 1 MiB. If the gateway advertises `small_ranges`, a seek past byte zero can fetch just the requested bytes for a read of up to 16 KiB within one page of a file larger than 128 KiB. A second miss in the page can fill it. The cache budgets 32 MiB for reads and 8 MiB for publication reads. Metadata, transient buffers and dirty pages use separate space. Gateway response bytes can differ from [storage reads](PATCHES.md).
+- FUSE uses direct I/O. The adapter supports regular files, directories, append, truncate, permission and modification time changes, and rename including no-replace. It exposes validated relative symlinks and checks new targets against the write scope. Finder sidecar names are reserved. Use local files for shared memory mapping, direct execution, hard links or exchange rename.
+- Writes become visible to other handles on the same mount immediately. Linux buffers up to 256 writes or 1 MiB of payload for one file, whichever limit comes first. Overlapping writes count toward both limits. The latest write wins on each byte. Switching files for a write, changing metadata or names, and background refresh can commit a batch early.
 - A partial overwrite can complete offline. Reading just the overwritten bytes works without a gateway request. Reading across untouched gaps can require the original pinned bytes. A failed local barrier keeps the batch in memory for retry while the mount process is alive.
-- **Successful `fsync`, `fdatasync` and close flush the file to the private local SQLite journal.** Check for errors on both sync and close. Ordinary writes still in memory can be lost if the mount process crashes. Use `O_SYNC` or `O_DSYNC` for a local commit on every write.
+- **For a linked regular file, successful `fsync`, `fdatasync` and close flush pending writes to the private local SQLite journal.** Check for errors on both sync and close. Ordinary writes still in memory can be lost if the mount process crashes. Use `O_SYNC` or `O_DSYNC` for a local commit on every write.
+- When a local unlink or rename displaces an open regular file, its old handles can share [private scratch space](../bridges/linux_handles.py) for modified pages, capped at 256 MiB per mount. Syncing those pages cannot publish them or recover them after the last close or process exit.
 - Stable edits publish asynchronously, one file at a time. Directory operations and changes to clean metadata can require an immediate gateway request. Modified regions can use the gateway's bounded patch operation when available. Other saves may transfer the whole logical file.
-- A changed remote file with an outstanding local edit keeps its original name. The drive preserves the edit beside it with a conflict suffix when possible. Inspect both versions. If a clean open handle encounters a replacement or removal, an operation can return `ESTALE`. Reopen the path and compare versions before retrying a write. Use the [agent CLI](CLOUD-CLI.md) to check the remote head and published files before handing work to another machine.
-- When a regular-file rename reply is lost, the client can follow a proven move through up to eight recent commits. It checks the exact tree transition and subsequent versions. Concurrent replacements, directory moves or a longer history can require manual reconciliation. Compare the destination and any conflict copies before cleanup.
 - During an outage, cached bytes and journaled writes can remain available. Reading a missing page or applying an online operation can fail. The client retries publication. Keep adequate local disk space for dirty data. `df` reports the filesystem holding the journal. Remote limits and quotas are separate.
+
+### When a peer changes a file
+
+For regular files, the [0.7.2 drive](../mac/Drive/filesystem.py) compares the kind and `content_id` at each path. A matching name, timestamp and byte sequence can hide a deletion and recreation. V1 has no durable file generation. A replacement with the same kind and content ID in a single commit can still look unchanged.
+
+On a new head, an ordinary refresh needs only the head and tree if the gateway confirms that the previous commit is its first parent. Otherwise the drive checks up to **32 first-parent steps** back to the previous view. On journal reopen it checks existing-file drafts against their recorded commits. These checks read intermediate tree metadata without fetching file bodies.
+
+- A missing path or changed content ID in an intermediate tree breaks continuity even if the original bytes return. The check also fails closed for unresolved paths if it cannot reach the prior commit within 32 steps. Even unrelated commits can therefore invalidate unchanged handles.
+- After refresh, an old clean handle can return `ESTALE`. Reopen the path and compare versions before retrying. The drive keeps the peer's version at its path and moves an outstanding edit to a conflict name when possible. An open writer can continue editing that copy. Inspect both files and use the [agent CLI](CLOUD-CLI.md) to confirm publication.
+- If a [history request fails](../tests/test_collaborative_edits.py), the refresh stops with the previous view and pending drafts intact. Preserve the journal and retry with the same credentials.
+
+In a loopback test with the 0.7.2 native helper and Linux adapter on macOS, a peer created 32 directories in separate commits. A refresh preserved a clean handle and a draft on separate clients. Two other clients waited for a 33rd commit. The clean read returned `ESTALE` and the draft moved to a conflict copy. Each of those refreshes made 32 log requests and fetched 33 metadata trees including the new head.
+
+A lost regular-file rename reply has a separate [eight-commit check](../mac/Drive/test_rename_recovery.py). The client follows only a proven tree transition whose endpoints stayed intact. A directory move, merge or longer gap can require manual reconciliation. Confirm the destination and any conflict copies before cleanup.
 
 ## Unmount and recover
 
@@ -63,23 +90,25 @@ After an interrupted session, preserve this directory. If a disconnected mount r
 
 ## Recovering small edits
 
-The shared drive journal stores changed byte ranges and the identity of the immutable file beneath them. A local sync writes those ranges and their metadata in one SQLite transaction. A crash before that transaction commits can lose buffered Linux writes. A failed write or local barrier must be retried before the process exits.
+The shared drive journal stores changed byte ranges and the original commit, path and content ID for an existing file. A local sync writes those ranges and their metadata in one SQLite transaction. A crash before that transaction commits can lose buffered Linux writes. A failed write or local barrier must be retried before the process exits.
 
 During publication the gateway can reconstruct a changed chunk from a bounded patch. A fragmented edit, a different base, or an oversized patch can require a full upload. A successful local sync alone gives no assurance that another computer can see the edit. Confirm the published branch before moving work to another machine.
 
-A generation number distinguishes bytes being published from later writes. The client checks a receipt or verifies patch evidence before retiring an uncertain save. An older full-page journal upgrades on mutation. Keep a complete copy of its state directory before changing versions. Older clients cannot interpret pending sparse edits.
+A journal version number distinguishes the local bytes being published from later writes. It cannot identify a file across hosts. To resolve an uncertain save, the client traces first parents back to the attempted base in pages of up to 64 commits and checks the candidate commit against the recorded upload or patch evidence. The 32-step limit applies only to the continuity check.
+
+An older full-page journal upgrades on mutation. Keep a complete copy of its state directory before changing versions. Older clients cannot interpret pending sparse edits.
 
 Run `python3 -IB mac/Local/test_restart.py` to interrupt a packaged client and reopen it after a gateway restart. Run `python3 -IB mac/Drive/test_filesystem.py` for legacy journal handling, partial pages, an interrupted range update, conflicts and truncation.
 
 ## Test on one host
 
-`python3 -IB tests/test_astra_live.py` tests write combining, injected failures and abrupt process exits against temporary SQLite journals. `python3 -IB tests/test_astra_mount.py` runs the adapter over a disposable loopback gateway. For two real FUSE mounts with a built native Linux executable, use this command as a regular account.
+`python3 -IB tests/test_astra_live.py` tests write combining, injected failures and abrupt process exits against temporary SQLite journals. `python3 -IB tests/test_astra_mount.py` runs the adapter over a disposable loopback gateway. [Peer identity tests](../tests/test_linux_peer_identity.py) exercise clean and buffered handles across identical recreation without a kernel mount. For real FUSE mounts with a built native Linux executable, use this command as a regular account.
 
 ```sh
 DRIFT_BIN="$PWD/drift" DRIFT_TEST_FUSE=1 python3 -IB tests/test_astra_mount.py
 ```
 
-The kernel tests exchange a file with an independent sync client, enforce the write grant, verify a final save after unmount and check a viewer's late seek. Two 17-byte reads crossing the 8 MiB boundary of a 9 MiB fixture must produce one HTTP range response carrying 262,144 verified payload bytes in total. That measures gateway responses. Storage reads and protocol overhead are separate.
+The kernel tests compare a fixed commit with a moving read-only branch, exchange a file with an independent sync client, enforce the write grant, verify a final save after unmount and check a viewer's late seek. Two 17-byte reads crossing the 8 MiB boundary of a 9 MiB fixture must produce one HTTP range response carrying 262,144 verified payload bytes in total. That measures gateway responses. Storage reads and protocol overhead are separate.
 
 ## Measure the live write path
 

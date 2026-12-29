@@ -6,14 +6,21 @@ The [design review](RESEARCH.md) separates reproducible workspaces, agent execut
 
 ## 0.7 and the storage experiment
 
-Choose a workload and a reproducible gate before replacing the [live drive](ARCHITECTURE.md).
+**0.7.2 ships the [v1 drive](ARCHITECTURE.md).** For a linked regular file, `fsync` confirms that pending writes reached the local journal. The background publisher advances a branch conditionally, one file at a time. Each successful publication still creates a snapshot. For a reproducible build or review, verify the published commit on a fresh reader and give everyone that ID. A read-only [live branch](LIVE-MOUNT.md) keeps following changes.
 
 | Workload | Available evidence | Gate for a new default |
 | --- | --- | --- |
-| Git and agent worktrees | [Local Git and mounted data](benchmarks/monorepo-ed66df8.md), [dependency archive](benchmarks/r2-mac-folder.json) | Run multiple warm and cold checkouts at larger scales. Preserve rename and locking behavior. Eliminate the mounted index failure and bound metadata requests per directory. |
+| Git and agent worktrees | Use [local sparse worktrees](benchmarks/worktree-cost.md) or mount a [pinned tree](benchmarks/monorepo-v2-git.md) for review. Keep Git metadata and active builds local. [Archive idle dependencies](benchmarks/r2-mac-folder.json) separately. A [mounted Git directory](benchmarks/monorepo-ed66df8.md) hit an intermittent temporary-file failure during commit. | Reproduce and fix that failure. Verify locks, renames, clean status and object integrity across competing checkouts. Measure cold and warm metadata calls separately on pins and live branches. |
 | Scene and asset work | [Scene working set](benchmarks/workset-ed66df8.md), [Blender lab](ASSETS.md) | Verify actual linked assets on a fresh renderer. Match output, support competing edits and prove old pins still restore. |
-| Review and editing | [Measured seek on R2](benchmarks/r2-mac-seek.json), [timeline replay](benchmarks/scrub-mac.md) | Verify playback and seeks with concurrent editors, a constrained network and a bounded cache. Preserve project locks or keep the mutable editing database local. |
+| Video review and editing | A [local movie review](../examples/video-team/README.md) preserved old frames across a scoped merge of a clip and sample playlist. [R2 seek](benchmarks/r2-mac-seek.json) and [scrub traces](benchmarks/scrub-mac.md) measure separate workloads. | Assign one editor per project and keep its database local. Test actual editors, locks, dropped frames and repeated seeks under eviction and contention. Measure player delivery, gateway traffic and backing reads separately. |
 | Durability and sharing | [Astra and LSVD](benchmarks/lsvd-layer.md), [native log](../labs/layer/README.md), [portable edits](../labs/layer_sync/pack.md) | Verify single-file and batch flushes, publication to object storage, replay after interrupted writes, rolling checkpoints and recovery from power failure as separate outcomes. |
+
+### File identity and optional history
+
+The v1 drive [checks up to 32 first-parent steps](LIVE-MOUNT.md#when-a-peer-changes-a-file) after missed updates. A longer gap can invalidate an unchanged handle and move a draft to a conflict copy. A single-commit replacement with an identical file record can escape detection.
+
+- **Identity.** The [v2 model and standalone Blood codec](../labs/layer/identity/README.md) propose a birth serial preserved through rename and a write revision that advances even for identical bytes. The codec stores 1–19 bytes per file, excluding the workspace epoch and allocator state. No current mount uses it. Before adoption, prove atomic allocation across crashes and competing writers, prevent reuse after rollback and reconcile pending v1 drafts during migration.
+- **History.** In the fixed-length layer experiment, ordinary sync makes no requests for [optional named pins](../labs/layer_sync/history.md). Each pin records a published APACK01 digest. A cold restore still needs the original base and every pack through that digest. The [offline checkpoint](../labs/layer_sync/checkpoint.md) builds a separate base. Live readers stay on the original chain and all old packs remain in place. Prove safe switchover and independent recovery of current and pinned states before retiring any data.
 
 ## 0.6.0 review build
 
@@ -75,7 +82,7 @@ The [sparse task](TASKS.md) combines the [budget planner](CHECKOUT-PLAN.md) and 
 
 The rows within each stage can proceed independently unless a dependency is stated. Keep readers compatible with v1 fixtures. Any change to the encoded format needs a versioned reader, migration test, dry run and documented downgrade path.
 
-### Immediate work after 0.6
+### Near-term work
 
 These workstreams can proceed in parallel. Treat the acceptance tests as release gates.
 
@@ -84,7 +91,7 @@ These workstreams can proceed in parallel. Treat the acceptance tests as release
 | Coordination | Teach mounted sessions to record observed inputs, including missing names and directory listings. Compare observations to explicit declarations and report blind spots. | Reproduce [the incompatible pair](REVIEW.md) and a changed include directory. Invalidate stale evidence before promotion. Keep the combined test for contracts the filesystem cannot observe. |
 | Storage | Index cumulative chunk offsets in Blood and deduplicate simultaneous frame reads within one authorized cache. Enforce transfer budgets at the native reader, including preflight and concurrent operations, and compare them with planner estimates. | One cold frame fetch per simultaneous identical miss. Verified failures reach every waiter. Unrelated tasks never see cached bytes outside their grants. Preserve dense build throughput. |
 | Assets | Extend the declared sequence example to nested libraries, UDIM tiles, frame remapping, renderer options and cache dependencies. Separate declared, observed and unresolved inputs. | A full and disconnected partial render agree for every frame of a short test sequence. A missing texture or late cache frame fails readiness. Omitted assets survive edits and promotion. |
-| Tooling | Move bounded range edits into the native engine, test recovery after truncation and enforce a local spool quota. | Measure one changed vertex and one 4 KiB in-place patch separately. Report all reads, writes, local bytes and restore equality. Preserve integrity checks and fail on a changed base. |
+| Tooling | Exercise [native range edits](PATCHES.md) across interrupted truncation and enforce a local spool quota. | Measure one changed vertex and one 4 KiB in-place patch separately. Report all reads, writes, local bytes and restore equality. Preserve integrity checks and fail on a changed base. |
 
 ### 1. Qualify storage and recovery
 
