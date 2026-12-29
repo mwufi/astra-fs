@@ -10,6 +10,8 @@ test "only verified canonical packs enter the upload window" {
         let (two, second) = std.sys.Unix.pair()?
         defer std.sys.Fs.close_quiet(move second)
         c.direct.push_linear(move two)
+        std.sys.Net.shutdown_write(first)?
+        std.sys.Net.shutdown_write(second)?
         let digest = std.enc.hex_32(std.crypto.sha256("valid"))
         let rejected = try put(mut c, "packs/${digest[0..2]}/$digest", "other")
         assert rejected is .Err(Problem { reason: "invalid R2 pack digest" })
@@ -36,6 +38,8 @@ test "a failed pack acknowledgment blocks metadata and poisons later CAS" {
         // The second socket completes first with a malformed nonempty PUT reply.
         std.sys.Fs.write_all(second, [0u8,1,0,0,0,42])?
         std.sys.Fs.write_all(first, [0u8,0,0,0,0])?
+        std.sys.Net.shutdown_write(first)?
+        std.sys.Net.shutdown_write(second)?
         let page = try put(mut c, "pages/blocked", "metadata")
         assert page is .Err(Problem { reason: "invalid S3 response length" })
         let id = std.enc.hex_32(std.crypto.sha256("commit"))

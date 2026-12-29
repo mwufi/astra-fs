@@ -114,6 +114,42 @@ class NativeUploads(unittest.TestCase):
         self.assertLessEqual(len(self.sdk.writes), 4)
         self.uncommitted()
 
+    def test_existing_pack_must_match_after_412(self):
+        def wrong_duplicate(key, body):
+            self.sdk.disk.put(key, b"other bytes")
+            error = RuntimeError(PRIVATE)
+            error.response = {
+                "ResponseMetadata": {"HTTPStatusCode": 412},
+                "Error": {"Code": "PreconditionFailed"},
+            }
+            raise error
+
+        self.sdk.upload = wrong_duplicate
+        self.execute(1)
+        self.assertGreater(self.sdk.downloaded, 0)
+        self.uncommitted()
+
+    def test_throttled_pack_retries_only_the_rejected_bytes(self):
+        upload = self.sdk.upload
+        target = hashlib.sha256((self.source / "part-000002").read_bytes()).hexdigest()
+        attempts = []
+
+        def throttle(key, body):
+            if key.endswith(target):
+                attempts.append(hashlib.sha256(body).hexdigest())
+                if len(attempts) == 1:
+                    error = RuntimeError(PRIVATE)
+                    error.response = {"ResponseMetadata": {"HTTPStatusCode": 429}}
+                    raise error
+            upload(key, body)
+
+        self.sdk.upload = throttle
+        with patch("reference.driftfs.store.sleep") as delay:
+            self.execute(0)
+        delay.assert_called_once()
+        self.assertEqual(attempts, [target, target])
+        self.assertEqual(self.sdk.writes.count(("refs", 7)), 1)
+
     def test_cancel_during_upload_does_not_drain_into_publication(self):
         uploading = threading.Event()
         release = threading.Event()
