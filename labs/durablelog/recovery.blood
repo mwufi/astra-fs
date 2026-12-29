@@ -2,8 +2,7 @@ namespace durablelog
 
 priv fn replay(mut log: Log, length: u64, required: str)
     needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    if length < FILE_MAGIC.len() ||
-       !std.bytes.eq(std.sys.Fs.read_exact_at(log.fd, 0, FILE_MAGIC.len())?, FILE_MAGIC) {
+    if length < BLOCK || !std.bytes.eq(std.sys.Fs.read_exact_at(log.fd, 0, BLOCK)?, signature()) {
         fail bad("missing or corrupt log signature")
     }
     let found = required.is_empty() || required == log.index.receipt()
@@ -59,7 +58,7 @@ priv fn open_log(root: str, create: bool, required: str) -> Log from {}
     let st = std.sys.Fs.stat_fd(log.fd)?
     check_file(st)?
     if create {
-        std.sys.Fs.write_all(log.fd, FILE_MAGIC)?
+        std.sys.Fs.write_all(log.fd, signature())?
     } else {
         replay(mut log, st.len, required)?
     }

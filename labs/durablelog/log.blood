@@ -3,6 +3,8 @@ namespace durablelog
 // One file, one long-lived writer, one branch (main). See docs/PERFORMANCE-LOG.md.
 priv const FILE_MAGIC: str = "ADLOG/1\n"
 priv const BATCH_MAGIC: str = "BATCH/1\n"
+// Avoid modifying the last acknowledged 4 KiB block on the next append.
+priv const BLOCK: u64 = 4096
 priv const HEADER: u64 = 160
 priv const FOOTER: u64 = 32
 priv const RECORD: u64 = 73
@@ -28,7 +30,7 @@ priv struct Span {
 }
 
 pub struct Index {
-    end: u64 = 8
+    end: u64 = BLOCK
     head: str = ""
     seal: [u8; 32] = [0u8; 32]
     objects: Map<str, Span> = Map.new()
@@ -43,6 +45,12 @@ pub struct Log {
 
 pub fn Index.receipt(index: Index) -> str {
     "${index.end}/${std.enc.hex_32(index.seal)}"
+}
+
+priv fn signature() -> std.bytes.Bytes {
+    let block = std.bytes.Bytes.zeroed(BLOCK)
+    block.copy_from_slice(0, FILE_MAGIC, 0, FILE_MAGIC.len())
+    block
 }
 
 priv fn digest(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
@@ -71,6 +79,8 @@ priv fn encode(index: Index, expected: str, items: [Item]) -> std.bytes.Bytes fa
         size += RECORD + item.data.len()
         if size > MAX_BATCH { fail bad("batch too large") }
     }
+    let pad = (BLOCK - size % BLOCK) % BLOCK
+    size += pad
     let out = std.bytes.Bytes.with_capacity(size)
     out.push_str(BATCH_MAGIC)
     out.push_u64_le(size)
@@ -86,6 +96,7 @@ priv fn encode(index: Index, expected: str, items: [Item]) -> std.bytes.Bytes fa
         out.push_str(item.key[item.key.len()-64..item.key.len()])
         out.push_bytes(item.data)
     }
+    out.push_bytes(std.bytes.Bytes.zeroed(pad))
     out
 }
 
@@ -97,7 +108,8 @@ priv fn batch_size(index: Index, header: [u8]) -> u64 fails { Problem } {
     }
     let size = std.bytes.load_u64_le(header, 8)
     let count = std.bytes.load_u64_le(header, 16)
-    if count == 0 || count > MAX_RECORDS || size > MAX_BATCH || size < HEADER + count * RECORD + FOOTER {
+    if count == 0 || count > MAX_RECORDS || size > MAX_BATCH || size % BLOCK != 0 ||
+       size < HEADER + count * RECORD + FOOTER {
         fail bad("invalid batch bounds")
     }
     if std.bytes.load_u64_le(header, 24) != index.end || !std.bytes.eq(header[32..64], index.seal) {
@@ -149,7 +161,10 @@ priv fn validate(log: Log, raw: [u8]) -> Delta
         if kind == "commits" { delta.head = move id }
         pos += n
     }
-    if pos != raw.len() { fail bad("extra batch bytes") }
+    let pad = raw.len() - pos
+    if pad >= BLOCK || !std.bytes.eq(raw[pos..raw.len()], std.bytes.Bytes.zeroed(pad)) {
+        fail bad("invalid batch padding")
+    }
     delta
 }
 

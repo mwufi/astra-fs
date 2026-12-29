@@ -64,12 +64,12 @@ test "reject malformed keys, missing commit, inconsistent bytes and damaged immu
         assert rejection(mut log, "", [])? != "accepted"
         assert rejection(mut log, "", a[0..2])? != "accepted"
         assert rejection(mut log, "", invalid)? == "wrong object digest"
-        assert log.index.objects.len() == 0 && std.sys.Fs.stat_fd(log.fd)?.len == 8
+        assert log.index.objects.len() == 0 && std.sys.Fs.stat_fd(log.fd)?.len == BLOCK
         log.publish("", [object("packs", "data\0A"), object("packs", "data\0A"), object("commits", "A")])?
         log.publish(digest("A"), a)?
         assert log.index.objects.len() == 3
         assert rejection(mut log, digest("A"), invalid)? != "accepted"
-        let offset = FILE_MAGIC.len() + HEADER + RECORD
+        let offset = BLOCK + HEADER + RECORD
         let _ = std.sys.Fs.write_at(log.fd, offset, "X")?
         assert (try { let _ = log.get(a[0].key)?; false } catch { Problem {..} => true, _ => ? })
         assert rejection(mut log, digest("A"), a)? == "immutable object mismatch"
@@ -167,7 +167,7 @@ test "corruption before a later good batch and invalid resealed records cannot a
         }
         // Recompute both checksums. The structural, CAS and per-object
         // checks must still reject these independent fault cases.
-        let positions: Vec<u64> = [8, 16, 24, 32, 64, HEADER, HEADER+1, HEADER+9, HEADER+RECORD]
+        let positions: Vec<u64> = [8, 16, 24, 32, 64, HEADER, HEADER+1, HEADER+9, HEADER+RECORD, size-FOOTER-1]
         for i in positions {
             let changed = original.clone()
             if i == 8 || i == 16 || i == HEADER+1 {
@@ -195,7 +195,7 @@ test "failed OS append poisons the handle even if the length did not change" {
         let log = Log {fd}
         defer close_log(move log)
         assert (try rejection(mut log, "", batch("A"))).is_err()
-        assert log.poisoned && log.index.head.is_empty() && std.sys.Fs.stat_fd(log.fd)?.len == 8
+        assert log.poisoned && log.index.head.is_empty() && std.sys.Fs.stat_fd(log.fd)?.len == BLOCK
         assert rejection(mut log, "", batch("A"))? == "reopen log"
     }
 }
@@ -212,6 +212,29 @@ test "a second link or symlink cannot alias the private log" {
         std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
         std.sys.Fs.symlink(other, path)?
         assert (try { probe(tmp.path(), "")?; false } catch { Problem {..} => true, _ => ? })
-        assert std.sys.Fs.read_text(other)? == FILE_MAGIC
+        assert std.bytes.eq(std.sys.Fs.read(other)?, signature())
+    }
+}
+
+test "a receipt detects loss of a whole batch even if the head is unchanged" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("durablelog")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let last = {
+            let log = open_log(tmp.path(), true, "")?
+            defer close_log(move log)
+            log.publish("", batch("A"))?
+            let end = log.index.end
+            log.publish(digest("A"), batch("A"))?
+            std.sys.Fs.truncate(log.fd, end)?
+            log.index.receipt()
+        }
+        assert (try { probe(tmp.path(), last)?; false } catch {
+            Problem {reason:"missing acknowledged batch"} => true,
+            _ => ?
+        })
+        let prefix = open_log(tmp.path(), false, "")?
+        defer close_log(move prefix)
+        assert prefix.index.head == digest("A") && prefix.torn == 0
     }
 }
