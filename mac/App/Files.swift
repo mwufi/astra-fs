@@ -111,13 +111,24 @@ struct OfflineFolderForm: View {
     @State private var limit: Int64 = 32 << 20
     @State private var resume = true
 
+    @State private var confirmRemoval = false
+
     private func settings(_ copy: OfflineCopy) {
         limit = copy.selection.fileLimit
         resume = copy.resume
-        Task {
-            if await model.pauseOffline() {
-                model.navigate(copy.selection.subtree)
-                await model.changeBranch()
+        Task { await model.reviewWorkingFolder(copy) }
+    }
+
+    @ViewBuilder
+    private func deletions(_ side: String, _ count: Int?, _ paths: [String]?) -> some View {
+        if let count, count > 0 {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(side) · \(count) to remove").fontWeight(.medium)
+                if let paths, !paths.isEmpty {
+                    let names = paths.map { $0.components(separatedBy: .newlines).joined(separator: " ") }
+                    Text(verbatim: names.joined(separator: ", ") + (paths.count < count ? " …" : ""))
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -138,6 +149,10 @@ struct OfflineFolderForm: View {
                     Label(copy.status.title, systemImage: copy.status.icon)
                         .font(.headline).foregroundStyle(copy.status.attention ? Color.orange : Color.primary)
                     Text(copy.status.reason)
+                    if copy.status.phase == .review {
+                        deletions("On this Mac", copy.status.deletesHere, copy.status.sampleHere)
+                        deletions("In the workspace", copy.status.deletesThere, copy.status.sampleThere)
+                    }
                     if copy.status.conflicts > 0 {
                         Text("Conflict copies created this session · \(copy.status.conflicts)").foregroundStyle(.orange)
                     }
@@ -160,7 +175,18 @@ struct OfflineFolderForm: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
-                    if copy.status.phase != .moved {
+                    if copy.status.phase == .review {
+                        Button("Resume sync…") { confirmRemoval = true }
+                            .disabled(model.locked || copy.status.reviewKey == nil)
+                            .confirmationDialog("Apply deletions and resume sync?", isPresented: $confirmRemoval) {
+                                Button("Apply and resume", role: .destructive) {
+                                    Task { await model.reviewWorkingFolder(copy, confirm: true) }
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("This removes \(copy.status.deletesHere ?? 0) items on this Mac and \(copy.status.deletesThere ?? 0) in the workspace. If the list changes, Astra FS will ask again.")
+                            }
+                    } else if copy.status.phase != .moved {
                         Button(copy.status.paused ? "Review settings…" : "Change settings…") { settings(copy) }
                             .buttonStyle(.link).disabled(model.locked)
                     }
@@ -225,6 +251,19 @@ struct Summary: View {
 
     private var folder: String { model.library == .files ? model.folder : "" }
 
+    private var folderHint: String {
+        if let copy = model.offline {
+            if copy.status.paused { return "Folder sync is paused. Open Manage sync to review your local copy." }
+            if copy.status.phase == .retrying { return copy.status.reason }
+            if copy.status.attention { return "Check your local edits in Manage sync before switching machines." }
+            return "Local edits sync in the background. For files above your download limit, use the Finder drive."
+        }
+        if !model.canSyncFolder {
+            return "Use the Finder drive for on-demand files. Open a writable folder in All files to work locally."
+        }
+        return "Work locally to edit files on this Mac. The Finder drive lets you open larger files on demand."
+    }
+
     var files: [RemoteFile] {
         let prefix = folder.isEmpty ? "" : folder + "/"
         return model.entries.filter { $0.isFile && $0.path.utf8.starts(with: prefix.utf8) }
@@ -258,7 +297,7 @@ struct Summary: View {
                             Button("Manage sync…") { model.sheet = .offline }.disabled(model.locked)
                         } else if model.offline == nil {
                             Button { model.sheet = .offline } label: {
-                                Label("Work locally…", systemImage: "folder.badge.arrow.down")
+                                Label("Work locally…", systemImage: "arrow.down.circle")
                             }.buttonStyle(.borderedProminent).disabled(!model.canSyncFolder)
                                 .help("Keep a local copy in Finder and sync changes in the background")
                         }
@@ -313,10 +352,7 @@ struct Summary: View {
                 }
             }
             Spacer()
-            Label(model.offline == nil
-                    ? "Work locally to edit files on this Mac. The Finder drive lets you open larger files on demand."
-                    : "Local edits sync in the background. For files above your download limit, use the Finder drive.",
-                  systemImage: "internaldrive")
+            Label(folderHint, systemImage: "internaldrive")
                 .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)

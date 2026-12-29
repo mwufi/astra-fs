@@ -43,7 +43,8 @@ struct AstraDesktopApp: App {
                     }
                     Button(model.offline == nil ? "Work Locally…" : "Manage Folder Sync…") {
                         model.sheet = .offline
-                    }.disabled(!model.connected || model.locked || model.sheet != nil)
+                    }.disabled(!model.connected || model.locked || model.sheet != nil ||
+                               (model.offline == nil && !model.canSyncFolder))
                 }
                 if Companion.finder != nil {
                     Divider()
@@ -533,8 +534,10 @@ struct Sidebar: View {
                             .disabled(model.locked).help("Manage folder sync").accessibilityLabel("Manage folder sync")
                     } else {
                         Button { model.sheet = .offline } label: {
-                            Label("Work locally…", systemImage: "folder.badge.arrow.down")
-                        }.disabled(model.locked).help("Sync an ordinary working copy of this folder to your Mac")
+                            Label("Work locally…", systemImage: "arrow.down.circle")
+                        }.disabled(!model.canSyncFolder)
+                            .help(model.canSyncFolder ? "Keep a working copy of this folder on your Mac"
+                                  : "Open a writable folder in All files to sync it")
                     }
                 }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
             }

@@ -75,6 +75,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
             identity = "personal-v1"
     key = hashlib.sha256(json.dumps([identity, branch, subtree, token]).encode()).hexdigest()
     resume = "resumeKey" in config
+    check_deletions = resume or config.get("reviewDeletes") is True
     if resume and key != config["resumeKey"]:
         raise PermissionError("Working folder identity changed")
     root = location(home, key, existing=resume)
@@ -115,9 +116,17 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                 raise Paused("changed")
             # A disconnected machine may have lost a folder or a peer may
             # have recreated the selected root. Ask before replaying removals.
-            if resume and (plan.deletes_here or plan.deletes_there):
-                state.update(deletesHere=plan.deletes_here, deletesThere=plan.deletes_there)
-                raise Paused("review")
+            if check_deletions and (plan.deletes_here or plan.deletes_there):
+                # Confirm the exact scope, pinned branch and list. Equal counts
+                # on a different set of paths do not carry permission forward.
+                here, there = plan.deletes_here, plan.deletes_there
+                review = hashlib.sha256(json.dumps([key, commit, limit, here, there]).encode()).hexdigest()
+                if config.get("approvedDeletes") != review:
+                    def sample(paths):
+                        return [p for p in paths[:3] if len(json.dumps(p)) <= 512]
+                    state.update(deletesHere=len(here), deletesThere=len(there), reviewKey=review,
+                                 sampleHere=sample(here), sampleThere=sample(there), commit=commit)
+                    raise Paused("review")
             reviewed = True
             required = sum(remote[p]["size"] for p in plan.pull)
             space = os.fstatvfs(folder.root)
@@ -136,7 +145,7 @@ def run(config, home, stop, parent, publish, interval=3, *, notify_fd=None):
                     api.read_attempts = 1
                     api.read_timeout = 12
                     result = worker.once(api)
-                resume = False
+                check_deletions = False
                 send(phase="ready", commit=result["commit"], skipped=len(result["skipped"]),
                      deferredConflicts=len(result["deferred_conflicts"]),
                      conflicts=state["conflicts"] + len(result["conflicts"]))

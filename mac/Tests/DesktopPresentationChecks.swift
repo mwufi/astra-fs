@@ -58,7 +58,10 @@ extension Workspace {
         let copy = OfflineSelection(branch: branch, subtree: folder, commit: pin, fileLimit: 32 << 20)
         let status = OfflineStatus(key: pin, commit: pin, phase: phase, skipped: skipped, conflicts: 0,
                                    deferredConflicts: phase == .ready ? min(1, skipped) : 0,
-                                   deletesHere: phase == .review ? 2 : nil, deletesThere: phase == .review ? 1 : nil)
+                                   deletesHere: phase == .review ? 2 : nil, deletesThere: phase == .review ? 1 : nil,
+                                   reviewKey: phase == .review ? pin : nil,
+                                   sampleHere: phase == .review ? ["cut-v2.xml", "Posters/storyboard.png"] : nil,
+                                   sampleThere: phase == .review ? ["export-notes.txt"] : nil)
         offline = OfflineCopy(selection: copy, status: status, resume: !status.paused)
     }
 

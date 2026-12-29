@@ -1049,8 +1049,8 @@ class Sync:
         empty_here = local_dirs - plan.dirs - guarded_local
         empty_there = remote_dirs - plan.dirs - guarded_remote
         if self.before_apply:
-            plan.deletes_here = len(plan.remove_here) - len(plan.reuse) + len(empty_here)
-            plan.deletes_there = len(plan.remove_there) + len(empty_there)
+            plan.deletes_here = sorted((plan.remove_here - set(plan.reuse.values())) | empty_here)
+            plan.deletes_there = sorted(plan.remove_there | empty_there)
             self.before_apply(self.pin, plan, remote, missing)
         pulls = sorted(plan.pull)
         batch = {}

@@ -537,7 +537,7 @@ final class Workspace: ObservableObject {
     }
 
     func startOffline(_ selection: OfflineSelection, resume: Bool = false, resumeKey: String? = nil,
-                      showInFinder: Bool = false) async {
+                      approvedDeletes: String? = nil, showInFinder: Bool = false) async {
         guard canSync(selection.subtree), let api, let identity = workingIdentity, copier == nil, offline == nil,
               branch == selection.branch, tree?.commit == selection.commit,
               resumeKey != nil || folder.utf8.elementsEqual(selection.subtree.utf8) else {
@@ -549,7 +549,7 @@ final class Workspace: ObservableObject {
         let helper = Companion(local: false)
         do {
             let first = try await helper.startOffline(selection, origin: api.origin, personal: personal,
-                                                      resumeKey: resumeKey)
+                                                      resumeKey: resumeKey, approvedDeletes: approvedDeletes)
             if resumeKey == nil { SavedWorkingFolder.clear(identity) }
             copier = helper
             offline = OfflineCopy(selection: selection, status: first, resume: resume)
@@ -593,8 +593,11 @@ final class Workspace: ObservableObject {
                 }
                 if self.offline?.status.paused == true {
                     SavedWorkingFolder.clear(identity)
-                    self.offline?.resume = false
-                    if self.offline?.status.phase == .review && self.sheet == nil { self.sheet = .offline }
+                    if self.offline?.status.phase == .review {
+                        if self.sheet == nil { self.sheet = .offline }
+                    } else {
+                        self.offline?.resume = false
+                    }
                 }
                 self.folderWatch = nil
                 self.copier = nil
@@ -607,6 +610,51 @@ final class Workspace: ObservableObject {
                 SavedWorkingFolder.clear(identity)
                 self.error = "Folder sync stayed paused. Check the original folder and workspace access, then choose Work locally again."
             } else { report(error) }
+        }
+    }
+
+    // Refresh before selecting the folder. A browser refresh can otherwise
+    // fall back to the root when a peer renames the selected directory.
+    func reviewWorkingFolder(_ copy: OfflineCopy, confirm: Bool = false) async {
+        let original = copy.selection
+        guard sheet == .offline, !locked, !isPast, branch == original.branch,
+              offline?.status.key == copy.status.key, offline?.selection == original,
+              let api, let identity = workingIdentity else { return }
+        if confirm {
+            guard copy.status.phase == .review, let review = copy.status.reviewKey, validID(review),
+                  offline?.status.reviewKey == review, offline?.status.phase == .review else { return }
+        }
+        guard await pauseOffline(), sheet == .offline else { return }
+        busy = "Checking the original folder…"
+        defer { busy = nil }
+        do {
+            try await load(api, ref: original.branch, newBranch: nil, keepFolder: true)
+        } catch {
+            if sheet == .offline { sheet = nil }
+            report(error)
+            return
+        }
+        guard sheet == .offline, identity == workingIdentity, branch == original.branch else { return }
+        let path = original.subtree
+        busy = nil
+        guard let tree, path.isEmpty || tree.entries.contains(where: {
+            $0.isFolder && $0.path.utf8.elementsEqual(path.utf8)
+        }) else {
+            sheet = nil
+            error = "The original folder moved or was removed. Sync is paused. Your local files are still on this Mac."
+            return
+        }
+        navigate(path)
+        guard canSync(path) else {
+            sheet = nil
+            error = "You no longer have write access to the original folder. Sync is paused."
+            return
+        }
+        if confirm {
+            let current = OfflineSelection(branch: branch, subtree: path, commit: tree.commit,
+                                           fileLimit: original.fileLimit)
+            await startOffline(current, resume: copy.resume, resumeKey: copy.status.key,
+                               approvedDeletes: copy.status.reviewKey)
         }
     }
 

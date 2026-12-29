@@ -42,6 +42,9 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
     let deferredConflicts: Int
     var deletesHere: Int?
     var deletesThere: Int?
+    var reviewKey: String?
+    var sampleHere: [String]?
+    var sampleThere: [String]?
 
     static func parse(_ data: Data, key: String? = nil) throws -> Self {
         let state = try JSONDecoder().decode(Self.self, from: data)
@@ -49,7 +52,10 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
               state.conflicts >= 0, state.deferredConflicts >= 0, state.skipped >= state.deferredConflicts else { throw AstraError("Invalid folder status.") }
         if state.phase == .review {
             guard let here = state.deletesHere, here >= 0, let there = state.deletesThere, there >= 0,
-                  here > 0 || there > 0 else { throw AstraError("Invalid folder review.") }
+                  here > 0 || there > 0, let review = state.reviewKey, validID(review),
+                  let local = state.sampleHere, local.count <= min(here, 3), local.allSatisfy(validPath),
+                  let remote = state.sampleThere, remote.count <= min(there, 3), remote.allSatisfy(validPath)
+            else { throw AstraError("Invalid folder review.") }
         }
         return state
     }
@@ -88,7 +94,7 @@ struct OfflineStatus: Decodable, Sendable, Equatable {
     var reason: String {
         switch phase {
         case .review:
-            return "Resuming would remove items on this Mac (\(deletesHere ?? 0)) or in the workspace (\(deletesThere ?? 0)). Check both folders before starting sync again."
+            return "Files changed while sync was paused. Review what would be removed before resuming."
         case .changed: return "The branch changed before sync started. Refresh and review the folder again."
         case .moved: return "The remote folder moved or was removed. Your local files are still on this Mac."
         case .space: return "Free up space on this Mac or choose a smaller folder."
@@ -121,11 +127,15 @@ struct SavedWorkingFolder: Codable {
     }
 
     static func read(_ workspace: String) -> Self? {
-        guard let data = UserDefaults.standard.data(forKey: slot(workspace)), data.count < 32768,
+        guard let data = UserDefaults.standard.data(forKey: slot(workspace)) else { return nil }
+        guard data.count < 32768,
               let choice = try? JSONDecoder().decode(Self.self, from: data),
               validID(choice.key), validBranch(choice.branch),
               choice.subtree.isEmpty || validPath(choice.subtree),
-              [0, 32 << 20, 256 << 20, 1 << 30].contains(choice.fileLimit) else { return nil }
+              [0, 32 << 20, 256 << 20, 1 << 30].contains(choice.fileLimit) else {
+            clear(workspace)
+            return nil
+        }
         return choice
     }
 
@@ -142,7 +152,7 @@ struct SavedWorkingFolder: Codable {
 
 extension Companion {
     func startOffline(_ selection: OfflineSelection, origin: SessionOrigin, personal: Bool,
-                      resumeKey: String? = nil) async throws -> OfflineStatus {
+                      resumeKey: String? = nil, approvedDeletes: String? = nil) async throws -> OfflineStatus {
         guard validBranch(selection.branch), validID(selection.commit),
               selection.subtree.isEmpty || validPath(selection.subtree),
               let script = Bundle.main.url(forResource: "offline", withExtension: "py", subdirectory: "Workspace"),
@@ -152,9 +162,10 @@ extension Companion {
         var config: [String: Any] = [
             "origin": origin.url.absoluteString, "token": origin.token, "personal": personal,
             "branch": selection.branch, "subtree": selection.subtree, "fileLimit": selection.fileLimit,
-            "commit": selection.commit, "notifyChanges": true
+            "commit": selection.commit, "notifyChanges": true, "reviewDeletes": true
         ]
         if let resumeKey { config["resumeKey"] = resumeKey }
+        if let approvedDeletes { config["approvedDeletes"] = approvedDeletes }
         let message = try JSONSerialization.data(withJSONObject: config)
         guard message.count < 32768 else { throw AstraError("Choose a shorter folder name.") }
         let first = try await start(python, ["-IB", script.path],

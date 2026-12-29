@@ -80,7 +80,7 @@ class Offline(unittest.TestCase):
             row = receive(proc)
             expected = {"key", "commit", "skipped", "conflicts", "deferredConflicts", "phase"}
             if phase == "review" and row["phase"] == phase:
-                expected.update({"deletesHere", "deletesThere"})
+                expected.update({"deletesHere", "deletesThere", "reviewKey", "sampleHere", "sampleThere"})
             self.assertEqual(set(row), expected)
             self.assertRegex(row["key"], r"^[0-9a-f]{64}$")
             self.assertRegex(row["commit"], r"^[0-9a-f]{64}$")
@@ -216,17 +216,37 @@ class Offline(unittest.TestCase):
         with self.helper(resumeKey=first["key"], commit=head) as proc:
             review = self.wait(proc, "review")
             self.assertEqual((review["deletesHere"], review["deletesThere"]), (2, 1))
+        self.assertEqual(review["sampleHere"], ["empty", "extra"])
+        self.assertEqual(review["sampleThere"], ["note.txt"])
         self.assertEqual(self.api.head("shots"), head)
         self.assertEqual((self.folder / "extra").read_bytes(), b"remote")
         self.assertTrue((self.folder / "empty").is_dir())
         self.assertFalse((self.folder / "new").exists())
-        with self.helper(commit=head) as proc:
+        with self.helper(commit=head, resumeKey=first["key"], approvedDeletes=review["reviewKey"]) as proc:
             self.wait(proc)
         self.lab.invoke(self.lab.a)
         self.assertEqual((self.lab.a / "offline").read_bytes(), b"pending")
         self.assertEqual((self.folder / "new").read_bytes(), b"incoming")
         self.assertFalse((self.lab.a / "note.txt").exists())
         self.assertFalse((self.folder / "extra").exists())
+
+    def test_review_is_bound_to_paths_even_if_counts_and_remote_pin_stay_equal(self):
+        (self.lab.a / "other.txt").write_bytes(b"other")
+        head = self.lab.invoke(self.lab.a)["commit"]
+        with self.helper(commit=head) as proc:
+            key = self.wait(proc)["key"]
+        (self.folder / "note.txt").unlink()
+        with self.helper(commit=head, reviewDeletes=True) as proc:
+            old = self.wait(proc, "review")
+        self.assertEqual(old["sampleThere"], ["note.txt"])
+        (self.folder / "note.txt").write_bytes(b"base")
+        (self.folder / "other.txt").unlink()
+        with self.helper(commit=head, resumeKey=key, approvedDeletes=old["reviewKey"]) as proc:
+            current = self.wait(proc, "review")
+        self.assertEqual(current["sampleThere"], ["other.txt"])
+        self.assertNotEqual(current["reviewKey"], old["reviewKey"])
+        self.assertEqual(self.api.head("shots"), head)
+        self.assertIn("work/other.txt", self.lab.paths())
 
     def test_auto_resume_accepts_peer_update_and_offline_edit(self):
         with self.helper() as proc:
@@ -286,6 +306,7 @@ class Offline(unittest.TestCase):
         self.assertEqual((self.lab.a / "note.txt").read_bytes(), b"offline")
         self.assertEqual((self.lab.a / "editor/sequence.txt").read_text(), "save-5-3")
         self.assertEqual((self.lab.a / "editor/during-quit.txt").read_text(), "resume me")
+        self.assertFalse((self.lab.a / "editor/retire-me.txt").exists())
         self.assertEqual((self.lab.a / "large.mp4").stat().st_size, (32 << 20) + 1)
         self.assertFalse(any(self.home.rglob("large.mp4")))
         # The executable never started a mount or a Finder bridge.

@@ -100,20 +100,46 @@ struct OfflineChecks {
         }
         let delayed = nested.appendingPathComponent("during-quit.txt")
         try Data("resume me".utf8).write(to: delayed, options: .atomic)
+        let obsolete = nested.appendingPathComponent("retire-me.txt")
+        try Data("old cut".utf8).write(to: obsolete, options: .atomic)
         guard SavedWorkingFolder.read(args[1])?.key == first.status.key else {
             throw AstraError("Missing saved folder preference.")
         }
         try await reconnect()
         let reopened = try await ready(workspace)
         guard reopened.status.directory == directory, reopened.status.commit != pin,
-              reopened.selection.subtree == "work", reopened.resume,
-              await workspace.pauseOffline(), SavedWorkingFolder.read(args[1]) == nil,
+              reopened.selection.subtree == "work", reopened.resume, await workspace.disconnect() else {
+            throw AstraError("The chosen folder did not follow reconnect.")
+        }
+        try FileManager.default.removeItem(at: obsolete)
+        try await reconnect()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while workspace.sheet != .offline && ContinuousClock.now < deadline {
+            if let error = workspace.error { throw AstraError(error) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let review = workspace.offline, review.status.phase == .review, review.resume,
+              review.status.sampleThere == ["editor/retire-me.txt"], review.status.deletesHere == 0,
+              review.status.deletesThere == 1, review.status.commit == reopened.status.commit,
+              SavedWorkingFolder.read(args[1]) == nil else {
+            throw AstraError("Sync did not stop for the disconnected deletion.")
+        }
+        workspace.navigate()
+        await workspace.reviewWorkingFolder(review, confirm: true)
+        let confirmed = try await ready(workspace)
+        guard confirmed.status.commit != reopened.status.commit, workspace.folder == "work",
+              confirmed.selection.subtree == "work", confirmed.status.key == reopened.status.key,
+              SavedWorkingFolder.read(args[1])?.key == first.status.key else {
+            throw AstraError("The reviewed deletion did not resume in the original folder.")
+        }
+        workspace.sheet = nil
+        guard await workspace.pauseOffline(), SavedWorkingFolder.read(args[1]) == nil,
               await workspace.disconnect() else {
-            throw AstraError("The chosen folder did not follow reconnect and pause.")
+            throw AstraError("The chosen folder did not pause.")
         }
         try Data("paused edit".utf8).write(to: delayed, options: .atomic)
         try await reconnect()
-        guard workspace.offline == nil, workspace.tree?.commit == reopened.status.commit,
+        guard workspace.offline == nil, workspace.tree?.commit == confirmed.status.commit,
               await workspace.disconnect() else {
             throw AstraError("Explicitly paused folder restarted.")
         }
