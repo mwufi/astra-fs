@@ -6,6 +6,14 @@ A worker on a disposable x86-64 Linux [Boat guest](TEST-LAB.md) generated a real
 
 ## Mounted file and cross-machine edit
 
+### Build 10 handoff
+
+The [build 10 run](benchmarks/media-06-build10.json) used the same source archive and native executable as the [journal recovery run](RESULTS.md#build-10-with-sparse-restart-recovery). The worker generated 2,154,238,612 bytes of indexed H.264 and an 18,748,194-byte viewing copy. Mounting took no file payload. A normal file URL opened frame 3,646 at 145.84 seconds of 145.96 seconds in 3.20 seconds. The reader fetched 20 ranges totaling 2,560,660 bytes, or 0.119% of the original.
+
+The Astra app separately used 2,097,152 original bytes or 267,042 preview bytes through the late seek. During the playback check the original advanced 1.00 seconds in 4.86 seconds and the preview advanced 5.01 seconds in 5.39 seconds. These are independent client measurements. The gateway can send bytes that the client cancels before consuming.
+
+The Mac sent a 12-byte patch with no further file reads. The gateway verified and rewrote 857,508 bytes. The worker checked the change and the complete file hash after restoration. The File Provider callback verified 4,096 bytes at offset 2,151,862,272 without registering a system domain. Clients exchanged a note, renamed it twice with new contents and verified deletion. The mounted and callback phases made no whole-file requests. Native verification covered 14 commits. A separate offline restore checked two branches and three commits.
+
 ### Build 9 handoff
 
 The [test at 4e7b10c](benchmarks/media-06-build9.json) used the same Git archive and Blood executable as the [three-client test](RESULTS.md#build-9-with-real-finder-files). The MP4 was 2,154,238,612 bytes. Mounting the writable branch used zero file data. A standalone AVAssetReader opened the file by path, decoded frame 3,646 at 145.84 seconds of 145.96 seconds and matched the source luma. That took 3.63 seconds and 20 reads totaling 2,560,660 bytes, or 0.119% of the original.

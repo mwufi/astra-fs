@@ -2,7 +2,34 @@
 
 ## 0.6.0 review build
 
-The fixtures used disposable data on 28 December 2026. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests. Neither retained an active service.
+The fixtures used disposable data on 28–29 December 2026 UTC. The [large movie exercise](CLOUD-VIDEO.md#mounted-file-and-cross-machine-edit) and [live mount exercise](#live-mounts) used separate guests. Neither retained an active service.
+
+### Build 10 with sparse restart recovery
+
+**Use a later build for offline editing.** Follow-up tests exposed a race in this build when an editor changed the local bytes while preserving file size and modification time. [The sync fix](https://github.com/mwufi/astra-fs/commit/9e4c00ec2b7f5e3f658027cc3aac7202cf44c78a) rechecks displaced contents and avoids trusting the timestamp of a newly installed file. [The Finder fix](https://github.com/mwufi/astra-fs/commit/d9496050ed457deeaa80f7502a8efbc01a8a74d2) keeps the helper serving a confirmed volume through transient inspection and eject errors.
+
+Three temporary guests built [270dc4a](https://github.com/mwufi/astra-fs/commit/270dc4a507c953ed41d2295873b29b6c1a7876f6). The [two build workers](benchmarks/boat-06-build10.json) each passed 304 Python tests in 25 suites and skipped four Darwin-specific tests. Both passed 21 native Blood tests. One also passed all 21 with each of ASan, UBSan and guard mode. They completed 11,200 randomized operations together. The mounted rebuild matched the original executable and only one racing writer advanced the branch. The next inventory after shutdown was empty.
+
+| Exercise | Result |
+| --- | --- |
+| Three live mounts | Two Linux FUSE clients and an isolated Mac volume exchanged edits, a rename and a deletion. The nine-commit history verified. Client traffic was 655,426 file bytes in 13 ranges and 27 uploaded bytes beyond the seed. The Mac finished without conflicts or pending changes. |
+| Cold journal recovery | After 5 MiB of initial page reads, a writer queued one-byte changes on 40 pages. Reopening the client sent one 40-byte patch and requested zero file bytes. The gateway read and wrote 16 MiB each. Linux verified the entire asset and the ten-commit history. |
+| [Video](CLOUD-VIDEO.md#build-10-handoff) | A regular mounted MP4 opened at 145.84 seconds after 2,560,660 bytes. A 12-byte client patch rebuilt 857,508 bytes. The worker verified 14 commits and the restored original. |
+| [Mac](benchmarks/mac-06-build10.json) | 197 tests passed in 24 runs, including both desktop mount locations, with one Linux-only skip. The installed bundle matched the read-only installer. The existing Favorite opened the disk and its real MPEG-4 files. Dropping a local draft beside the disk raised the outside-drive warning in the fixture. |
+| Transfer accounting | On a 91,285,143-byte movie the app reported 452,247 bytes through the first seek. Two replays added zero bytes. Changing quality twice added 262,144 preview bytes and 452,247 repeated original bytes. The final 9,424,174 bytes matched the loopback gateway. |
+
+The extracted agent kit published a sample, retried, linked to a timestamp, fetched exactly one MiB, renamed and replaced a file and read the previous version. The extracted Linux CLI ran offline on Ubuntu without Python or a compiler. Separate checks covered TLS, backup, restore, ten FUSE tests, 29 shared filesystem tests and 20 rename recovery tests. In Blender the sparse and full render matched all 4,096 pixels, including every frame of the three-frame sequence.
+
+The archive hashes identify the contents used here. The packaging script at [8a27e29](https://github.com/mwufi/astra-fs/commit/8a27e299eb4e78b6ad82760ee52ebd6009944344) points the generated Linux quick start at the report on `main`. The packaged source is the tested revision.
+
+| Build 10 artifact | SHA-256 |
+| --- | --- |
+| Git archive | `f201a4d252173adae047321b6e0c2ce1db45266d3b7d55a9eb2ee3a51861794e` |
+| Blood executable | `7793de8de738b4f5ca06f17e81cdd5556e18aa843a60490e64e7fa9802482a4a` |
+| Linux distribution | `6cf0d0ee3e5a0a5e7e06bc22107675f77ddd1090e061eee6b2d150161dd75038` |
+| Python agent kit | `9693997841090cc4ffa50d23cd7fa0d7946116bc2ca3c60807d98b056c56a7cf` |
+| Universal Mac disk image | `6a777f50d5a61e975fc311e1ef7279b819a5b9ca3d375cbf3fa7073288493b3b` |
+| Universal Mac zip | `0eb383f94cedd9463b118e396c828e0e6a450cc370c8d1233d1d43a67a74326d` |
 
 ### Build 9 with real Finder files
 
