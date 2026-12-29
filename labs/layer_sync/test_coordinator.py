@@ -73,12 +73,27 @@ def child(root, database, fault):
     save = coordinator._save
 
     def checkpoint(directory, record):
+        if not record["pending"]:
+            store.boundary("refresh-before-ack")
         save(directory, record)
-        store.boundary("after-intent" if record["pending"] else "after-ack")
+        step = "after-intent" if record["pending"] else "after-ack"
+        store.boundary("refresh-" + step if fault.startswith("refresh-") else step)
+
+    write = Layer.write
+
+    def stage(client, *args):
+        length = write(client, *args)
+        store.boundary("refresh-mid-write")
+        return length
 
     try:
         with patch.object(coordinator, "_save", checkpoint):
-            coordinator.Coordinator(root, EXPORT, mirror(store)).publish_next()
+            outbox = coordinator.Coordinator(root, EXPORT, mirror(store))
+            if fault.startswith("refresh-"):
+                with patch.object(Layer, "write", stage):
+                    outbox.refresh(LAYER, expected=outbox.mirror.load()[0])
+            else:
+                outbox.publish_next()
     except publish.Conflict:
         return 3
     return 0
@@ -219,6 +234,192 @@ class Outbox(unittest.TestCase):
                 self.open(other).initialize(expected=winner.digest)
             with self.assertRaises(FileNotFoundError):
                 self.open(other).publish_next()
+
+    def peer(self):
+        b = self.new("b")
+        self.open(b).initialize()
+        self.write(b, 0, b"A")
+        return b, self.open(b).publish_next()
+
+    def test_refresh_recovers_exactly_once_after_process_death(self):
+        b = self.new("b")
+        self.open(b).initialize()
+        wal = self.a / "layer.wal"
+        for number, fault in enumerate(("after-intent", "mid-write", "before-ack", "after-ack"), 1):
+            with self.subTest(fault=fault):
+                data = bytes([64 + number])
+                with Layer(LAYER, b) as writer:
+                    apply.apply_edits(writer, [(2, 0, data), (2, 1, data)])
+                head = self.open(b).publish_next()
+                before = wal.read_bytes()
+                self.kill_at("refresh-" + fault)
+                crashed = wal.read_bytes()
+                if fault in ("after-intent", "mid-write"):
+                    self.assertEqual(crashed, before)
+                else:
+                    self.assertGreater(len(crashed), len(before))
+                if fault != "after-ack":
+                    with self.assertRaises(publish.Conflict):
+                        self.open(self.a).publish_next()
+                ack = self.open(self.a).refresh(LAYER, expected=head.digest)
+                self.assertEqual(ack, self.open(self.a).publish_next())
+                self.assertEqual(ack, self.open(self.a).refresh(LAYER, expected=head.digest))
+                self.assertEqual(wal.read_bytes().count(b"BATCH/1\n"), number)
+                if fault in ("before-ack", "after-ack"):
+                    self.assertEqual(wal.read_bytes(), crashed)
+                with Layer(LAYER, self.a, readonly=True) as observer:
+                    self.assertEqual(observer.read(2, 0, 2), data * 2)
+                with self.open(self.a)._locked() as directory:
+                    state = coordinator._read(directory)
+                self.assertEqual(state["records"], number * 2)
+                self.assertEqual(state["seal"], wal.read_bytes()[8:40].hex())
+                self.assertIsNone(state["pending"])
+
+    def test_refresh_never_retires_equal_length_offline_data(self):
+        _, head = self.peer()
+        self.kill_at("refresh-after-intent")
+        self.write(self.a, 0, b"X")
+        wal = self.a / "layer.wal"
+        before = wal.read_bytes()
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).refresh(LAYER, expected=head.digest)
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        self.assertEqual(wal.read_bytes(), before)
+
+    def test_refresh_blocks_pending_upload_and_another_coordinator(self):
+        self.write(self.a, 0, b"X")
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).refresh(LAYER, expected=apply.ZERO)
+        self.kill_at("after-intent")
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).refresh(LAYER, expected=apply.ZERO)
+        with self.open(self.a)._locked(), self.assertRaises(BlockingIOError):
+            self.open(self.a).refresh(LAYER, expected=apply.ZERO)
+        self.assertEqual(self.open(self.a).publish_next().sequence, 1)
+
+    def test_refresh_excludes_writer_and_rechecks_writes_during_fetch(self):
+        _, head = self.peer()
+        outbox = self.open(self.a)
+        with Layer(LAYER, self.a) as other:
+            other.sync()
+            with self.assertRaises(OSError):
+                outbox.refresh(LAYER, expected=head.digest)
+        fetch = outbox.mirror.fetch
+
+        def racing_writer(digest):
+            self.write(self.a, 0, b"X")
+            return fetch(digest)
+
+        with patch.object(outbox.mirror, "fetch", racing_writer), self.assertRaises(publish.Conflict):
+            outbox.refresh(LAYER, expected=head.digest)
+        with Layer(LAYER, self.a, readonly=True) as reader:
+            self.assertEqual(reader.read(2, 0, 1), b"X")
+
+    def test_head_advance_before_sync_refuses_writes_then_catches_up_in_one_batch(self):
+        b, first = self.peer()
+        outbox = self.open(self.a)
+        fetch = outbox.mirror.fetch
+
+        def advancing_peer(digest):
+            self.write(b, 1, b"B")
+            self.open(b).publish_next()
+            return fetch(digest)
+
+        with patch.object(outbox.mirror, "fetch", advancing_peer), self.assertRaises(publish.Conflict):
+            outbox.refresh(LAYER, expected=first.digest)
+        wal = self.a / "layer.wal"
+        self.assertEqual(wal.stat().st_size, self.initial.cursor)
+        latest, _ = mirror(self.store).load()
+        with self.assertRaises(publish.Conflict):
+            outbox.refresh(LAYER, expected=first.digest)
+        current = outbox.refresh(LAYER, expected=latest)
+        self.assertEqual(current.sequence, 2)
+        self.assertEqual(wal.read_bytes().count(b"BATCH/1\n"), 1)
+        with Layer(LAYER, self.a, readonly=True) as reader:
+            self.assertEqual(reader.read(2, 0, 2), b"AB")
+
+    def test_head_advance_after_sync_retires_only_the_verified_ancestor(self):
+        b, first = self.peer()
+        self.kill_at("refresh-before-ack")
+        self.write(b, 1, b"B")
+        second = self.open(b).publish_next()
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).refresh(LAYER, expected=second.digest)
+        old = self.open(self.a).refresh(LAYER, expected=first.digest)
+        self.assertTrue(old.behind)
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        new = self.open(self.a).refresh(LAYER, expected=second.digest)
+        self.assertEqual(new, self.open(self.a).publish_next())
+        self.assertEqual(new.sequence, 2)
+
+    def test_unproven_head_after_sync_cannot_clear_receive_intent(self):
+        _, head = self.peer()
+        outbox = self.open(self.a)
+        live = outbox.mirror.load()
+        with patch.object(outbox.mirror, "load", side_effect=[live, live, publish.INITIAL]):
+            with self.assertRaises(ValueError):
+                outbox.refresh(LAYER, expected=head.digest)
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        before = (self.a / "layer.wal").read_bytes()
+        self.assertEqual(self.open(self.a).refresh(LAYER, expected=head.digest).sequence, 1)
+        self.assertEqual((self.a / "layer.wal").read_bytes(), before)
+
+    def test_receipt_replace_error_keeps_pending_until_exact_recovery(self):
+        _, first = self.peer()
+        replace = os.replace
+        calls = 0
+
+        def fail_second(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("receipt replacement failed")
+            return replace(*args, **kwargs)
+
+        with patch.object(coordinator.os, "replace", fail_second), self.assertRaisesRegex(OSError, "receipt"):
+            self.open(self.a).refresh(LAYER, expected=first.digest)
+        wal = (self.a / "layer.wal").read_bytes()
+        with self.assertRaises(publish.Conflict):
+            self.open(self.a).publish_next()
+        self.assertEqual(self.open(self.a).refresh(LAYER, expected=first.digest).sequence, 1)
+        self.assertEqual((self.a / "layer.wal").read_bytes(), wal)
+
+    def test_legacy_record_and_batched_remote_suffix(self):
+        b, one = self.peer()
+        outbox = self.open(self.a)
+        outbox.refresh(LAYER, expected=one.digest)
+        with outbox._locked() as directory:
+            record = coordinator._read(directory)
+            del record["records"], record["seal"]
+            coordinator._save(directory, record)
+        for index in range(1, 3):
+            self.write(b, index, bytes([65 + index]))
+            latest = self.open(b).publish_next()
+        self.assertEqual(outbox.refresh(LAYER, expected=latest.digest).sequence, 3)
+        with outbox._locked() as directory:
+            state = coordinator._read(directory)
+        raw = (self.a / "layer.wal").read_bytes()
+        self.assertEqual(state["records"], 3)
+        self.assertEqual(state["seal"], raw[8:40].hex())
+        self.assertEqual(raw.count(b"BATCH/1\n"), 2)
+        self.write(self.a, 3, b"D")
+        self.assertEqual(outbox.publish_next().sequence, 4)
+        self.assertEqual(self.replay(), [(2, i, bytes([65 + i])) for i in range(4)])
+
+    def test_missing_ancestor_never_stages_any_edits(self):
+        b, first = self.peer()
+        self.write(b, 1, b"B")
+        latest = self.open(b).publish_next()
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            db.execute("DELETE FROM items WHERE key=?", (f"{PREFIX}/layers/{first.digest.hex()}",))
+        with self.assertRaises(FileNotFoundError):
+            self.open(self.a).refresh(LAYER, expected=latest.digest)
+        self.assertEqual((self.a / "layer.wal").stat().st_size, self.initial.cursor)
+        with self.open(self.a)._locked() as directory:
+            self.assertIsNone(coordinator._read(directory)["pending"])
 
     def test_no_ack_for_replaced_wal_copied_root_damaged_record_or_wrong_scope(self):
         self.write(self.a, 0, b"A")

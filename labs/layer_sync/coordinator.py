@@ -1,4 +1,4 @@
-"""Single-root, single-flight durable outbox for the experimental ALOG/02 writer."""
+"""Serialize durable publication and refresh for one experimental ALOG/02 root."""
 
 import contextlib
 import fcntl
@@ -11,6 +11,7 @@ import stat
 import subprocess
 from typing import NamedTuple
 
+from scripts.layer_client import Layer
 from . import apply, publish
 
 _STATE = ".layer-upload-v1"
@@ -23,6 +24,15 @@ class Progress(NamedTuple):
     sequence: int
     cursor: int
     behind: bool
+
+
+class _Snapshot(NamedTuple):
+    identity: tuple[int, int]
+    end: int
+    prefix: str
+    final: str
+    start_seal: str
+    seal: str
 
 
 def _encode(value):
@@ -90,7 +100,11 @@ def _wal(directory, start, end=None):
                 digest.update(block)
             return digest.hexdigest()
 
-        return (st.st_dev, st.st_ino), end, through(start), through(end)
+        def tip(at):
+            # Freeze the acknowledged batch, even if later writes are queued.
+            return (os.pread(file.fileno(), 32, at - 32) if at > _START else apply.ZERO).hex()
+
+        return _Snapshot((st.st_dev, st.st_ino), end, through(start), through(end), tip(start), tip(end))
 
 
 class Coordinator:
@@ -133,8 +147,25 @@ class Coordinator:
 
     def _unchanged(self, directory, start, snapshot):
         if (not os.path.samestat(os.fstat(directory), self.root.lstat())
-                or _wal(directory, start, snapshot[1]) != snapshot):
+                or _wal(directory, start, snapshot.end) != snapshot):
             raise ValueError("local root or log changed during publication")
+
+    def _snapshot(self, directory, record, end=None):
+        snap = _wal(directory, record["cursor"], end)
+        if (not os.path.samestat(os.fstat(directory), self.root.lstat())
+                or self._binding(directory, snap.identity) != record["binding"]
+                or snap.prefix != record["prefix"]
+                or snap.start_seal != record.get("seal", snap.start_seal)):
+            raise ValueError("layer identity or acknowledged prefix changed")
+        return snap
+
+    def _records(self, record):
+        # Older v1 outboxes predate the edit count. Recover it only from the
+        # verified prefix, never from all bytes at the current EOF.
+        if "records" in record:
+            return record["records"]
+        end = record["cursor"]
+        return 0 if end == _START else len(self._export(_START, end, apply.ZERO, 1)[2])
 
     def _tool(self, *args):
         run = subprocess.run([self.exporter, *args], env={}, stdin=subprocess.DEVNULL,
@@ -167,7 +198,7 @@ class Coordinator:
             else:
                 raise FileExistsError("layer outbox already initialized")
             snapshot = _wal(directory, _START)
-            wal, end, _, prefix = snapshot
+            end = snapshot.end
             if self._tool("fingerprint", self.root) != self.base.hex().encode() + b"\n":
                 raise ValueError("wrong local layer base")
             sizes = {int(p.name): p.lstat().st_size for p in (self.root / "base").iterdir()}
@@ -180,7 +211,8 @@ class Coordinator:
             local = [] if end == _START else self._export(_START, end, apply.ZERO, 1)[2]
             if local != remote:
                 raise publish.Conflict("local log is not an exact replay of the selected head")
-            record = dict(binding=self._binding(directory, wal), cursor=end, prefix=prefix,
+            record = dict(binding=self._binding(directory, snapshot.identity), cursor=end,
+                          prefix=snapshot.final, seal=snapshot.seal, records=len(local),
                           head=head.hex(), tag=tag, sequence=number, pending=None)
             self._unchanged(directory, _START, snapshot)
             _save(directory, record)
@@ -193,12 +225,12 @@ class Coordinator:
             intent = record["pending"]
             pos, number = record["cursor"], record["sequence"]
             previous = bytes.fromhex(record["head"]), record["tag"]
-            snapshot = _wal(directory, pos, intent["end"] if intent else None)
-            wal, end, prefix, final = snapshot
-            if self._binding(directory, wal) != record["binding"] or prefix != record["prefix"]:
-                raise ValueError("layer identity or acknowledged prefix changed")
+            if intent and "receive" in intent:
+                raise publish.Conflict(f"retry interrupted refresh at {intent['receive']}")
+            snapshot = self._snapshot(directory, record, intent["end"] if intent else None)
+            end, final = snapshot.end, snapshot.final
             if number and previous[1] is None:
-                raise publish.Conflict("peer advanced after this upload, fresh replay required")
+                raise publish.Conflict("peer advanced, refresh before publishing")
             current = self.mirror.load()
             if not intent:
                 if current != previous:
@@ -206,6 +238,7 @@ class Coordinator:
                 if end == pos:
                     return Progress(previous[0], number, pos, False)
             raw, digest, edits = self._export(pos, end, previous[0], number + 1)
+            records = self._records(record) + len(edits)
             del edits
             self._unchanged(directory, pos, snapshot)
             frozen = dict(end=end, prefix=final, digest=digest.hex())
@@ -229,7 +262,80 @@ class Coordinator:
                 raise ValueError("stored layer differs from the frozen upload")
             self._unchanged(directory, pos, snapshot)
             behind = current[0] != digest
-            record.update(cursor=end, prefix=final, head=digest.hex(), sequence=number + 1,
+            record.update(cursor=end, prefix=final, seal=snapshot.seal, records=records,
+                          head=digest.hex(), sequence=number + 1,
                           tag=None if behind else current[1], pending=None)
             _save(directory, record)
             return Progress(digest, number + 1, end, behind)
+
+    def refresh(self, layer_binary, *, expected):
+        """Receive one selected descendant, or recover the exact interrupted receive."""
+        apply._digest(expected)
+        with self._locked() as directory:
+            record = _read(directory)
+            intent = record["pending"]
+            if intent and "receive" not in intent:
+                raise publish.Conflict("finish the pending publication first")
+            if intent and intent["receive"] != expected.hex():
+                raise publish.Conflict(f"retry interrupted refresh at {intent['receive']}")
+            pos, seq = record["cursor"], record["sequence"]
+            anchor = bytes.fromhex(record["head"])
+            snap = self._snapshot(directory, record)
+            if snap.end != pos and not intent:
+                raise publish.Conflict("local writes are waiting for publication")
+            if intent:
+                selected = expected, intent["tag"]
+            else:
+                selected = self.mirror.load()
+                if selected[0] != expected or (expected == anchor and selected[1] != record["tag"]):
+                    raise publish.Conflict("unexpected layer head or validator")
+            number, edits = self._verify(expected, anchor, seq)
+            records = self._records(record) + len(edits)
+            # All incoming packs share a single local ALOG/02 batch.
+            end = pos + (96 + sum(48 + len(body) for _, _, body in edits) if edits else 0)
+            if records > apply.MAX_EDITS or end > apply.MAX_BYTES:
+                raise ValueError("verified suffix exceeds local WAL capacity")
+            if snap.end not in (pos, end):
+                raise publish.Conflict("unexpected local edits during refresh")
+
+            with Layer(layer_binary, self.root) as local:
+                local.sync()  # Wait for native validation and the exclusive writer lock.
+                if self._snapshot(directory, record) != snap:
+                    raise publish.Conflict("local writes arrived during refresh")
+                if snap.end == pos:
+                    pending = apply._preflight(local, edits)
+                    if self._tool("fingerprint", self.root) != self.base.hex().encode() + b"\n":
+                        raise ValueError("wrong local layer base")
+                    if not edits:
+                        if self.mirror.load() != selected:
+                            raise publish.Conflict("head changed during refresh")
+                        return Progress(expected, seq, pos, False)
+                    if not intent:
+                        record["pending"] = dict(receive=expected.hex(), tag=selected[1])
+                        _save(directory, record)
+                    if self.mirror.load() != selected:
+                        # The WAL is still at its old boundary under both locks.
+                        record["pending"] = None
+                        _save(directory, record)
+                        raise publish.Conflict("head changed before replay")
+                    apply._write_batch(local, pending)
+                elif self._export(pos, end, anchor, seq + 1)[2] != edits:
+                    # Lost SYNC reply or process death. An equal length alone
+                    # cannot distinguish an offline edit from the selected batch.
+                    raise publish.Conflict("local suffix differs from interrupted refresh")
+
+                current = self.mirror.load()
+                behind = current != selected
+                if behind:
+                    if current[0] == expected:
+                        raise publish.Conflict("layer validator changed during refresh")
+                    self._verify(current[0], expected, number)
+                local.sync()
+                after = self._snapshot(directory, record)
+                if after.end != end:
+                    raise publish.Conflict("unexpected local refresh boundary")
+                record.update(head=expected.hex(), sequence=number, records=records,
+                              cursor=end, prefix=after.final, seal=after.seal,
+                              tag=None if behind else selected[1], pending=None)
+                _save(directory, record)
+                return Progress(expected, number, end, behind)
