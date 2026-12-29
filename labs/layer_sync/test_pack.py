@@ -1,0 +1,259 @@
+"""Black-box APACK01 byte oracle. Pass the exporter, optionally astra-layer."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import random
+import resource
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ZERO = bytes(32)
+LOG = b"ALOG/01\n"
+MIB = 1 << 20
+
+
+def sha(data):
+    return hashlib.sha256(data).digest()
+
+
+def seed(root, files):
+    (root / "base").mkdir(parents=True)
+    for fid, data in files.items():
+        (root / "base" / str(fid)).write_bytes(data)
+    return root / "layer.wal"
+
+
+def fingerprint(files):
+    h = hashlib.sha256(b"ABASE01\n")
+    for fid, data in sorted(files.items()):
+        h.update(struct.pack("<IQ", fid, len(data)) + sha(data))
+    return h.digest()
+
+
+def portable(base, writes, parent=ZERO, seq=1):
+    return (b"APACK01\n" + base + parent + struct.pack("<QQ", seq, len(writes))
+            + b"".join(struct.pack("<IIQ", i, len(data), offset) + data
+                       for i, offset, data in writes))
+
+
+def batch(root, at, writes, prior=ZERO):
+    stamps = {}
+    for fid, _, _ in writes:
+        if fid not in stamps:
+            st = (root / "base" / str(fid)).stat()
+            stamps[fid] = st.st_size, st.st_dev, st.st_ino, st.st_ctime_ns
+    body = b"".join(struct.pack("<IIQQQQQ", i, len(data), pos, *stamps[i]) + data
+                    for i, pos, data in writes)
+    raw = b"BATCH/1\n" + struct.pack("<QQQ", at, 96 + len(body), len(writes)) + prior + body
+    return raw + sha(raw)
+
+
+def command(root, start, end, parent=ZERO, seq=1):
+    return [args.pack, root, str(start), str(end),
+            parent.hex() if isinstance(parent, bytes) else parent, str(seq)]
+
+
+def run(cmd, reject=False):
+    p = subprocess.run(cmd, env={}, timeout=60, capture_output=True)
+    if reject:
+        assert p.returncode == 1 and not p.stdout, (cmd, p.returncode, len(p.stdout))
+    else:
+        assert p.returncode == 0, (cmd, p.stderr)
+    return p.stdout
+
+
+def check(root):
+    files = {10: b"abcde", 1: b"b"*100, 9: b""}
+    wal = seed(root, files)
+    base = fingerprint(files)
+    assert run([args.pack, "fingerprint", root]) == base.hex().encode() + b"\n"
+    alias = root.parent / "root-link"
+    alias.symlink_to(root, target_is_directory=True)
+    run([args.pack, "fingerprint", str(alias)+"/."], True)
+    ancestor = root.parent / "parent-link"
+    ancestor.symlink_to(root.parent, target_is_directory=True)
+    assert run([args.pack, "fingerprint", ancestor/root.name]) == base.hex().encode()+b"\n"
+    a = [(10, 1, b"XYZ"), (1, 0, b"hi")]
+    b = [(10, 2, b"x\x00"), (1, 99, b"\xff"), (10, 2, b"z")]
+    first = batch(root, 8, a)
+    cut = 8 + len(first)
+    second = batch(root, cut, b, first[-32:])
+    raw = LOG + first + second
+    end = len(raw)
+    wal.write_bytes(raw)
+    prefix = portable(base, a)
+    parent = sha(prefix)
+    assert parent.hex() == "bc8d6b53ea4bd8e644f3b085ac2f7cef607d6e30a214937f8f55da5f19bf95c4"
+    assert run(command(root, 8, cut)) == prefix
+    assert run(command(root, cut, end, parent, 2)) == portable(base, b, parent, 2)
+    assert run(command(root, 8, end)) == portable(base, a+b) == run(command(root, 8, end))
+    assert wal.read_bytes() == raw
+    for lo, hi in [(0,end), (7,cut), (8,8), (9,end), (8,cut-1), (8,cut+1),
+                   (cut+1,end), (end,cut), (cut,end+1), (-1,cut), (8,1 << 64)]:
+        run(command(root, lo, hi), True)
+    for digest, seq in [(ZERO, 0), (ZERO, 2), (parent, 1), ("aa", 2),
+                        ("A"*64, 2), ("g"*64, 2), (parent, 1 << 64)]:
+        run(command(root, 8, end, digest, seq), True)
+
+    # A valid selection cannot hide damaged history before or after it.
+    for broken in (b"", LOG, raw[:cut-1], raw[:-1], raw+b"x",
+                   b"?" + raw[1:], raw[:-1] + bytes([raw[-1]^1]),
+                   LOG + first + batch(root, cut, b)):
+        wal.write_bytes(broken)
+        run(command(root, 8, cut), True)
+    damaged = bytearray(raw)
+    damaged[8+64+48] ^= 1
+    wal.write_bytes(damaged)
+    run(command(root, cut, end, parent, 2), True)
+
+    # Re-seal mutations to challenge the parser independently of the hash.
+    for pos, value, fmt in [(0,0,"Q"), (8,7,"Q"), (16,2**64-1,"Q"),
+                            (24,0,"Q"), (24,1,"Q"), (24,65537,"Q"), (32,1,"Q"),
+                            (64,0,"I"), (64,77,"I"), (68,0,"I"), (68,99,"I"),
+                            (72,3,"Q"), (72,2**64-1,"Q"), (80,7,"Q"),
+                            (88,2**64-1,"Q"), (96,0,"Q"), (104,0,"Q")]:
+        body = bytearray(first[:-32])
+        struct.pack_into("<"+fmt, body, pos, value)
+        wal.write_bytes(LOG + body + sha(body))
+        run(command(root, 8, cut), True)
+
+    wal.write_bytes(raw)
+    old = root / "base" / "10"
+    old.rename(root / "previous")
+    old.write_bytes(files[10])
+    run(command(root, cut, end, parent, 2), True)
+    assert run([args.pack, "fingerprint", root]) == base.hex().encode() + b"\n"
+    old.unlink()
+    old.symlink_to(root / "previous")
+    run([args.pack, "fingerprint", root], True)
+    old.unlink()
+    for name in ("0", "01", "1000001", "non-numeric"):
+        path = root / "base" / name
+        path.write_bytes(b"")
+        run([args.pack, "fingerprint", root], True)
+        path.unlink()
+
+
+def bounds(root):
+    files = {1: b"!" * (4*MIB+1)}
+    wal = seed(root, files)
+    base = fingerprint(files)
+    for n, length, bad in [(1,4*MIB,False), (1,4*MIB+1,True),
+                           (65536,1,False), (65537,1,True)]:
+        writes = [(1,0,b"x"*length)] * n
+        raw = LOG + batch(root, 8, writes)
+        wal.write_bytes(raw)
+        got = run(command(root, 8, len(raw)), bad)
+        if not bad:
+            assert got == portable(base, writes)
+    with wal.open("wb") as fp:
+        fp.truncate(128*MIB+1)
+    run(command(root, 8, 128*MIB+1), True)
+
+
+def locking(root):
+    files = {1:b"original"}
+    wal = seed(root, files)
+    writes = [(1, 2, b"new")]
+    raw = LOG + batch(root, 8, writes)
+    with wal.open("wb", buffering=0) as fp:
+        fcntl.flock(fp, fcntl.LOCK_EX)
+        fp.write(raw[:-1])
+        proc = subprocess.Popen(command(root, 8, len(raw)), env={}, stdout=subprocess.PIPE)
+        try:
+            time.sleep(.05)
+            assert proc.poll() is None
+            fp.write(raw[-1:])
+            fcntl.flock(fp, fcntl.LOCK_UN)
+            out, _ = proc.communicate(timeout=10)
+            assert proc.returncode == 0 and out == portable(fingerprint(files), writes)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    link = root / "alias"
+    link.hardlink_to(wal)
+    run(command(root, 8, len(raw)), True)
+    wal.unlink()
+    wal.symlink_to(link)
+    run(command(root, 8, len(raw)), True)
+
+
+def session(root):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    from layer_client import Layer
+
+    files = {13:b"b" * 16384, 2:b"a" * 8192, 1:b"untouched"}
+    a, b = [(13,4096,b"abc"), (2,3,b"def")], [(13,4097,b"last")]
+    exports = []
+    for name in ("left", "right"):
+        host = root / name
+        wal = seed(host, files)
+        with Layer(args.layer, host) as layer:
+            for edit in a:
+                layer.write(*edit)
+            layer.sync()
+            cut = wal.stat().st_size
+            layer.write(*b[0])
+            prefix = run(command(host, 8, cut))
+            assert prefix == portable(fingerprint(files), a)
+            layer.sync()
+            suffix = run(command(host, cut, wal.stat().st_size, sha(prefix), 2))
+            assert suffix == portable(fingerprint(files), b, sha(prefix), 2)
+            assert layer.read(13,4096,5) == b"alast"
+            exports.append((prefix, suffix, wal.read_bytes()))
+    assert exports[0][:2] == exports[1][:2] and exports[0][2] != exports[1][2]
+
+
+def benchmark(root, repeats):
+    rng = random.Random(73)
+    files = {1:rng.randbytes(64*MIB)}
+    wal = seed(root, files)
+    base = fingerprint(files)
+    for n, width in [(0,0), (1,4096), (128,4096), (128,16384)]:
+        writes = [(1, i*131072, rng.randbytes(width)) for i in rng.sample(range(512), n)]
+        raw = LOG + batch(root, 8, writes) if n else b""
+        wal.write_bytes(raw)
+        expected = portable(base, writes) if n else base.hex().encode()+b"\n"
+        cmd = command(root, 8, len(raw)) if n else [args.pack, "fingerprint", root]
+        wall, cpu = [], []
+        for _ in range(repeats):
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            start = time.perf_counter_ns()
+            out = run(cmd)
+            wall.append((time.perf_counter_ns()-start)/1e6)
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            cpu.append(1000*(after.ru_utime-before.ru_utime+after.ru_stime-before.ru_stime))
+            assert out == expected
+        print(json.dumps(dict(edits=n, width=width, wal=len(raw), output=len(expected),
+                              wall_ms=round(statistics.median(wall),3),
+                              child_cpu_ms=round(statistics.median(cpu),3),
+                              samples=[round(v,3) for v in wall])))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pack", type=Path)
+    parser.add_argument("layer", type=Path, nargs="?")
+    parser.add_argument("--benchmark", type=int, default=0, metavar="REPEATS")
+    args = parser.parse_args()
+    if not __debug__ or args.benchmark < 0:
+        parser.error("enable assertions and use nonnegative repeats")
+    args.pack = args.pack.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="apack-") as tmp:
+        root = Path(tmp).resolve()
+        check(root / "oracle")
+        bounds(root / "bounds")
+        locking(root / "lock")
+        if args.layer:
+            session(root / "hosts")
+        if args.benchmark:
+            benchmark(root / "bench", args.benchmark)
+    print("APACK01 byte, identity, boundary, integrity and lock checks passed")

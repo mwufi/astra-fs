@@ -1,0 +1,47 @@
+namespace apack
+
+priv fn open_root(path: str) -> std.os.DirFd from {}
+    needs {std.os.Libc} fails {std.os.Errno,std.sys.IoError} {
+    if path.is_empty() { fail invalid() }
+    // The caller selects the parent (including macOS /tmp and /var).
+    // Pin the root itself and never follow links to the layer or its files.
+    let end = path.len()
+    while end > 1 {
+        if path.byte(end-1) == '/' || (path.byte(end-1) == '.' && path.byte(end-2) == '/') {
+            end -= 1
+        } else { break }
+    }
+    std.os.DirFd.open_dir_nofollow(path[0..end].clone())?
+}
+
+priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError,std.os.Errno} {
+    let only = args.len() == 2 && args[0] == "fingerprint"
+    if !only && args.len() != 5 {
+        fail std.sys.io(.Invalid,"usage: astra-pack fingerprint ROOT | ROOT START END PARENTHEX SEQ")
+    }
+    let root = open_root(if only { args[1] } else { args[0] })?
+    defer std.os.DirFd.close_quiet(move root)
+    let dir = root.open_dir_at_nofollow("base")?
+    defer std.os.DirFd.close_quiet(move dir)
+    let before = std.sys.stat_meta(dir.borrow().fstat()?)
+    let base = inventory(dir)?
+    let out = std.bytes.Bytes.new()
+    if !only {
+        let raw = read_log(root)?
+        out = export_log(raw,base,number(args[1])?,number(args[2])?,args[3],number(args[4])?)?
+    }
+    let id = fingerprint(dir,base)?
+    if stat(root,"base")? != before { fail invalid() }
+    if only { std.sys.Stdio.write_out_no_sigpipe("${std.enc.hex_32(id)}\n")? }
+    else {
+        out.copy_from_slice(8,id,0,32)
+        std.sys.Stdio.write_out_no_sigpipe(out)?
+    }
+}
+
+pub fn main() -> u8 needs {std.sys.Host,std.os.Libc} {
+    try { run(std.os.args())?; 0 } catch {
+        std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("astra-pack: $kind $path"); 1 },
+        std.os.Errno {code} => { std.sys.Stdio.eprintln("astra-pack: OS error $code"); 1 }
+    }
+}

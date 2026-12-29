@@ -1,0 +1,196 @@
+namespace apack
+
+priv const MAX_BYTES: u64 = 134_217_728
+priv const MAX_EDITS: u64 = 65_536
+priv const MAX_WRITE: u64 = 4_194_304
+priv const HEADER: u64 = 64
+priv const RECORD: u64 = 48
+priv const FOOTER: u64 = 32
+
+priv fn invalid() -> std.sys.IoError { std.sys.io(.Invalid,"invalid base, log or range") }
+
+priv fn number(text: str) -> u64 fails {std.sys.IoError} {
+    let value = std.num.parse_u64(text) catch { _ => fail invalid() }
+    if text != "$value" { fail invalid() }
+    value
+}
+
+priv fn open_file(dir: std.os.DirFd, name: str) -> std.os.Fd from {}
+    needs {std.os.Libc} fails {std.os.Errno} {
+    let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+    dir.open_at_bytes(name,flags,0)?
+}
+
+priv fn stat(dir: std.os.DirFd, name: str) -> std.sys.Stat
+    needs {std.os.Libc} fails {std.os.Errno} {
+    std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+}
+
+// Canonical decimal file names, sorted numerically. Local identity is used
+// to validate the WAL, but never contributes to the portable fingerprint.
+priv struct Base {
+    ids: Vec<u32> = []
+    files: Map<u32, std.sys.Stat> = Map.new()
+}
+
+priv fn inventory(dir: std.os.DirFd) -> Base
+    needs {std.os.Libc} fails {std.os.Errno,std.sys.IoError} {
+    let base = Base {}
+    let buf = std.bytes.Bytes.new()
+    let cursor = std.os.DirCursor.new()
+    while cursor.next(dir,mut buf,32768)? is .Some(d) {
+        let name = std.text.from_utf8_slice(buf.view_range(d.name_off,d.name_off+d.name_len)) catch {
+            _ => fail invalid()
+        }
+        let n = number(name)?
+        if n == 0 || n > 1_000_000 { fail invalid() }
+        let id = n.to_u32()
+        let st = stat(dir,name)?
+        if !(st.kind is .File) || st.changed.ns < 0 || base.files.contains(id) { fail invalid() }
+        base.ids.push(id)
+        base.files.insert(id,st)
+    }
+    base.ids.sort()
+    base
+}
+
+priv fn fingerprint(dir: std.os.DirFd, base: Base) -> [u8; 32]
+    needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError} {
+    let hash = std.crypto.Sha256.new()
+    hash.update("ABASE01\n")
+    let buf = std.bytes.Bytes.with_capacity(1_048_576)
+    for id in base.ids {
+        let .Some(st) = base.files.lookup(id) else { fail invalid() }
+        let fd = open_file(dir,"$id")?
+        defer std.sys.Fs.close_quiet(move fd)
+        if std.sys.Fs.stat_fd(fd)? != st { fail invalid() }
+        let file = std.crypto.Sha256.new()
+        let pos: u64 = 0
+        while pos < st.len {
+            let n = std.num.min(st.len-pos,1_048_576)
+            buf.clear()
+            if std.sys.Fs.read_at(fd,pos,n,mut buf)? != n { fail invalid() }
+            file.update(buf.view_of())
+            pos += n
+        }
+        buf.clear()
+        if std.sys.Fs.read_at(fd,pos,1,mut buf)? != 0 || std.sys.Fs.stat_fd(fd)? != st { fail invalid() }
+        buf.push_u32_le(id)
+        buf.push_u64_le(st.len)
+        buf.push_bytes(file.finish())
+        hash.update(buf.view_of())
+    }
+    for id in base.ids {
+        let .Some(st) = base.files.lookup(id) else { fail invalid() }
+        if stat(dir,"$id")? != st { fail invalid() }
+    }
+    hash.finish()
+}
+
+// The writer holds its root lock for its entire session. Take only the
+// append lock and release it on close before hashing potentially large files.
+priv fn read_log(root: std.os.DirFd) -> Vec<u8>
+    needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError} {
+    let fd = open_file(root,"layer.wal")?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.Shared)?
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.nlink != 1 || st.len < 8 || st.len > MAX_BYTES { fail invalid() }
+    let raw = std.sys.Fs.read_exact_at(fd,0,st.len)?
+    if stat(root,"layer.wal")? != st { fail invalid() }
+    raw
+}
+
+priv fn pack_header(parent: str, seq: u64, capacity: u64) -> std.bytes.Bytes fails {std.sys.IoError} {
+    if parent.len() != 64 || !std.enc.is_lower_hex(parent) || seq == 0 { fail invalid() }
+    let out = std.bytes.Bytes.with_capacity(capacity)
+    out.push_str("APACK01\n")
+    out.push_bytes([0u8;32])
+    for i in 0..32 {
+        let .Some(hi) = std.enc.hex_nibble(parent.byte(i*2)) else { fail invalid() }
+        let .Some(lo) = std.enc.hex_nibble(parent.byte(i*2+1)) else { fail invalid() }
+        out.push_byte((hi << 4) | lo)
+    }
+    if (seq == 1) != std.bytes.eq(out.view_range(40,72),[0u8;32]) { fail invalid() }
+    out.push_u64_le(seq)
+    out.push_u64_le(0)
+    out
+}
+
+// Check even the batches outside the selection. Their seals link the
+// snapshot, and a boundary inside an otherwise valid record is never a cut.
+priv fn export_log(raw: [u8], base: Base, first: u64, end: u64, parent: str, seq: u64)
+    -> std.bytes.Bytes fails {std.sys.IoError} {
+    if first < 8 || first >= end || end > raw.len() || raw.len() > MAX_BYTES ||
+       !std.bytes.eq(raw[0..8],"ALOG/01\n") { fail invalid() }
+    let out = pack_header(parent,seq,end-first)?
+    let at: u64 = 8
+    let prior = [0u8;32]
+    let total: u64 = 0
+    let selected: u64 = 0
+    while at < raw.len() {
+        if raw.len()-at < HEADER+FOOTER || !std.bytes.eq(raw[at..at+8],"BATCH/1\n") ||
+           std.bytes.load_u64_le(raw,at+8) != at || !std.bytes.eq(raw[at+32..at+HEADER],prior) {
+            fail invalid()
+        }
+        let size = std.bytes.load_u64_le(raw,at+16)
+        let count = std.bytes.load_u64_le(raw,at+24)
+        if count == 0 || count > MAX_EDITS-total || size > raw.len()-at ||
+           size < HEADER+FOOTER+count*RECORD { fail invalid() }
+        let next = at+size
+        if (at < first && first < next) || (at < end && end < next) { fail invalid() }
+        let stop = next-FOOTER
+        prior = std.crypto.sha256(raw[at..stop])
+        if !std.bytes.eq(prior,raw[stop..next]) { fail invalid() }
+        let take = first <= at && next <= end
+        let pos = at+HEADER
+        for _ in 0..count {
+            if stop-pos < RECORD { fail invalid() }
+            let id = std.bytes.load_u32_le(raw,pos)
+            let n = std.bytes.load_u32_le(raw,pos+4).to_u64()
+            let offset = std.bytes.load_u64_le(raw,pos+8)
+            let .Some(st) = base.files.lookup(id) else { fail invalid() }
+            if n == 0 || n > MAX_WRITE || n > stop-pos-RECORD ||
+               offset > st.len || n > st.len-offset ||
+               st.len != std.bytes.load_u64_le(raw,pos+16) ||
+               st.dev != std.bytes.load_u64_le(raw,pos+24) ||
+               st.inode != std.bytes.load_u64_le(raw,pos+32) ||
+               st.changed.ns.to_u64() != std.bytes.load_u64_le(raw,pos+40) { fail invalid() }
+            if take {
+                if out.len()+16+n > MAX_BYTES { fail invalid() }
+                out.push_bytes(raw[pos..pos+16])
+                out.push_bytes(raw[pos+RECORD..pos+RECORD+n])
+            }
+            pos += RECORD+n
+        }
+        if pos != stop { fail invalid() }
+        if take { selected += count }
+        total += count
+        at = next
+    }
+    if selected == 0 { fail invalid() }
+    let bytes = std.bytes.Bytes.with_capacity(8)
+    bytes.push_u64_le(selected)
+    out.copy_from_slice(80,bytes,0,8)
+    out
+}
+
+test "APACK01 carries binary digests and a little endian sequence" {
+    let parent = std.enc.hex_32([170u8;32])
+    let header = pack_header(parent,513,88)?
+    assert header.len() == 88
+    assert std.bytes.eq(header.view_range(0,8),"APACK01\n")
+    assert std.bytes.eq(header.view_range(40,72),[170u8;32])
+    assert std.bytes.load_u64_le(header,72) == 513
+    assert (try pack_header(parent,1,88)).is_err()
+    assert (try pack_header(std.enc.hex_32([0u8;32]),2,88)).is_err()
+}
+
+test "canonical names and invalid WAL ranges" {
+    assert number("1000000")? == 1_000_000
+    assert (try number("01")).is_err()
+    assert (try number("18446744073709551616")).is_err()
+    let zero = std.enc.hex_32([0u8;32])
+    assert (try export_log("ALOG/01\n",Base {},8,8,zero,1)).is_err()
+    assert (try export_log("ALOG/01\nx",Base {},8,9,zero,1)).is_err()
+}

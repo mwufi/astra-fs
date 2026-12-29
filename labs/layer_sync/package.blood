@@ -1,0 +1,7 @@
+Package {
+    name: "apack"
+    version: "0.1.0"
+    entry: "apack.main"
+    toolchain: "0.0.25"
+    ffi: Ffi {}
+}
