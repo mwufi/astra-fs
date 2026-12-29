@@ -29,6 +29,12 @@ def retain(client, parent, name=b"doc", expected=(0,)):
     client.call(14, entry(parent, name) + dest, expected)
 
 
+def links(client, handle):
+    reply = client.call(1, opaque(handle))
+    reply.read(8)  # fattr3 type and mode
+    return reply.uint()
+
+
 class Retention(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
@@ -81,7 +87,10 @@ class Retention(unittest.TestCase):
         put(self.drive, "doc", b"original")
         retain(c, c.root)
         dest = entry(c.root, NAME)
+        handle = c.lookup(c.root, NAME)
+        self.assertEqual(links(c, handle), 0)
         c.call(14, dest + entry(c.root, b"saved"))
+        self.assertEqual(links(c, handle), 1)
         put(self.drive, "doc", b"another")
         retain(c, c.root, expected=(17,))
         c.call(8, dest + words(1, 0, 0, 0, 0, 0, 0))
@@ -154,6 +163,8 @@ os._exit(0)
         self.assertFalse(fs.synchronize(force=True))
         self.assertEqual(fs.api.tree("main")["entries"], [])
         self.assertEqual(fs.read(fs.lookup(1, NAME.decode()), 0, 5), b"later")
+        c = Client(self.drive)
+        self.assertEqual(links(c, c.lookup(c.root, NAME)), 1)
         self.drive.rename(NAME.decode(), "recovered")
         self.drive.restart(publish=True)
         self.assertEqual(self.drive.read(self.drive.lookup("recovered"), 64, 0), b"later")
@@ -173,6 +184,10 @@ os._exit(0)
         self.assertEqual(fs.getattr(fs.lookup(1, NAME.decode()))["kind"], "dir")
         self.assertEqual(fs.status()["retained"], 1)
         self.assertEqual(fs.status()["conflicts"], 1)
+        self.assertEqual(links(c, handle), 0)
+        conflict = next(name for name, _ in fs.readdir(1) if name != NAME.decode())
+        c.call(14, entry(c.root, conflict.encode()) + entry(c.root, b"recovered"))
+        self.assertEqual(links(c, handle), 1)
 
     def test_ancestor_rename_does_not_publish_retained_bytes(self):
         self.drive.mkdir("folder")

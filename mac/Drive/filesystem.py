@@ -411,7 +411,10 @@ class FileSystem:
         mode = node.mode & 0o777
         if not self._allowed(node.path):
             mode &= ~0o222
-        return {"kind": node.kind, "size": node.size, "mtime": node.mtime, "mode": mode}
+        attrs = {"kind": node.kind, "size": node.size, "mtime": node.mtime, "mode": mode}
+        if node.edit and node.edit.key in self.retained:
+            attrs["retained"] = True
+        return attrs
 
     @operation
     def lookup(self, parent, name):

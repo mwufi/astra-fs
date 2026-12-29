@@ -176,6 +176,7 @@ class _Protocol:
         self.exclusive = collections.OrderedDict()
         self.probes = collections.OrderedDict()
         self.retained = {}
+        self.unlinked = set()
         self.lock = threading.Lock()
 
     def handle(self, ino):
@@ -195,11 +196,14 @@ class _Protocol:
 
     def _attr(self, ino, attr):
         directory = attr["kind"] == "dir"
+        # Only a live kernel hold has no application link. A recovered name
+        # on a new mount and an explicitly renamed conflict copy have one.
+        unlinked = ino in self.unlinked and attr.get("retained", False)
         return (
             _u(
                 2 if directory else 5 if attr["kind"] == "link" else 1,
                 self._mode(attr),
-                2 if directory else 1,
+                2 if directory else int(not unlinked),
                 os.geteuid(),
                 os.getegid(),
             )
@@ -387,6 +391,7 @@ class _Protocol:
             if held is not None and proc == 12:
                 self.fs.remove(ino, name, retained_ino=held)
                 del self.retained[ino, name]
+                self.unlinked.discard(held)
             else:
                 self.fs.remove(ino, name, directory=proc == 13)
             return self._wcc(ino)
@@ -403,6 +408,7 @@ class _Protocol:
                 held = self.fs.rename(ino, name, dest, new, nfs_hold=True)
                 if held is not None:
                     self.retained[ino, new] = held
+                    self.unlinked.add(held)
             else:
                 self.fs.rename(ino, name, dest, new)
             self.probes.pop((dest, new), None)

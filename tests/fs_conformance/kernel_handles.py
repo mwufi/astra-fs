@@ -36,6 +36,8 @@ def edit(root, action, *, pause=False):
             (root / "draft").replace(doc)
         check(doc.stat().st_ino != old, "new document aliases retained inode")
         check(os.fstat(fd).st_ino == old, "open descriptor changed inode")
+        check(os.fstat(fd).st_nlink == 0, "retained descriptor still reports a link")
+        check(doc.stat().st_nlink == 1, "replacement has wrong link count")
         check(doc.read_bytes() == NEW, "replacement missing")
         check(os.pread(fd, 32, len(ORIGINAL) - 32) == ORIGINAL[-32:], "lost retained tail")
         check(os.pwrite(fd, b"past", 0) == 4, "short retained write")
