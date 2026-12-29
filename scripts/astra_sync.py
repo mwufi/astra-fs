@@ -638,6 +638,15 @@ class Folder:
                 require(identity(st) == job["identity"], "sync staging folder changed")
                 with directory(fd, [stage]) as tmp:
                     old, new, target = info(tmp, "old"), info(tmp, "new"), info(fd, name)
+                    if new is not None:
+                        # Exclusive publication consumes "new". A file found
+                        # under that name later may belong to someone else.
+                        incoming = job.get("incoming")
+                        require(
+                            stat.S_ISREG(new.st_mode) and job.get("receiving", True)
+                            and (not incoming or identity(new) == incoming["stamp"][:2]),
+                            "unexpected staged file, manual recovery required",
+                        )
                     guarded = self.guard_open_files or job.get("guard_open_files")
                     probe = info(tmp, "probe") if job.get("guard_open_files") else None
                     if probe is not None:
@@ -662,8 +671,6 @@ class Folder:
                         and identity(target) == job["incoming"]["stamp"][:2]
                     )
                     restored = same(old, target)
-                    if new is not None:
-                        require(stat.S_ISREG(new.st_mode), "invalid staged file")
                     if old is not None:
                         # The user can edit the visible conflict file while we are
                         # stopped. In that case only release our second link.
@@ -720,6 +727,7 @@ class Folder:
                         else:
                             os.unlink("old", dir_fd=tmp)
                     if new is not None:
+                        require(same(new, info(tmp, "new")), "staged file changed during recovery")
                         os.unlink("new", dir_fd=tmp)
                     os.fsync(tmp)
                 os.rmdir(stage, dir_fd=fd)
@@ -742,15 +750,26 @@ class Folder:
                     raise astra.Conflict("file moved before replacement") from None
 
             os.mkdir(stage, 0o700, dir_fd=fd)
-            os.fsync(fd)
+            created = info(fd, stage)
+            require(created and stat.S_ISDIR(created.st_mode), "sync staging folder changed")
             job = {
-                "path": path, "stage": stage, "identity": identity(info(fd, stage)),
+                "path": path, "stage": stage, "identity": identity(created), "receiving": bool(remote),
                 "previous": local and local["stamp"], "copy": copy and copy.rpartition("/")[2],
             }
             if self.guard_open_files and local:
                 job["guard_open_files"] = True
-            with self.ledger.db:
-                self.ledger.put("local", job)
+            try:
+                os.fsync(fd)
+                with self.ledger.db:
+                    self.ledger.put("local", job)
+            except BaseException:
+                # Nothing has moved. Remove only our own empty directory and
+                # preserve the original fsync or journal error for the caller.
+                with contextlib.suppress(OSError):
+                    if same(created, info(fd, stage)):
+                        os.rmdir(stage, dir_fd=fd)
+                        os.fsync(fd)
+                raise
             try:
                 with directory(fd, [stage]) as tmp:
                     row = None
