@@ -1,0 +1,253 @@
+"""Offline v1 folder fidelity checks. Set DRIFT_BIN for the desktop Blood path."""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import warnings
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from reference.driftfs.repo import Repo
+from scripts import astra_folder as folder
+
+MAC = sys.platform == "darwin"
+TREE = "Projects/node_modules"
+
+
+class FolderFidelity(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.source = self.root / "source"
+        self.destination = self.root / "restored"
+        self.private = self.root / "Privaté"
+        seed = self.root / "seed"
+        for directory in (seed, self.source, self.private):
+            directory.mkdir()
+        (seed / "keep").write_bytes(b"unchanged")
+        self.repo = Repo(self.root / "store", self.root / "cache", workers=1)
+        self.base = self.repo.push("main", seed).id
+        binary = os.getenv("DRIFT_BIN")
+        self.native = Path(binary).resolve(strict=True) if binary else None
+
+    def call(self, action, *, progress=None, **fields):
+        request = dict(action=action, path=TREE)
+        if action in ("plan", "import"):
+            request["branch"] = "main"
+        request["destination" if action == "restore" else "source"] = str(
+            self.destination if action == "restore" else self.source
+        )
+        request.update(fields)
+        return folder.run(
+            self.repo, request, progress, private_roots=[self.private], native=self.native
+        )
+
+    def publish(self):
+        plan = self.call("plan")
+        result = self.call("import", base=plan["base"], manifest=plan["manifest"])
+        self.assertEqual(result["manifest"], plan["manifest"])
+        self.assertEqual(self.repo.snapshot().read("keep"), b"unchanged")
+        return result
+
+    def roundtrip(self):
+        saved = self.publish()
+        pin = saved["commit"]
+        for action, fields in (
+            ("verify", {}),
+            ("restore", {}),
+            ("verify", {"source": str(self.destination)}),
+        ):
+            receipt = self.call(action, revision=pin, **fields)
+            self.assertEqual(receipt, dict(saved, action=action))
+        return saved
+
+    def test_contained_links_and_independent_hard_link_copies(self):
+        tool = self.source / "pkg/cli.js"
+        tool.parent.mkdir()
+        tool.parent.chmod(0o750)
+        tool.write_bytes(b"tool")
+        tool.chmod(0o751)
+        os.link(tool, self.source / ".hidden")
+        (self.source / ".bin").mkdir()
+        targets = {".bin/run": "../pkg/cli.js", "missing": "./absent", "cycle": "./cycle"}
+        for name, target in targets.items():
+            (self.source / name).symlink_to(target)
+        for entry in (tool, tool.parent):
+            os.utime(entry, ns=(1_700_000_000_123_456_789,) * 2)
+
+        saved = self.roundtrip()
+        self.assertEqual((saved["files"], saved["links"], saved["bytes"]), (2, 3, 8))
+        for name, target in targets.items():
+            self.assertEqual(os.readlink(self.destination / name), target)
+        for entry in (tool, tool.parent):
+            restored = self.destination / entry.relative_to(self.source)
+            self.assertEqual(restored.stat().st_mode, entry.stat().st_mode)
+            self.assertEqual(restored.stat().st_mtime_ns, entry.stat().st_mtime_ns)
+        copy = self.destination / ".hidden"
+        self.assertFalse(copy.samefile(self.destination / "pkg/cli.js"))
+        copy.write_bytes(b"edited")
+        self.assertEqual((self.destination / ".bin/run").read_bytes(), b"tool")
+        self.assertTrue(tool.samefile(self.source / ".hidden"))
+        self.assertEqual(tool.read_bytes(), b"tool")
+
+    def test_private_hard_link_boundary(self):
+        # -W error turns a confirmed private-file disclosure into a failing check.
+        marker = self.private / "synthetic"
+        marker.write_bytes(b"marker")
+        os.link(marker, self.source / "alias")
+        packs = self.root / "store/packs"
+        before = set(packs.rglob("*"))
+        try:
+            saved = self.publish()
+        except folder.FolderError as exc:
+            self.assertRegex(str(exc), r"(?i)hard.?link|private")
+            self.assertEqual(self.repo.head("main")[0], self.base)
+            self.assertEqual(set(packs.rglob("*")), before)
+            return
+        self.assertEqual(self.repo.snapshot(saved["commit"]).read(TREE + "/alias"), b"marker")
+        self.call("verify", revision=saved["commit"])
+        self.call("restore", revision=saved["commit"])
+        self.assertEqual((self.destination / "alias").read_bytes(), b"marker")
+        self.assertTrue(marker.samefile(self.source / "alias"))
+        warnings.warn("A hard link to a file in a private root was published", RuntimeWarning)
+
+    def test_reject_unsupported_entries_before_upload_even_after_review(self):
+        (self.source / ".bin").mkdir()
+        tool = self.source / "tool"
+        tool.write_bytes(b"tool")
+        plan = self.call("plan")
+        item = self.source / ".bin/run"
+        before = set((self.root / "store").rglob("*"))
+
+        def reject(reason):
+            approved = dict(base=self.base, manifest=plan["manifest"])
+            for action, fields in (("plan", {}), ("import", approved)):
+                with self.subTest(action=action, reason=reason):
+                    with self.assertRaisesRegex(folder.FolderError, reason) as error:
+                        self.call(action, **fields)
+                    self.assertNotIn(str(self.root), str(error.exception))
+                    self.assertEqual(self.repo.head("main")[0], self.base)
+                    self.assertEqual(set((self.root / "store").rglob("*")), before)
+            item.unlink()
+
+        for target in (str(tool), "../../outside", "../pkg/../tool"):
+            item.symlink_to(target)
+            reject("escape")
+        os.mkfifo(item)
+        reject("unsupported")
+        # A relative name keeps the Unix socket address short even under a deep TMPDIR.
+        bind = "import socket\nwith socket.socket(socket.AF_UNIX) as sock: sock.bind('run')"
+        subprocess.run([sys.executable, "-IB", "-c", bind], cwd=item.parent, check=True)
+        reject("unsupported")
+        item.touch()
+        item.chmod(0o4755)
+        reject("permission bits")
+
+    def test_protected_roots_and_symlink_ancestors(self):
+        pin = self.publish()["commit"]
+        for directory in (self.private, self.root / "store", self.repo.cache.root):
+            with self.assertRaisesRegex(folder.FolderError, "private"):
+                self.call("plan", source=str(directory))
+            target = directory / "new"
+            with self.assertRaisesRegex(folder.FolderError, "private"):
+                self.call("restore", revision=pin, destination=str(target))
+            self.assertFalse(target.exists())
+        alias = self.root / "shortcut"
+        alias.symlink_to(self.source)
+        with self.assertRaises(folder.FolderError):
+            self.call("restore", revision=pin, destination=str(alias / "new"))
+        self.assertFalse((self.source / "new").exists())
+
+    def test_restore_racing_dangling_link_keeps_the_name(self):
+        (self.source / "data").write_bytes(b"original")
+        pin = self.publish()["commit"]
+
+        def occupy(event):
+            if not self.destination.is_symlink():
+                self.destination.symlink_to("absent")
+
+        with self.assertRaisesRegex(folder.FolderError, "new destination"):
+            self.call("restore", revision=pin, progress=occupy)
+        self.assertEqual(os.readlink(self.destination), "absent")
+        self.assertFalse((self.root / "absent").exists())
+        self.assertFalse(list(self.root.glob(".astra-folder-*")))
+
+    def test_staged_file_with_second_name_never_receives_data(self):
+        (self.source / "data").write_bytes(b"original")
+        pin = self.publish()["commit"]
+        second = self.private / "second"
+
+        def alias(event):
+            if not second.exists():
+                staged, = self.root.glob(".astra-folder-*/payload/data")
+                os.link(staged, second)
+
+        with self.assertRaisesRegex(folder.FolderError, "changed"):
+            self.call("restore", revision=pin, progress=alias)
+        self.assertEqual(second.read_bytes(), b"")
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(list(self.root.glob(".astra-folder-*")))
+
+    @unittest.skipUnless(MAC, "macOS system temp aliases")
+    def test_mac_temp_alias_keeps_private_roots_protected(self):
+        for prefix in ("tmp", "var"):
+            physical = Path(f"/private/{prefix}/sample")
+            self.assertEqual(folder._absolute(f"/{prefix}/sample"), physical)
+        if not str(self.root).startswith(("/private/tmp/", "/private/var/")):
+            self.skipTest("use a macOS system temp directory")
+        short = Path(str(self.root).removeprefix("/private"))
+        self.assertTrue(short.samefile(self.root))
+        self.source = short / self.source.name
+        self.destination = short / self.destination.name
+        (self.source / "ok").write_bytes(b"ok")
+        pin = self.roundtrip()["commit"]
+        with self.assertRaisesRegex(folder.FolderError, "private"):
+            self.call("plan", source=str(short / "PRIVATE\u0301"))
+        with self.assertRaisesRegex(folder.FolderError, "private"):
+            self.call("restore", destination=str(short / self.private.name / "new"), revision=pin)
+
+    @unittest.skipUnless(MAC, "macOS resource forks and BSD flags")
+    def test_mac_fork_only_file_can_verify_as_zero_bytes(self):
+        item = self.source / "fork"
+        item.touch()
+        plain = self.call("plan")
+        os.chflags(item, stat.UF_HIDDEN)
+        keys = ("com.apple.ResourceFork", "org.astra.fixture")
+        for key in keys:
+            subprocess.run(["/usr/bin/xattr", "-w", key, "synthetic", item], check=True)
+        saved = self.roundtrip()
+        self.assertEqual(saved["manifest"], plain["manifest"])
+        self.assertEqual((saved["files"], saved["bytes"]), (1, 0))
+        restored = self.destination / "fork"
+        self.assertEqual(restored.read_bytes(), b"")
+        self.assertTrue(item.stat().st_flags & stat.UF_HIDDEN)
+        self.assertFalse(restored.stat().st_flags & stat.UF_HIDDEN)
+        attributes = subprocess.check_output(["/usr/bin/xattr", restored]).splitlines()
+        for key in keys:
+            value = subprocess.check_output(["/usr/bin/xattr", "-p", key, item])
+            self.assertEqual(value.strip(), b"synthetic")
+            self.assertNotIn(key.encode(), attributes)
+
+    @unittest.skipUnless(MAC, "macOS access control lists")
+    def test_mac_deny_execute_acl_is_outside_the_receipt(self):
+        item = self.source / "sample"
+        item.write_bytes(b"synthetic")
+        item.chmod(0o755)
+        subprocess.run(["/bin/chmod", "+a", "everyone deny execute", item], check=True)
+        self.assertFalse(os.access(item, os.X_OK))
+        self.roundtrip()
+        restored = self.destination / "sample"
+        self.assertEqual(item.stat().st_mode, restored.stat().st_mode)
+        self.assertTrue(os.access(restored, os.X_OK))
+        self.assertFalse(os.access(item, os.X_OK))
+
+
+if __name__ == "__main__":
+    unittest.main()
