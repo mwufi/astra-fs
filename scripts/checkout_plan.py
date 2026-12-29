@@ -32,6 +32,16 @@ def require(ok, message):
         raise Invalid(message)
 
 
+def require_version(output, *, worktree=False):
+    versions = ("0.7.1", "0.7.2", "0.7.3")
+    if not worktree:
+        versions = ("0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.7.0") + versions
+    require(
+        output.strip() in {f"Astra FS {version} (drift, storage v1)".encode() for version in versions},
+        "expected drift " + ", ".join(versions[:-1]) + " or " + versions[-1],
+    )
+
+
 class Once(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         require(getattr(namespace, self.dest) is None, f"repeated {option_string}")
@@ -226,18 +236,7 @@ def main():
         )
         require(result.returncode == 0, f"drift {cmd} failed, check the store, pin and paths")
         if cmd == "--version":
-            require(
-                result.stdout.strip() in {
-                    b"Astra FS 0.4.0 (drift, storage v1)",
-                    b"Astra FS 0.5.0 (drift, storage v1)",
-                    b"Astra FS 0.5.1 (drift, storage v1)",
-                    b"Astra FS 0.6.0 (drift, storage v1)",
-                    b"Astra FS 0.7.0 (drift, storage v1)",
-                    b"Astra FS 0.7.1 (drift, storage v1)",
-                    b"Astra FS 0.7.2 (drift, storage v1)",
-                },
-                "expected drift 0.4.0, 0.5.0, 0.5.1, 0.6.0, 0.7.0, 0.7.1 or 0.7.2",
-            )
+            require_version(result.stdout)
             return
         return result.stdout, json.loads(result.stderr.splitlines()[-1])
 

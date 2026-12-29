@@ -13,6 +13,7 @@ python3 scripts/agents_demo.py "$DRIFT_BIN"
 python3 tests/test_lab.py
 python3 -IB tests/test_lsvd_lab.py
 python3 -IB tests/test_lsvd_alternating.py
+python3 -IB tests/test_release_version.py
 python3 tests/package_linux.py
 python3 tests/compat.py
 python3 tests/test_agents.py

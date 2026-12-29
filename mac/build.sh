@@ -78,6 +78,8 @@ fi
 info=mac/Packaging/Info.plist
 plutil -lint "$info"
 version="$(plutil -extract CFBundleShortVersionString raw "$info")"
+build="$(plutil -extract CFBundleVersion raw "$info")"
+[[ "$build" =~ ^[1-9][0-9]*$ ]] || fail 'Expected a positive app build number'
 minimum="$(plutil -extract LSMinimumSystemVersion raw "$info")"
 binary="$(plutil -extract CFBundleExecutable raw "$info")"
 bundle="$(plutil -extract CFBundleIdentifier raw "$info")"
@@ -142,6 +144,9 @@ if [[ "$blood" == yes ]]; then
     bash scripts/check-blood-mac.sh "${args[@]}"
     codesign --force --sign - --options runtime --timestamp=none --identifier "$bundle.blood" "$native"
     codesign --verify --strict "$native"
+    reported="$(/usr/bin/env -i "$native" --version)"
+    [[ "$reported" == "Astra FS $version (drift, storage v1)" ]] ||
+        fail 'Bundled drift version does not match the app'
     printf 'drift\n' > "$resources/Workspace/blood-engine"
 fi
 
