@@ -262,7 +262,8 @@ priv fn run() needs {std.sys.Host,std.os.Libc} fails {format.Invalid,store.Probl
     let budget:Option<u64> = .None
     // A warm client must not publish from metadata missing at the origin.
     // Keep the source/cache exclusion even when writes bypass the cache.
-    if (a.cmd == "push" || a.cmd == "import") && !a.cache.is_empty() &&
+    if a.cmd == "import" && !a.cache.is_empty() { check_import_cache(a.items[0],a.cache)? }
+    if a.cmd == "push" && !a.cache.is_empty() &&
        overlaps(std.sys.Fs.resolve(a.items[0])?,std.sys.Fs.resolve(a.cache)?) {
         fail bad("keep source and cache separate")
     }

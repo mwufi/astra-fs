@@ -103,6 +103,11 @@ priv fn import_walk(move dir: std.os.DirFd, path: str) -> std.os.DirFd from {}
     move dir
 }
 
+priv fn import_source(source: str) -> std.os.DirFd from {} needs {std.os.Libc} fails {std.os.Errno} {
+    let start = std.os.DirFd.open_dir_nofollow(if source.starts_with("/") { "/" } else { "." })?
+    import_walk(move start,source)?
+}
+
 priv fn import_identity(dir: std.os.DirFd) -> std.sys.FileId
     needs {std.os.Libc} fails {std.os.Errno, format.Invalid} {
     let .Some(id) = std.sys.stat_meta(dir.borrow().fstat()?).file_id() else {
@@ -126,6 +131,30 @@ priv fn import_contains(parent: std.os.DirFd, child: std.os.DirFd) -> bool
         let next = import_identity(dir)?
         if next == id { return false }
         id = next
+    }
+}
+
+// Writes bypass the cache, but an existing cache inside the source would
+// become part of the snapshot. For a new cache, check its nearest real parent.
+priv fn check_import_cache(source: str, cache: str)
+    needs {std.sys.Fs, std.os.Libc} fails {std.sys.IoError, format.Invalid} {
+    let target = std.sys.Fs.resolve(cache)?
+    if overlaps(std.sys.Fs.resolve(source)?,target) { fail bad("keep source and cache separate") }
+    let existing = target.clone()
+    while !std.sys.Fs.exists(existing)? {
+        existing = std.path.parent(existing) catch { _ => fail bad("missing cache ancestor") }
+    }
+    try {
+        let dir = import_source(source)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let storage = std.os.DirFd.open_dir_nofollow(existing)?
+        defer std.os.DirFd.close_quiet(move storage)
+        if import_contains(dir,storage)? || (existing == target && import_contains(storage,dir)?) {
+            fail bad("keep source and cache separate")
+        }
+    } catch {
+        std.os.Errno {code} => fail std.sys.io_of(code,cache),
+        _ => ?
     }
 }
 
@@ -199,8 +228,7 @@ priv fn import_file(parent: std.os.DirFd, path: str) -> std.os.Fd from {}
 priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut window: ImportWindow)
     needs {std.sys.Fs, std.sys.Process, std.os.Libc}
     fails {std.sys.IoError, std.os.Errno, format.Invalid, store.Problem} {
-    let start = std.os.DirFd.open_dir_nofollow(if source.starts_with("/") { "/" } else { "." })?
-    let dir = import_walk(move start,source)?
+    let dir = import_source(source)?
     defer std.os.DirFd.close_quiet(move dir)
     if !s.root.starts_with("s3://") {
         let storage = std.os.DirFd.open_dir_nofollow(s.root)?
@@ -209,9 +237,7 @@ priv fn Session.capture_folder(mut s: Session, source: str, path: str, mut windo
             fail bad("keep source and store separate")
         }
     }
-    if !s.cache.is_empty() && overlaps(std.sys.Fs.resolve(source)?, std.sys.Fs.resolve(s.cache)?) {
-        fail bad("keep source and cache separate")
-    }
+    if !s.cache.is_empty() { check_import_cache(source,s.cache)? }
 
     // Validate links while paths are still relative to the source. A deep
     // destination must never grant additional parent hops to a source link.
@@ -299,5 +325,28 @@ test "import pins the original directory and rejects aliases to the same source 
             _ => ?
         }
         assert blocked
+    }
+}
+
+test "import excludes existing and proposed cache paths even on case-folding volumes" {
+    provide {std.sys.Host, std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-import-cache")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let source = tmp.join("Package")?
+        let alternate = tmp.join("PACKAGE")?
+        std.sys.Fs.create_dir_mode(source,448)?
+        std.sys.Fs.create_dir_mode(at_path(source,"cache"),448)?
+        let name = if std.sys.Fs.exists(alternate)? { alternate.clone() } else { source.clone() }
+        for cache in [at_path(name,"cache"),at_path(name,"new/missing")] {
+            let rejected = false
+            try {
+                check_import_cache(source,cache)?
+            } catch {
+                format.Invalid { .. } => { rejected = true },
+                _ => ?
+            }
+            assert rejected
+        }
+        check_import_cache(source,tmp.join("outside/new")?)?
     }
 }
