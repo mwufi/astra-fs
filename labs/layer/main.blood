@@ -21,6 +21,7 @@ priv fn serve(mut l: Layer, source: Base, fd: std.os.Fd, path: str, observer: bo
     needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {std.sys.IoError} {
     let req = std.bytes.Bytes.with_capacity(24)
     let data = std.bytes.Bytes.new()
+    let seen: Map<u32,std.sys.Stat> = Map.new()
     while receive(mut req, 24)? {
         let raw = req.view_of()
         let op = raw[0..4]
@@ -64,13 +65,18 @@ priv fn serve(mut l: Layer, source: Base, fd: std.os.Fd, path: str, observer: bo
         if id == 0 || id > 1_000_000 { reply(22)?; continue }
         // An edited file's identity is fixed. A gap still validates the source
         // descriptor before reading, even when a covered read needs no syscall.
-        let st = if !write && !stat && l.files.lookup(id) is .Some(known) { known } else {
+        let known = l.files.lookup(id)
+        let st = if !write && !stat && known is .Some(hit) { hit } else {
             metadata(source.dir,id) catch {
                 std.sys.IoError {kind:.NotFound,..} => { reply(2)?; continue },
                 _ => { reply(5)?; continue }
             }
         }
-        if stat && l.files.lookup(id) is .Some(old) && st != old { reply(5)?; continue }
+        if known is .Some(old) {
+            if st != old { reply(5)?; continue }
+        } else if seen.lookup(id) is .Some(old) {
+            if st != old { reply(5)?; continue }
+        } else if !write { seen.insert(id,st) }
         if write { reply(l.stage(id,st,start,data))?; continue }
         data.clear()
         data.push_bytes([0u8; 12])
@@ -81,6 +87,39 @@ priv fn serve(mut l: Layer, source: Base, fd: std.os.Fd, path: str, observer: bo
         data.put_u64_le(4,data.len()-12)
         std.sys.Stdio.write_out_no_sigpipe(data)?
     }
+}
+
+priv fn present(path: str) -> bool needs {std.sys.Fs} fails {std.sys.IoError} {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError {kind:.NotFound,..} => return false,
+        _ => ?
+    }
+    if !(st.kind is .File) || st.nlink != 1 { fail corrupt() }
+    true
+}
+
+// The marker survives complete loss of the WAL. Earlier checked logs are
+// adopted by their first writer only after replay succeeds.
+priv fn check_marker(path: str, source: Base, wal: std.sys.Stat, observer: bool)
+    needs {std.sys.Fs} fails {std.sys.IoError} {
+    let existing = present(path)?
+    if !existing && observer { return }
+    let expected = std.bytes.Bytes.with_capacity(40)
+    expected.push_str("INIT/01\n")
+    expected.push_u64_le(source.id.dev)
+    expected.push_u64_le(source.id.low)
+    expected.push_u64_le(wal.dev)
+    expected.push_u64_le(wal.inode)
+    let how: std.sys.OpenHow = if existing { .ReadNonBlockNoFollow } else { .ReadWriteCreateNew }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),how,384)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if existing {
+        let st = std.sys.Fs.stat_fd(fd)?
+        if !(st.kind is .File) || st.nlink != 1 || st.len != expected.len() { fail corrupt() }
+        let bytes = std.sys.Fs.read_exact_at(fd,0,st.len)?
+        if !std.bytes.eq(bytes,expected) { fail corrupt() }
+    } else { std.sys.Fs.write_all(fd,expected)? }
+    if !observer { std.sys.Fs.sync(fd,.Stable)? }
 }
 
 priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError} {
@@ -97,14 +136,9 @@ priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError
     let source = pin_base(handle,base)?
     let l = Layer {}
     let path = std.path.join(root, "layer.wal")
-    let fresh = try {
-        let info = std.sys.Fs.lstat(path)?
-        if !(info.kind is .File) || info.nlink != 1 { fail corrupt() }
-        false
-    } catch {
-        std.sys.IoError {kind:.NotFound,..} => true,
-        _ => ?
-    }
+    let marker = std.path.join(root,"layer.init")
+    let fresh = !present(path)?
+    if fresh && present(marker)? { fail corrupt() }
     if observer && fresh { serve(mut l,source,dir,path,true)?; return }
     let how: std.sys.OpenHow = if observer { .ReadNonBlockNoFollow }
                                else if fresh { .ReadWriteCreateNew } else { .ReadWriteNoFollow }
@@ -120,8 +154,9 @@ priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError
         l.replay(source)?
         l.stamp = .Some(st)
     }
+    if !observer { std.sys.Fs.sync(fd,.Stable)? }
+    check_marker(marker,source,st,observer)?
     if !observer {
-        std.sys.Fs.sync(fd,.Stable)?
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
     }
     std.sys.Fs.lock(fd,.Unlock)?

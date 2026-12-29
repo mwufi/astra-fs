@@ -27,14 +27,14 @@ def check(binary, root, fault, count):
     result = subprocess.run([*args, binary, root], input=frames, capture_output=True, timeout=15)
     lines = trace.read_text().splitlines()
     calls = [s for s in lines if s.startswith(("fsync(", "fdatasync(", "pwrite64("))]
-    expected = ["fsync", "fsync", "pwrite64", "pwrite64", "fsync"][:count]
+    expected = ["fsync", "fsync", "fsync", "pwrite64", "pwrite64", "fsync"][:count]
     if [s.split("(")[0] for s in calls] != expected or any(
         s.startswith("pread64(") and "/base/1>" in s for s in lines
     ):
         raise AssertionError(lines)
     for i, line in enumerate(calls):
-        target = root if i == 1 else root / "layer.wal"
-        if f"<{target}>" not in line or (i in (2, 3) and f", {40 if i == 2 else 8})" not in line):
+        target = {1: root / "layer.init", 2: root}.get(i, root / "layer.wal")
+        if f"<{target}>" not in line or (i in (3, 4) and f", {40 if i == 3 else 8})" not in line):
             raise AssertionError(line)
     if fault and ("INJECTED" not in calls[-1] or "EIO" not in calls[-1]):
         raise AssertionError(calls)
@@ -47,15 +47,15 @@ def check(binary, root, fault, count):
     # write leaves an inconsistent log, which must not expose either version.
     seen = subprocess.run([binary, root, "--read-only"], input=read + stop,
                           capture_output=True, timeout=10)
-    payload = bytes(len(data)) if count == 3 else data
-    expected = b"" if count == 4 else reply(0, len(data)) + payload + ok
-    if seen.returncode != int(count == 4) or seen.stdout != expected:
+    payload = bytes(len(data)) if count == 4 else data
+    expected = b"" if count == 5 else reply(0, len(data)) + payload + ok
+    if seen.returncode != int(count == 5) or seen.stdout != expected:
         raise AssertionError((fault, seen.returncode, seen.stderr))
-    print(f"{fault or 'clean'} passed with {count - 2} publication calls, no base pread, replay checked")
+    print(f"{fault or 'clean'} passed with {count - 3} publication calls, no base pread, replay checked")
 
 
 if __name__ == "__main__":
-    for fault, count in [("", 5), ("pwrite64:error=EIO:when=1", 3),
-                         ("pwrite64:error=EIO:when=2", 4), ("fsync:error=EIO:when=3", 5)]:
+    for fault, count in [("", 6), ("pwrite64:error=EIO:when=1", 4),
+                         ("pwrite64:error=EIO:when=2", 5), ("fsync:error=EIO:when=4", 6)]:
         with tempfile.TemporaryDirectory(prefix="layer-fault-") as name:
             check(Path(sys.argv[1]).resolve(strict=True), Path(name).resolve(), fault, count)

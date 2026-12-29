@@ -170,6 +170,7 @@ def check(binary, root):
         call(p, b"SYNC", error=errno.EIO)
         require(p.wait(timeout=5) == 1 and not p.stdout.read(), "stale log accepted")
         require(wal.read_bytes() == moved.read_bytes(), "wrote to the wrong log")
+    moved.replace(wal)
     damaged = bytearray(wal.read_bytes())
     damaged[len(damaged) // 2] ^= 1
     wal.write_bytes(damaged)
@@ -182,7 +183,84 @@ def check(binary, root):
     refuse(*writer)
 
 
+def identity(binary, root):
+    writer = (binary, root)
+    reader = (*writer, "--read-only")
+    base, wal, marker = root / "base", root / "layer.wal", root / "layer.init"
+    base.mkdir()
+    for fid in ("1", "2"):
+        (base / fid).write_bytes(b"abcdef")
+    other = root / "other"
+    other.mkdir()
+    (other / "1").write_bytes(b"UVWXYZ")
+    saved = root / "saved"
+
+    with daemon(*reader) as p:
+        require(call(p, b"READ", 1, 0, 6) == b"abcdef", "initial read")
+        base.rename(saved)
+        base.symlink_to(other)
+        call(p, b"READ", 1, 0, 6, error=errno.EIO)
+        refuse(*reader)
+        base.unlink()
+        saved.rename(base)
+        (base / "1").rename(saved)
+        (base / "1").symlink_to(other / "1")
+        call(p, b"READ", 1, 0, 6, error=errno.EIO)
+        with daemon(*reader) as cold:
+            call(cold, b"STAT", 1, error=errno.EIO)
+            call(cold, b"READ", 1, 0, 6, error=errno.EIO)
+            stop(cold)
+        (base / "1").unlink()
+        (base / "1").write_bytes(b"UVWXYZ")
+        call(p, b"READ", 1, 0, 6, error=errno.EIO)
+        saved.replace(base / "1")
+        stop(p)
+    require(not marker.exists() and not wal.exists(), "observer mutated fresh root")
+
+    with daemon(*writer) as p:
+        call(p, b"WRIT", 2, 1, data=b"X")
+        call(p, b"SYNC")
+        stable = wal.read_bytes()
+        call(p, b"WRIT", 1, 0, data=b"bad")
+        (base / "1").rename(saved)
+        (base / "1").write_bytes(b"UVWXYZ")
+        call(p, b"SYNC", error=errno.EIO)
+        require(p.wait(timeout=5) == 1 and wal.read_bytes() == stable, "poisoned peer")
+    with daemon(*reader) as p:
+        require(call(p, b"READ", 2, 0, 6) == b"aXcdef", "lost synced peer")
+        stop(p)
+
+    init = marker.read_bytes()
+    wal.rename(saved)
+    refuse(*writer)
+    refuse(*reader)
+    require(not wal.exists() and marker.read_bytes() == init, "silently reinitialized")
+    wal.write_bytes(stable)
+    refuse(*writer)
+    refuse(*reader)
+    saved.replace(wal)
+    marker.write_bytes(init[:-1])
+    refuse(*writer)
+    refuse(*reader)
+    marker.unlink()
+    saved.write_bytes(init)
+    marker.symlink_to(saved)
+    refuse(*reader)
+    refuse(*writer)
+    marker.unlink()
+    # An earlier ALOG/02 writer has no marker. Adopt only after checked replay.
+    with daemon(*reader) as p:
+        require(call(p, b"READ", 2, 0, 6) == b"aXcdef", "legacy read")
+        stop(p)
+    require(not marker.exists(), "observer rewrote existing root")
+    with daemon(*writer) as p:
+        stop(p)
+    require(marker.read_bytes() == init and wal.read_bytes() == stable, "migration changed log")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="layer-") as temp:
         check(Path(sys.argv[1]).resolve(strict=True), Path(temp))
-    print("Layer protocol, readback, SYNC, SIGKILL, STOP and corruption checks passed")
+    with tempfile.TemporaryDirectory(prefix="layer-id-") as temp:
+        identity(Path(sys.argv[1]).resolve(strict=True), Path(temp))
+    print("Layer protocol, SYNC, SIGKILL, STOP, identity and corruption checks passed")

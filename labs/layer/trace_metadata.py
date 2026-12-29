@@ -58,7 +58,7 @@ def trace(binary, root, commands, *flags):
         if f'<{root / "base"}>, "1",' in line:
             counts[phase][f"base/1:{kind}"] += 1
             continue
-        for path in ("base/1", "base", "layer.wal"):
+        for path in ("base/1", "base", "layer.wal", "layer.init"):
             if f'{root / path}"' in line or f"{root / path}>" in line:
                 counts[phase][f"{path}:{kind}"] += 1
                 break
