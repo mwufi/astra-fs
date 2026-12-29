@@ -202,12 +202,60 @@ pub fn Session.transfer(mut s:Session, rows:[format.Entry], root:str, only:[str]
     total
 }
 
+priv fn restore_group(rows:[format.Entry], root:std.os.BorrowedDirFd,
+    ids:Map<str,std.sys.FileId>, g:Group, data:[u8])
+    needs {std.sys.Fs,std.os.Libc} fails {std.sys.IoError,format.Invalid,std.os.Errno} {
+    for part in g.parts {
+        let loc = rows[part.row].chunks[part.chunk]
+        if loc.total != data.len() { fail bad("pack length mismatch") }
+        let bytes = data[loc.offset..loc.offset+loc.size]
+        check_data(loc,bytes,false)?
+        write_piece(root,ids,rows[part.row].path,part.pos,bytes)?
+    }
+}
+
+// Request only the next two full packs. The helper can overlap the GETs,
+// while Blood receives, verifies and writes one pack at a time in order.
+priv fn Session.restore_pipeline(mut s:Session, rows:[format.Entry], root:std.os.BorrowedDirFd,
+    ids:Map<str,std.sys.FileId>, groups:[Group]) -> u64
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Unix,std.os.Libc}
+    fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
+    let a = store.checkout_pipe(s.client)?
+    defer store.close_pipe(move a)
+    let b = store.checkout_pipe(s.client)?
+    defer store.close_pipe(move b)
+    store.request_pack(mut a,groups[0].pack)?
+    store.request_pack(mut b,groups[1].pack)?
+    let total:u64 = 0
+    for i in 0..groups.len() {
+        let g = groups[i]
+        let first = g.parts[0]
+        let expected = rows[first.row].chunks[first.chunk].total
+        let data = store.receive_pack(mut a,expected)?
+        s.gets += 1
+        s.read_bytes += data.len()
+        if digest(data) != g.pack {
+            let key = obj_key("packs",g.pack)?
+            fail bad("corrupt object or unexpected length: $key")
+        }
+        restore_group(rows,root,ids,g,data)?
+        total += data.len()
+        if i+2 < groups.len() { store.request_pack(mut a,groups[i+2].pack)? }
+        std.mem.swap(mut a,mut b)
+    }
+    total
+}
+
 // Restore in pack order with at most one whole pack resident at a time.
 priv fn Session.transfer_to(mut s:Session, rows:[format.Entry], root:std.os.BorrowedDirFd,
-    ids:Map<str,std.sys.FileId>, only:[str]) -> u64 needs {std.sys.Fs,std.sys.Process,std.os.Libc}
+    ids:Map<str,std.sys.FileId>, only:[str]) -> u64
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Unix,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
     let sparse = !only.is_empty()
     let groups = group_ranges(rows, only)?
+    if !sparse && s.cache.is_empty() && groups.len() >= 2 && store.checkout_prefetch(s.client) {
+        return s.restore_pipeline(rows,root,ids,groups)?
+    }
     let total: u64 = 0
     for g in groups {
         let data = if sparse && s.lookup_bytes(g.pack,0) is .Some(hit) {
@@ -220,13 +268,7 @@ priv fn Session.transfer_to(mut s:Session, rows:[format.Entry], root:std.os.Borr
             s.blob("packs", g.pack)?
         }
         total += data.len()
-        for part in g.parts {
-            let loc = rows[part.row].chunks[part.chunk]
-            if loc.total != data.len() { fail bad("pack length mismatch") }
-            let bytes = data[loc.offset..loc.offset+loc.size]
-            check_data(loc,bytes,false)?
-            write_piece(root,ids,rows[part.row].path,part.pos,bytes)?
-        }
+        restore_group(rows,root,ids,g,data)?
     }
     total
 }
@@ -319,7 +361,7 @@ priv fn checkout_covers(dest:std.os.DirFd, path:str) -> bool
 }
 
 priv fn Session.checkout_at(mut s:Session, rows:[format.Entry], root:str, only:[str])
-    needs {std.sys.Fs,std.sys.Process,std.os.Libc}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Unix,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem,std.os.Errno} {
     let name = std.path.file_name(root) ?? ""
     if name.is_empty() { fail bad("expected a fresh checkout directory name") }
@@ -377,7 +419,7 @@ priv fn Session.checkout_at(mut s:Session, rows:[format.Entry], root:str, only:[
 }
 
 pub fn Session.checkout(mut s:Session, rows:[format.Entry], root:str, only:[str])
-    needs {std.sys.Fs,std.sys.Process,std.os.Libc}
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Unix,std.os.Libc}
     fails {std.sys.IoError,format.Invalid,store.Problem} {
     validate_tree(rows)?
     for item in only { let _ = file_index(rows,item)? }
