@@ -134,6 +134,26 @@ class Metadata(unittest.TestCase):
         return mfusepy, bridge
 
     @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
+    def test_fixed_image_mount_needs_no_directory_index(self):
+        from types import SimpleNamespace
+
+        attrs = self.ops.getattr("/work")
+        calls = []
+
+        def stat_root(name, fh):
+            calls.append((name, fh))
+            return attrs
+
+        image = SimpleNamespace(fs=SimpleNamespace(writable=True), getattr=stat_root)
+        with patch.object(self, "ops", image):
+            mfusepy, bridge = self.fuse_bridge()
+        for _ in range(2):
+            returned = mfusepy.c_stat()
+            bridge.getattr_fuse_3(b"/", ctypes.pointer(returned), None)
+            self.assertEqual(returned.st_ino, attrs["st_ino"])
+        self.assertEqual(calls, [("/", None), ("/", None)])
+
+    @unittest.skipUnless(os.getenv("DRIFT_TEST_FUSE") == "1", "requires Linux mfusepy")
     def test_directory_stat_rechecks_live_node_and_permissions(self):
         mfusepy, bridge = self.fuse_bridge()
         ops = self.ops

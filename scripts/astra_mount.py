@@ -399,6 +399,9 @@ def serve(ops, point):
         raise RuntimeError("expected FUSE 3")
 
     directories = {}
+    # Only live workspaces have an inode index and request observer. A
+    # fixed-image adapter also uses this bridge for kernel comparisons.
+    request = getattr(ops, "requests", None)
 
     class Linux(mfusepy.FUSE):
         # mfusepy 3.2 otherwise drops renameat2 flags and some file handles.
@@ -407,8 +410,7 @@ def serve(ops, point):
         def getattr_fuse_3(self, path, buf, fip):
             fh = fip.contents.fh if fip else None
             name = path.decode(self.encoding, self.errors) if path is not None else None
-            request = ops.requests
-            if (not fip and name and name.startswith("/") and not request.aliases
+            if (request is not None and not fip and name and name.startswith("/") and not request.aliases
                     and request.opcode not in (request.RENAME, request.RENAME2)):
                 # Linux checks every ancestor with zero attribute timeouts.
                 # Reuse only the packed struct, after resolving the exact path
