@@ -363,12 +363,15 @@ class Snapshot:
                 chunks.append(entry["chunks"][0])
             elif not report_layout:
                 raise ValueError("expected single-chunk files")
+        # The pinned index alone determines eligibility. Decline a valid
+        # selection without waiting for unrelated I/O on the reader pipe.
+        if self._closed:
+            raise OSError(errno.EBADF, "snapshot is closed")
+        if report_layout and (len(chunks) != len(paths) or _too_many_small_ranges(chunks)):
+            raise UnsupportedSmallLayout
         with self._lock:
             if self._closed:
                 raise OSError(errno.EBADF, "snapshot is closed")
-            # Validate every path and the aggregate size before declining.
-            if report_layout and (len(chunks) != len(paths) or _too_many_small_ranges(chunks)):
-                raise UnsupportedSmallLayout
             return self._stream().read_small(paths, length)
 
     def _fetch(self, path, offset, length):

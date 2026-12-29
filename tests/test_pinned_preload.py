@@ -1,6 +1,7 @@
 """Pinned reads without FUSE. Set DRIFT_BIN to include the native loopback gateway."""
 
 from contextlib import closing
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -219,10 +220,18 @@ class Preload(unittest.TestCase):
             ]:
                 with self.subTest(path=path), reader(pin) as fs:
                     pages, before = fs.pages, fs.api.json("meter")
-                    with lab.server.origin.view(pin) as view, patch.object(
-                        view.reader, "read_small", side_effect=AssertionError("unexpected native read")
+                    with (
+                        lab.server.origin.view(pin) as view,
+                        patch.object(view.reader, "read_small") as native,
+                        patch.object(view, "_lock") as pipe,
                     ):
                         fs.api.preload(fs)
+                        # A cold read can hold this lock for the entire client deadline.
+                        pipe.__enter__.assert_not_called()
+                        native.assert_not_called()
+                        with patch.object(view, "_closed", True), self.assertRaises(OSError) as closed:
+                            view.read_small(sorted(fs.entries), report_layout=True)
+                        self.assertEqual(closed.exception.errno, errno.EBADF)
                     self.assertIs(fs.pages, pages)
                     self.assertEqual(fs.status()["received"], 0)
                     self.assertEqual(fs.api.json("meter"), before)
