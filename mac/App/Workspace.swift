@@ -532,12 +532,20 @@ final class Workspace: ObservableObject {
     }
 
     private func refreshFromSync(ref: String, commit: String, viaDrive: Bool) {
-        guard !isPast, ref == branch, let api, commit != tree?.commit else { return }
+        let source: (any DriveConnection)? = viaDrive ? volume : copier
+        guard let source, !isPast, ref == branch, let api, commit != tree?.commit else { return }
         treeRefresh?.cancel()
-        treeRefresh = Task { [weak self] in
+        treeRefresh = Task { [weak self, weak source] in
             guard let self else { return }
-            while !Task.isCancelled, self.branch == ref, !self.isPast,
-                  (viaDrive ? self.drive?.commit : self.offline?.status.commit) == commit {
+            // Another session can have the same branch and commit. Check the
+            // originating helper both before the request and after it returns.
+            @MainActor func current() -> Bool {
+                guard let source, !Task.isCancelled, self.connected, !self.isPast, self.branch == ref else { return false }
+                if viaDrive { return self.volume === source && self.drive?.commit == commit }
+                return self.copier === source && self.offline?.status.commit == commit &&
+                    self.offline?.status.phase != .stopping
+            }
+            while current(), self.tree?.commit != commit {
                 if self.locked {
                     try? await Task.sleep(for: .milliseconds(300))
                     continue
@@ -546,8 +554,7 @@ final class Workspace: ObservableObject {
                     // A normal upload may already have advanced the branch.
                     // Read its current tip instead of restoring an older event.
                     let snapshot = try await api.tree(ref)
-                    guard !Task.isCancelled, self.connected, !self.isPast, self.branch == ref,
-                          (viaDrive ? self.drive?.commit : self.offline?.status.commit) == commit else { return }
+                    guard current(), self.tree?.commit != commit else { return }
                     if self.locked { continue }
                     self.tree = snapshot
                     if !self.folder.isEmpty && !self.entries.contains(where: { $0.isFolder && $0.path == self.folder }) {
@@ -623,8 +630,9 @@ final class Workspace: ObservableObject {
                         SavedWorkingFolder.clear(identity)
                         if state.phase != .review { self.offline?.resume = false }
                     }
-                    if self.offline?.status.phase != .stopping { self.offline?.status = state }
-                    if state.phase == .ready && self.offline?.status.phase != .stopping {
+                    guard self.offline?.status.phase != .stopping else { continue }
+                    self.offline?.status = state
+                    if state.phase == .ready {
                         if opening {
                             opening = false
                             if resume {
@@ -637,6 +645,10 @@ final class Workspace: ObservableObject {
                         if self.folderWatch == nil {
                             self.folderWatch = WorkingFolderWatch(directory: state.directory, helper: helper)
                         }
+                    }
+                    // An open file can defer one local update despite a successful
+                    // branch check. Ordinary network retries carry no new snapshot.
+                    if state.phase == .ready || state.busyCount != nil {
                         self.refreshFromSync(ref: selection.branch, commit: state.commit, viaDrive: false)
                     }
                 }

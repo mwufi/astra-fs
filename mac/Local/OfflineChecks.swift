@@ -19,6 +19,46 @@ struct OfflineChecks {
         throw AstraError("Offline check timed out.")
     }
 
+    // The branch can advance even when an open file prevents local removal.
+    @MainActor
+    private static func checkBusyRefresh(_ workspace: Workspace, directory: URL) async throws -> String {
+        func wait(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(12)
+            while !condition() {
+                guard ContinuousClock.now < deadline, workspace.offline?.status.paused == false else {
+                    throw AstraError("Browser failed to follow the working folder revision.")
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        let file = directory.appendingPathComponent("open.txt")
+        try Data("held".utf8).write(to: file, options: .atomic)
+        try await wait {
+            workspace.offline?.status.phase == .ready && workspace.tree?.commit == workspace.offline?.status.commit &&
+                workspace.entries.contains(where: { $0.path == "work/open.txt" })
+        }
+        guard let api = workspace.api, let base = workspace.tree?.commit else { throw AstraError("Missing peer.") }
+        let reader = try FileHandle(forReadingFrom: file)
+        defer { try? reader.close() }
+        var refreshes = 0
+        let observer = workspace.$tree.dropFirst().sink { _ in refreshes += 1 }
+        defer { observer.cancel() }
+        let next = try await api.apply(.remove("work/open.txt"), branch: "shots", base: base)
+        try await wait { workspace.offline?.status.busyCount == 1 && workspace.tree?.commit == next }
+        guard workspace.offline?.status.phase == .retrying, workspace.offline?.status.commit == next,
+              !workspace.entries.contains(where: { $0.path == "work/open.txt" }),
+              try reader.readToEnd() == Data("held".utf8), FileManager.default.fileExists(atPath: file.path) else {
+            throw AstraError("Browser refresh lost the open-file wait.")
+        }
+        try reader.close()
+        let settled = try await ready(workspace)
+        guard settled.status.commit == next, settled.status.busyCount == nil, refreshes == 1,
+              !FileManager.default.fileExists(atPath: file.path) else {
+            throw AstraError("Finishing the deferred deletion refreshed the same revision again.")
+        }
+        return next
+    }
+
     @MainActor
     static func run(_ workspace: Workspace) async throws {
         let args = CommandLine.arguments
@@ -96,6 +136,7 @@ struct OfflineChecks {
             samples.append(Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000))
             pin = result.status.commit
         }
+        pin = try await checkBusyRefresh(workspace, directory: directory)
         // Returning from a pinned version in Videos should resume the bound grant
         // without enabling fresh sync setup in this library.
         workspace.navigate(section: .video)
