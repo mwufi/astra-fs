@@ -17,8 +17,8 @@ priv fn reply(status: u32) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out_no_sigpipe(header)?
 }
 
-priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
-    needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
+priv fn serve(mut l: Layer, source: Base, fd: std.os.Fd, path: str, observer: bool)
+    needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {std.sys.IoError} {
     let req = std.bytes.Bytes.with_capacity(24)
     let data = std.bytes.Bytes.new()
     while receive(mut req, 24)? {
@@ -31,7 +31,7 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
         if stop || std.bytes.eq(op,"SYNC") {
             if id != 0 || start != 0 || n != 0 { reply(22)?; continue }
             if !observer {
-                l.sync(fd,path) catch { e => { reply(5)?; fail e } }
+                l.sync(source,fd,path) catch { e => { reply(5)?; fail e } }
             }
             reply(0)?
             if stop { return }
@@ -65,7 +65,7 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
         // An edited file's identity is fixed. A gap still validates the source
         // descriptor before reading, even when a covered read needs no syscall.
         let st = if !write && !stat && l.files.lookup(id) is .Some(known) { known } else {
-            metadata(l.base,id) catch {
+            metadata(source.dir,id) catch {
                 std.sys.IoError {kind:.NotFound,..} => { reply(2)?; continue },
                 _ => { reply(5)?; continue }
             }
@@ -76,14 +76,14 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
         data.push_bytes([0u8; 12])
         if stat { data.push_u64_le(st.len) }
         else {
-            l.read(id,st,start,n,mut data) catch { _ => { reply(5)?; continue } }
+            l.read(source,id,st,start,n,mut data) catch { _ => { reply(5)?; continue } }
         }
         data.put_u64_le(4,data.len()-12)
         std.sys.Stdio.write_out_no_sigpipe(data)?
     }
 }
 
-priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
+priv fn run(args: [str]) needs {std.sys.Host,std.os.Libc} fails {std.sys.IoError} {
     let observer = args.len() == 2 && args[1] == "--read-only"
     if args.len() != 1 && !observer { fail std.sys.io(.Invalid, "usage: astra-layer ROOT [--read-only]") }
     let root = args[0]
@@ -91,8 +91,11 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
     defer std.sys.Fs.close_quiet(move dir)
     if !(std.sys.Fs.stat_fd(dir)?.kind is .Dir) { fail corrupt() }
     if !observer { std.sys.Fs.lock(dir,.ExclusiveNonBlocking)? }
-    let l = Layer {base:std.path.join(root, "base")}
-    if !(std.sys.Fs.lstat(l.base)?.kind is .Dir) { fail corrupt() }
+    let base = std.path.join(root,"base")
+    let handle = open_base(base)?
+    defer std.os.DirFd.close_quiet(move handle)
+    let source = pin_base(handle,base)?
+    let l = Layer {}
     let path = std.path.join(root, "layer.wal")
     let fresh = try {
         let info = std.sys.Fs.lstat(path)?
@@ -102,7 +105,7 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
         std.sys.IoError {kind:.NotFound,..} => true,
         _ => ?
     }
-    if observer && fresh { serve(mut l,dir,path,true)?; return }
+    if observer && fresh { serve(mut l,source,dir,path,true)?; return }
     let how: std.sys.OpenHow = if observer { .ReadNonBlockNoFollow }
                                else if fresh { .ReadWriteCreateNew } else { .ReadWriteNoFollow }
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),how,384)?
@@ -114,7 +117,7 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
         l.initialize(fd)?
     } else {
         if std.sys.Fs.read_at(fd,0,st.len,mut l.bytes)? != st.len { fail corrupt() }
-        l.replay()?
+        l.replay(source)?
         l.stamp = .Some(st)
     }
     if !observer {
@@ -122,10 +125,10 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(root))?
     }
     std.sys.Fs.lock(fd,.Unlock)?
-    serve(mut l,fd,path,observer)?
+    serve(mut l,source,fd,path,observer)?
 }
 
-pub fn main() -> u8 needs {std.sys.Host} {
+pub fn main() -> u8 needs {std.sys.Host,std.os.Libc} {
     try { run(std.os.args())?; 0 } catch {
         std.sys.IoError {kind,path} => { std.sys.Stdio.eprintln("astra-layer: $kind $path"); 1 }
     }

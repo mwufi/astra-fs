@@ -1,67 +1,73 @@
 namespace layer
 
-priv fn load(base: str, bytes: [u8]) -> Layer needs {std.sys.Fs} fails {std.sys.IoError} {
-    let copy = Layer {base:base.clone()}
+priv fn load(source: Base, bytes: [u8]) -> Layer needs {std.os.Libc} fails {std.sys.IoError} {
+    let copy = Layer {}
     copy.bytes.push_bytes(bytes)
-    copy.replay()?
+    copy.replay(source)?
     copy
 }
 
 test "unaligned multi-file overlaps agree in memory and after two barriers" {
-    provide {std.sys.Host} {
+    provide {std.sys.Host,std.os.Libc} {
         let tmp = std.r#test.TempDir.with_prefix("layer")?
         defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = open_base(tmp.path())?
+        defer std.os.DirFd.close_quiet(move dir)
         std.sys.write_text(tmp.join("1")?, "abcdefgh")?
         std.sys.write_text(tmp.join("2")?, "12345678")?
-        let a = metadata(tmp.path(),1)?
-        let b = metadata(tmp.path(),2)?
+        let a = metadata(dir,1)?
+        let b = metadata(dir,2)?
         let file = tmp.join("wal")?
         let fd = std.sys.Fs.open(file,.ReadWriteCreateNew)?
         defer std.sys.Fs.close_quiet(move fd)
-        let l = Layer {base:tmp.path().clone()}
+        let source = pin_base(dir,tmp.path())?
+        let l = Layer {}
         l.initialize(fd)?
         assert l.stage(1,a,1,"ABCDEF") == 0
         assert l.stage(2,b,2,"xx") == 0
         assert l.stage(1,a,3,"!!") == 0
         assert l.stage(1,a,std.u64.MAX,"Q") == 22
         let out = std.bytes.Bytes.new()
-        l.read(1,a,1,6,mut out)?
+        l.read(source,1,a,1,6,mut out)?
         assert std.bytes.eq(out,"AB!!EF")
         assert std.sys.Fs.stat_fd(fd)?.len == START
-        l.sync(fd,file)?
+        l.sync(source,fd,file)?
         let boundary = l.end
-        l.sync(fd,file)?
+        l.sync(source,fd,file)?
         assert std.sys.Fs.stat_fd(fd)?.len == boundary
         assert l.stage(1,a,4,"?") == 0
-        l.sync(fd,file)?
+        l.sync(source,fd,file)?
         let raw = std.sys.Fs.read(file)?
-        let copy = load(tmp.path(),raw)?
+        let copy = load(source,raw)?
         out.clear()
-        copy.read(1,a,0,20,mut out)?
-        copy.read(2,b,0,8,mut out)?
+        copy.read(source,1,a,0,20,mut out)?
+        copy.read(source,2,b,0,8,mut out)?
         assert std.bytes.eq(out,"aAB!?EFh12xx5678")
         // A complete last batch lost at its exact boundary is also detected.
-        assert (try load(tmp.path(), raw[0..boundary])).is_err()
+        assert (try load(source, raw[0..boundary])).is_err()
         for n in 0..raw.len() {
-            assert (try load(tmp.path(), raw[0..n])).is_err()
+            assert (try load(source, raw[0..n])).is_err()
             raw[n] = raw[n] ^ 1
-            assert (try load(tmp.path(),raw)).is_err()
+            assert (try load(source,raw)).is_err()
             raw[n] = raw[n] ^ 1
         }
         std.sys.write_text(tmp.join("2")?, "truncated")?
-        assert (try load(tmp.path(),raw)).is_err()
+        assert (try load(source,raw)).is_err()
     }
 }
 
 test "bounded operation sizes and a full-cover read need no source bytes" {
-    provide {std.sys.Host} {
+    provide {std.sys.Host,std.os.Libc} {
         let tmp = std.r#test.TempDir.with_prefix("layer")?
         defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = open_base(tmp.path())?
+        defer std.os.DirFd.close_quiet(move dir)
         let path = tmp.join("1")?
         let data = std.bytes.Bytes.zeroed(MAX_IO+1)
         std.sys.Fs.write_atomic(path,data)?
-        let info = metadata(tmp.path(),1)?
-        let l = Layer {base:tmp.path().clone()}
+        let info = metadata(dir,1)?
+        let source = pin_base(dir,tmp.path())?
+        let l = Layer {}
         let fd = std.sys.Fs.open(tmp.join("wal")?,.ReadWriteCreateNew)?
         defer std.sys.Fs.close_quiet(move fd)
         l.initialize(fd)?
@@ -70,20 +76,23 @@ test "bounded operation sizes and a full-cover read need no source bytes" {
         assert l.stage(1,info,MAX_IO,"X") == 0
         std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
         let out = std.bytes.Bytes.new()
-        l.read(1,info,MAX_IO-4095,4096,mut out)?
+        l.read(source,1,info,MAX_IO-4095,4096,mut out)?
         assert out.len() == 4096 && out.byte(4095) == 'X'
-        assert (try l.read(1,info,0,2,mut out)).is_err()
+        assert (try l.read(source,1,info,0,2,mut out)).is_err()
     }
 }
 
 test "fragmented page coverage needs no base and retains no shadowed ranges" {
-    provide {std.sys.Host} {
+    provide {std.sys.Host,std.os.Libc} {
         let tmp = std.r#test.TempDir.with_prefix("layer")?
         defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = open_base(tmp.path())?
+        defer std.os.DirFd.close_quiet(move dir)
         let path = tmp.join("1")?
         std.sys.Fs.write_atomic(path,std.bytes.Bytes.zeroed(PAGE*2))?
-        let st = metadata(tmp.path(),1)?
-        let l = Layer {base:tmp.path().clone()}
+        let st = metadata(dir,1)?
+        let source = pin_base(dir,tmp.path())?
+        let l = Layer {}
         assert l.stage(1,st,PAGE-5,"abcdefghij") == 0
         assert l.stage(1,st,PAGE-3,"ABCDEF") == 0
         assert l.stage(1,st,PAGE-7,"012") == 0
@@ -94,8 +103,8 @@ test "fragmented page coverage needs no base and retains no shadowed ranges" {
         assert left.len() == 4 && right.len() == 4
         std.sys.Fs.remove_os(std.path.OsPath.from_str(path))?
         let out = std.bytes.Bytes.new()
-        l.read(1,st,PAGE-7,14,mut out)?
+        l.read(source,1,st,PAGE-7,14,mut out)?
         assert std.bytes.eq(out,"012bAB!?EFixyz")
-        assert (try l.read(1,st,PAGE-8,15,mut out)).is_err()
+        assert (try l.read(source,1,st,PAGE-8,15,mut out)).is_err()
     }
 }
