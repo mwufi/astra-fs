@@ -1,9 +1,12 @@
 """Synthetic, no-network native checkpoint tests. See checkpoint.md."""
 
+import errno
+from hashlib import sha256
 import os
 from pathlib import Path
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -11,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from labs.layer_sync import apply, checkpoint, history, publish, safe_replay
+from labs.layer_sync import apply, checkpoint, coordinator, history, publish, safe_replay
 from labs.layer_sync.test_publish import BUCKET, EMPTY, PREFIX, REF, Storage, fingerprint, key, pack
 from scripts.layer_client import Layer
 
@@ -78,6 +81,12 @@ class Checkpoint(unittest.TestCase):
     def build(self):
         return create(self.writer, self.path, self.head[0])
 
+    def prepared(self):
+        # Independent oracle from the trusted old receipt and fixture bytes.
+        raw = struct.pack("<8s32s32sQ32s", b"ACKPT01\n", BASE, self.receipt.digest,
+                          self.receipt.sequence, fingerprint(self.snapshots[32][1]))
+        return sha256(raw).digest()
+
     def check(self, root, expected):
         with Layer(LAYER, root, readonly=True) as reader:
             for ident, data in expected.items():
@@ -104,8 +113,16 @@ class Checkpoint(unittest.TestCase):
         shutil.copytree(self.result / "base", new / "base")
         next_store = Storage()
         writer = publish.Mirror(next_store, BUCKET, PREFIX, base=manifest.new_base, sizes=SIZES)
+        peer = publish.Mirror(next_store, BUCKET, PREFIX)
+        zero = safe_replay.receive(peer, LAYER, PACK, new, manifest.new_base, SIZES, expected=apply.ZERO)
+        self.assertEqual(zero, safe_replay.Receipt(apply.ZERO, 0, manifest.new_base, apply.ZERO, 0))
+        self.assertEqual((new / "layer.wal").read_bytes(), b"ALOG/02\n" + apply.ZERO)
+        self.assertEqual(next_store.calls, [("GET", REF)])
+        self.check(new, image)
+        with self.assertRaises(ValueError):
+            safe_replay.receive(peer, LAYER, PACK, new, manifest.new_base, SIZES, self.receipt)
         head = writer.publish(pack(edits=[(2, 0, b"new")], base=manifest.new_base), EMPTY)
-        receipt = safe_replay.receive(writer, LAYER, PACK, new, manifest.new_base, SIZES,
+        receipt = safe_replay.receive(peer, LAYER, PACK, new, manifest.new_base, SIZES, zero,
                                      expected=head[0])
         self.assertEqual((receipt.sequence, receipt.records), (1, 1))
         self.check(new, {**image, 2: b"new" + image[2][3:]})
@@ -152,6 +169,83 @@ class Checkpoint(unittest.TestCase):
         with self.assertRaises(publish.Conflict):
             self.build()
         self.assertFalse(self.result.exists())
+
+    def test_peer_advances_after_final_check_without_retargeting_checkpoint(self):
+        peer = self.path / "peer"
+        shutil.copytree(self.source / "base", peer / "base")
+        other = publish.Mirror(self.store, BUCKET, PREFIX, base=BASE, sizes=SIZES)
+        safe_replay.receive(other, LAYER, PACK, peer, BASE, SIZES, expected=self.head[0])
+        outbox = coordinator.Coordinator(peer, PACK, other)
+        outbox.initialize(expected=self.head[0])
+        with Layer(LAYER, peer) as local:
+            local.write(17, 0, b"new")
+            local.sync()
+
+        old = self.store.objects.copy()
+        self.store.writes.clear()
+        rename = os.rename
+
+        def advance_then_install(stage, target):
+            self.assertEqual(outbox.publish_next().sequence, 33)
+            rename(stage, target)
+
+        with patch.object(os, "rename", advance_then_install):
+            manifest = self.build()
+        self.assertEqual(manifest.digest, self.prepared())
+        self.assertEqual(checkpoint.verify(PACK, self.result, expected=self.prepared()), manifest)
+        self.check(self.result, self.snapshots[32][1])
+        latest = other.load()
+        self.assertEqual(self.store.writes, [f"{PREFIX}/layers/{latest[0].hex()}", REF])
+        for name, obj in old.items():
+            if name != REF:
+                self.assertEqual(self.store.objects[name], obj)
+        # The original generation still accepts its old receipt and both pins.
+        advanced = safe_replay.receive(self.writer, LAYER, PACK, self.source, BASE, SIZES,
+                                       self.receipt, expected=latest[0])
+        self.assertEqual((advanced.digest, advanced.sequence), (latest[0], 33))
+        self.check(self.source, {**self.snapshots[32][1], 17: b"new" + FILES[17][3:]})
+        for seq, (digest, _) in self.snapshots.items():
+            self.assertEqual(history.resolve(other, f"p{seq}", BASE, SIZES, expected=digest).sequence, seq)
+        self.assertEqual(self.writer.load(), latest)
+
+    def test_failed_install_cannot_certify_a_prepared_directory(self):
+        old = self.store.objects.copy()
+        proof = self.prepared()
+        with patch.object(os, "rename", side_effect=OSError(errno.EIO, "rename")), self.assertRaises(OSError):
+            self.build()
+        self.assertFalse(self.result.exists())
+        stage, = self.path.glob(".building-*")
+        self.assertEqual(sha256((stage / "checkpoint").read_bytes()).digest(), proof)
+        for path in (stage, stage / "base" / ".."):
+            with self.assertRaisesRegex(ValueError, "staging"):
+                checkpoint.verify(PACK, path, expected=proof)
+            with self.assertRaisesRegex(ValueError, "staging"):
+                checkpoint.create(self.writer, LAYER, PACK, self.source, path, BASE, SIZES,
+                                  expected=self.head[0])
+        self.assertEqual(self.build().digest, proof)
+        self.assertFalse(self.result.samefile(stage))
+        self.assertEqual(self.store.objects, old)
+
+    def test_failed_parent_sync_needs_an_exact_retry_and_separate_manifest_digest(self):
+        old = self.store.objects.copy()
+        proof = self.prepared()
+        fsync = os.fsync
+
+        def fail_parent(fd):
+            if os.path.samestat(os.fstat(fd), self.path.stat()):
+                raise OSError(errno.EIO, "parent barrier")
+            fsync(fd)
+
+        with patch.object(os, "fsync", fail_parent), self.assertRaisesRegex(OSError, "parent barrier"):
+            self.build()
+        installed = self.result.stat()
+        for wrong in (self.receipt.digest, self.receipt.seal, self.receipt.base):
+            with self.assertRaisesRegex(ValueError, "digest"):
+                checkpoint.verify(PACK, self.result, expected=wrong)
+        manifest = self.build()
+        self.assertEqual(checkpoint.verify(PACK, self.result, expected=proof), manifest)
+        self.assertTrue(os.path.samestat(self.result.stat(), installed))
+        self.assertEqual(self.store.objects, old)
 
     def test_private_source_and_destination_are_never_reused_as_staging(self):
         with self.assertRaises(ValueError):

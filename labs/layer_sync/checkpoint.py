@@ -14,6 +14,7 @@ from scripts.layer_client import Layer, MAX_IO
 from scripts.layer_roundtrip import _chain, _fingerprint, _tool, _validate
 from . import apply, publish
 
+_STAGING = ".building-"
 _MAGIC = b"ACKPT01\n"
 _FORMAT = struct.Struct("<8s32s32sQ32s")
 
@@ -43,8 +44,20 @@ def _directory(path, lock=None):
         os.close(fd)
 
 
+def _finished_path(destination):
+    path = Path(destination)
+    name = path.resolve(strict=True).name if path.name in ("", "..") else path.name
+    if name.casefold().startswith(_STAGING):
+        raise ValueError("reserved checkpoint staging name")
+    return path
+
+
 def verify(exporter, destination, *, expected):
     """Check a finished base against a separately trusted manifest digest, offline."""
+    return _verify_contents(exporter, _finished_path(destination), expected=expected)
+
+
+def _verify_contents(exporter, destination, *, expected):
     apply._digest(expected)
     with _directory(destination) as root:
         if set(os.listdir(root)) != {"base", "checkpoint"}:
@@ -92,11 +105,12 @@ def _image(reader, sizes, output):
 def create(mirror, binary, exporter, source, destination, base, sizes, *, expected):
     """Require an exact published head and a private peer prepared by safe_replay."""
     apply._digest(expected)
+    destination = _finished_path(destination)
     observed = mirror.load()
     if expected == apply.ZERO or observed[0] != expected:
         raise publish.Conflict("missing or stale checkpoint source")
     sequence, edits = _chain(mirror, expected, apply.ZERO, 0, base, sizes)
-    source, destination = Path(source), Path(destination)
+    source = Path(source)
     parent = destination.parent.resolve(strict=True)
     if any(source.samefile(item) for item in (parent, *parent.parents)):
         raise ValueError("checkpoint must be outside the source")
@@ -111,7 +125,7 @@ def create(mirror, binary, exporter, source, destination, base, sizes, *, expect
             raise ValueError("wrong source inventory")
 
         exists = os.path.lexists(destination)
-        stage = destination if exists else Path(tempfile.mkdtemp(dir=parent, prefix=".building-"))
+        stage = destination if exists else Path(tempfile.mkdtemp(dir=parent, prefix=_STAGING))
         output = None if exists else stage / "base"
         if output:
             output.mkdir(mode=0o700)
@@ -126,7 +140,7 @@ def create(mirror, binary, exporter, source, destination, base, sizes, *, expect
                 os.fsync(file.fileno())
             with _directory(stage) as fd:
                 os.fsync(fd)
-        verify(exporter, stage, expected=manifest.digest)
+        _verify_contents(exporter, stage, expected=manifest.digest)
         if mirror.load() != observed:
             raise publish.Conflict("checkpoint source advanced")
         if not exists:
