@@ -213,8 +213,105 @@ class Ledger:
             self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (key, json.dumps(value)))
 
 
+def _local_apfs(fd):
+    """Check the opened directory, without trusting a path or a mount name."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        fstatfs = ctypes.CDLL(None).fstatfs64
+    except (ImportError, AttributeError):
+        return False
+
+    class StatFS(ctypes.Structure):
+        # Darwin struct statfs64 from <sys/mount.h>.
+        _fields_ = [
+            ("sizes", ctypes.c_uint64 * 6), ("fsid", ctypes.c_uint64),
+            ("owner", ctypes.c_uint32), ("kind", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32), ("subtype", ctypes.c_uint32),
+            ("fstype", ctypes.c_char * 16), ("paths", ctypes.c_char * 2048),
+            ("reserved", ctypes.c_uint32 * 8),
+        ]
+
+    volume = StatFS()
+    local, readonly = 0x1000, 0x1  # MNT_LOCAL, MNT_RDONLY
+    return (fstatfs(fd, ctypes.byref(volume)) == 0 and volume.fstype == b"apfs"
+            and volume.flags & (local | readonly) == local)
+
+
+def _open_ledger(stack, state, key, local_wal, require_binding):
+    private = stack.enter_context(directory(None, state.parts[1:], create=not require_binding))
+    st = os.fstat(private)
+    require(
+        st.st_uid == os.geteuid() and not st.st_mode & 0o077, "use a private state directory"
+    )
+    wal_error = "sync WAL requires private state on local writable macOS APFS"
+    if local_wal:
+        require(_local_apfs(private), wal_error)
+
+    def check_file(item):
+        require(
+            stat.S_ISREG(item.st_mode) and item.st_nlink == 1 and item.st_uid == os.geteuid()
+            and item.st_dev == st.st_dev and not item.st_mode & 0o077,
+            "invalid private sync state",
+        )
+
+    def open_file(name):
+        prior = info(private, name)
+        if prior is not None:
+            check_file(prior)
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        if not require_binding:
+            flags |= os.O_CREAT
+        fd = os.open(name, flags, 0o600, dir_fd=private)
+        stack.callback(os.close, fd)
+        current = os.fstat(fd)
+        check_file(current)
+        require(prior is None or same(prior, current), "sync state replaced")
+        return fd
+
+    # Lock before touching SQLite files. Even closing another descriptor for
+    # an active database can release this process's POSIX record locks.
+    lock = open_file(key + ".lock")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise astra.Error("sync already running for this folder") from None
+    companions = set()
+    for suffix in ("-journal", "-wal", "-shm"):
+        item = info(private, key + suffix)
+        if item is not None:
+            check_file(item)
+            companions.add(suffix)
+    has_wal = bool(companions & {"-wal", "-shm"})
+    if companions:
+        main = info(private, key)
+        require(main is not None and (not has_wal or main.st_size >= 100),
+                "orphaned sync journal")
+    dbfd = open_file(key)
+    # WAL persists in SQLite's file format (read/write versions at 18/19)
+    # even after a clean checkpoint removes both sidecars.
+    has_wal = has_wal or 2 in os.pread(dbfd, 2, 18)
+    if has_wal and not local_wal:
+        require(_local_apfs(private), wal_error)
+    with directory(None, state.parts[1:]) as current:
+        require(same(st, os.fstat(current)) and same(os.fstat(dbfd), info(current, key))
+                and same(os.fstat(lock), info(current, key + ".lock")), "sync state replaced")
+    uri = (state / key).as_uri() + "?mode=rw"
+    db = stack.enter_context(contextlib.closing(sqlite3.connect(uri, uri=True)))
+    ledger = Ledger(db)
+    if local_wal or has_wal:
+        # On opt-out SQLite must recover and checkpoint a hot WAL itself.
+        mode = "wal" if local_wal else "delete"
+        require(db.execute("PRAGMA journal_mode=" + mode).fetchone() == (mode,)
+                and db.execute("PRAGMA synchronous").fetchone() == (2,),
+                "could not set durable sync journal mode")
+    return ledger
+
+
 @contextlib.contextmanager
-def workspace(args, origin, *, pipe_token=False, require_binding=False):
+def workspace(args, origin, *, pipe_token=False, local_wal=False, require_binding=False):
+    """Opt into WAL only for private local Mac state. Back up via SQLite's backup API."""
     work = physical(args.directory)
     state = physical(args.state_dir)
     token = None if pipe_token else os.getenv("ASTRA_TOKEN_FILE")
@@ -227,29 +324,7 @@ def workspace(args, origin, *, pipe_token=False, require_binding=False):
     )
     key = hashlib.sha256(os.fsencode(work)).hexdigest() + ".sqlite3"
     with contextlib.ExitStack() as stack:
-        private = stack.enter_context(directory(None, state.parts[1:], create=not require_binding))
-        st = os.fstat(private)
-        require(
-            st.st_uid == os.geteuid() and not st.st_mode & 0o077, "use a private state directory"
-        )
-        # On macOS flock on the database itself conflicts with SQLite's locks.
-        for item in (key, key + ".lock"):
-            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
-            if not require_binding:
-                flags |= os.O_CREAT
-            fd = os.open(item, flags, 0o600, dir_fd=private)
-            stack.callback(os.close, fd)
-            st = os.fstat(fd)
-            require(
-                stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.geteuid()
-                and not st.st_mode & 0o077, "invalid private sync state",
-            )
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise astra.Error("sync already running for this folder") from None
-        db = stack.enter_context(contextlib.closing(sqlite3.connect(state / key)))
-        ledger = Ledger(db)
+        ledger = _open_ledger(stack, state, key, local_wal, require_binding)
         binding = ledger.get("binding")
         require(not require_binding or binding is not None, "missing sync folder binding")
         parent = stack.enter_context(directory(None, work.parts[1:-1]))
