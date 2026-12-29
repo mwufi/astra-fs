@@ -250,6 +250,7 @@ priv struct RangeReader {
     buffered: bool
     prefetch: bool = false
     reply: std.bytes.Bytes
+    blocks: ReaderBlocks = ReaderBlocks {}
     pack_id: str = ""
     pack: Vec<u8> = []
 }
@@ -258,6 +259,19 @@ priv fn RangeReader.emit(mut r:RangeReader, bytes:[u8]) needs {std.sys.Stdio}
     fails {std.sys.IoError} {
     if r.buffered { r.reply.push_bytes(bytes) }
     else { std.sys.Stdio.write_out(bytes)? }
+}
+
+priv fn Session.read_unit(mut s:Session, mut r:RangeReader, pack:str, id:str,
+                          offset:u64, size:u64, lo:u64, hi:u64)
+    needs {std.sys.Fs,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError,format.Invalid,store.Problem} {
+    let data = if r.buffered && take_block(mut r.blocks,id,size) is .Some(hit) {
+        move hit
+    } else {
+        s.fetch(obj_key("packs",pack)?,id,offset,size)?
+    }
+    r.emit(data[lo..hi])?
+    if r.buffered { keep_block(mut r.blocks,id,move data) }
 }
 
 pub fn Session.cat(mut s: Session, entry: format.Entry, offset:u64, length:u64) -> u64
@@ -281,7 +295,6 @@ pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, lengt
         if pos <= offset { continue }
         let lo = std.num.max(offset,start)-start
         let hi = std.num.min(end,pos)-start
-        let key = obj_key("packs",loc.pack)?
         // In dense mode, fetch one shared pack on its first demand. A
         // stand-alone large chunk still benefits from sparse frame reads.
         let dense = r.prefetch && loc.total <= PACK_BYTES && loc.size < loc.total
@@ -305,13 +318,11 @@ pub fn Session.read_range(mut s: Session, entry: format.Entry, offset:u64, lengt
             for j in (lo/FRAME_BYTES)..=((hi-1)/FRAME_BYTES) {
                 let at = j*FRAME_BYTES
                 let n = std.num.min(FRAME_BYTES, loc.size-at)
-                let bytes = s.fetch(key,loc.frames[j],loc.offset+at,n)?
                 let from_byte = std.num.max(lo,at)-at
-                r.emit(bytes[from_byte..std.num.min(n,hi-at)])?
+                s.read_unit(mut r,loc.pack,loc.frames[j],loc.offset+at,n,from_byte,std.num.min(n,hi-at))?
             }
         } else {
-            let bytes = s.fetch(key,loc.id,loc.offset,loc.size)?
-            r.emit(bytes[lo..hi])?
+            s.read_unit(mut r,loc.pack,loc.id,loc.offset,loc.size,lo,hi)?
         }
     }
     end-offset

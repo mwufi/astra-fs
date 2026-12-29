@@ -1,0 +1,39 @@
+namespace drift
+
+// One pinned reader owns these buffers. Both limits matter: a locator
+// can describe a one-byte tail or a whole multi-frame chunk.
+priv const READER_BLOCKS: u64 = 64
+priv const READER_BYTES: u64 = 8_388_608
+
+priv struct VerifiedBlock {
+    id: str
+    data: Vec<u8>
+}
+
+priv struct ReaderBlocks {
+    recent: Vec<VerifiedBlock> = []
+    bytes: u64 = 0
+}
+
+priv fn take_block(mut blocks:ReaderBlocks, id:str, size:u64) -> Option<Vec<u8>> {
+    let i = blocks.recent.len()
+    while i > 0 {
+        i -= 1
+        if blocks.recent[i].data.len() == size && blocks.recent[i].id == id {
+            let .Ok(hit) = try blocks.recent.remove(i) else { return .None }
+            blocks.bytes -= size
+            return .Some(move hit.data)
+        }
+    }
+    .None
+}
+
+priv fn keep_block(mut blocks:ReaderBlocks, id:str, move data:Vec<u8>) {
+    if data.len() > READER_BYTES { return }
+    while blocks.recent.len() >= READER_BLOCKS || blocks.bytes + data.len() > READER_BYTES {
+        let .Ok(old) = try blocks.recent.remove(0) else { return }
+        blocks.bytes -= old.data.len()
+    }
+    blocks.bytes += data.len()
+    blocks.recent.push(VerifiedBlock {id:id.clone(),data})
+}

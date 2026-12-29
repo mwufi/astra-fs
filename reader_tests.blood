@@ -1,0 +1,68 @@
+namespace drift
+
+test "reader limits both tiny tails and multi-frame chunks and refreshes a hit" {
+    let blocks = ReaderBlocks {}
+    for i in 0..READER_BLOCKS { keep_block(mut blocks,"$i",[1]) }
+    let .Some(first) = take_block(mut blocks,"0",1) else { assert false; return }
+    keep_block(mut blocks,"0",move first)
+    keep_block(mut blocks,"extra",[2])
+    assert blocks.recent.len() == READER_BLOCKS
+    assert take_block(mut blocks,"1",1).is_none()
+    assert take_block(mut blocks,"0",2).is_none()
+    assert !take_block(mut blocks,"0",1).is_none()
+    for i in 0..(READER_BYTES/MAX_READ + 1) {
+        keep_block(mut blocks,"large$i",std.bytes.Bytes.into_vec(std.bytes.Bytes.zeroed(MAX_READ)))
+        assert blocks.bytes <= READER_BYTES
+    }
+    assert blocks.recent.len() == READER_BYTES/MAX_READ
+    assert take_block(mut blocks,"large0",MAX_READ).is_none()
+}
+
+test "a verified frame and a patch locator share bytes only at the same digest and length" {
+    provide {std.sys.Host} {
+        let tmp = std.r#test.TempDir.with_prefix("drift-reader")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("objects")?
+        let client = store.connect(root)?
+        let s = Session {root,cache:"",client}
+        defer close_session(move s)
+        let data = std.bytes.Bytes.zeroed(3+FRAME_BYTES)
+        data.push_str("tail")
+        let pack = digest(data)
+        s.put("packs",pack,data)?
+        let frame = digest(data.view_range(3,3+FRAME_BYTES))
+        let asset = format.Entry {
+            path:"asset",kind:"file",mtime:0,mode:420,size:FRAME_BYTES+4
+            chunks:[format.Locator {
+                id:digest(data.view_range(3,data.len())),size:FRAME_BYTES+4,pack:pack.clone()
+                offset:3,total:data.len(),frames:[frame.clone(),digest("tail")]
+            }]
+        }
+        let split = format.Entry {
+            path:"split",kind:"file",mtime:0,mode:420,size:FRAME_BYTES
+            chunks:[format.Locator {id:frame,size:FRAME_BYTES,pack,offset:3,total:data.len()}]
+        }
+        let r = RangeReader {buffered:true,reply:std.bytes.Bytes.new()}
+        assert s.read_range(asset,FRAME_BYTES-1,5,mut r)? == 5
+        assert std.bytes.eq(r.reply,"\0tail")
+        assert s.read_bytes == FRAME_BYTES+4
+        r.reply.clear()
+        assert s.read_range(split,19,2,mut r)? == 2
+        assert std.bytes.eq(r.reply,"\0\0")
+        assert s.read_bytes == FRAME_BYTES+4
+        // A syntactically valid but inconsistent length must miss and fail verification.
+        split.size -= 1
+        split.chunks[0].size -= 1
+        format.check_entry(split)?
+        r.reply.clear()
+        let rejected = false
+        try {
+            let _ = s.read_range(split,19,2,mut r)?
+        } catch {
+            format.Invalid {..} => { rejected = true },
+            _ => ?
+        }
+        assert rejected
+        assert r.reply.len() == 0
+    }
+}
