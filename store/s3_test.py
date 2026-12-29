@@ -181,7 +181,7 @@ def exercise(binary, endpoint, directory, kernel=False):
         fs.rename("/file.txt", "/published.txt")
         require(remote_head("mounted") == new, "published before clean close")
 
-    with patch.dict(os.environ, env, clear=True), patch.object(bridge.fuse, "_serve", serve):
+    with patch.dict(os.environ, env, clear=True), patch("reference.driftfs.mount._serve", serve):
         engine = bridge.Engine(binary, f"s3://{BUCKET}/{PREFIX}")
         bridge.mount(engine, "mounted", mnt, directory / "spool")
     require(run("cat", "mounted", "published.txt") == b"delta\n", "cold overlay check failed")
