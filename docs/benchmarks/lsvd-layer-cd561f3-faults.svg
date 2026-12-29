@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">What if a synced batch disappears?</title>
+<desc id="caption">First and revised local write logs under damage. With the latest seal still present, the revised reader and writer reject a missing final batch.</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="32" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">What if a synced batch disappears?</text>
+<text x="1115" y="47" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Astra local layer  ·  Boat</text>
+<text x="36" y="82" font-weight="500" font-size="18" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Two 4 KiB writes to an 8 KiB file. Each sync succeeded. A fresh process opens the result.</text>
+<path d="M36 105H1116" stroke="#d6d9e3"/>
+<text x="36" y="151" font-weight="700" font-size="19" fill="#536882" text-anchor="start" style="font-variant-numeric:tabular-nums">First log</text>
+<text x="36" y="177" font-weight="550" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">ALOG/01</text>
+<rect x="214" y="129" width="200.00" height="56" fill="#e8eaf2" rx="6"/>
+<text x="314" y="162" font-weight="650" font-size="17" fill="#536882" text-anchor="middle" style="font-variant-numeric:tabular-nums">Header only</text>
+<rect x="426" y="129" width="210.00" height="56" fill="#e0f2eb" rx="6"/>
+<text x="531" y="162" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">First batch</text>
+<rect x="648" y="129" width="210.00" height="56" fill="#f9e5e7" rx="6"/>
+<text x="753" y="162" font-weight="650" font-size="17" fill="#9e2730" text-anchor="middle" style="font-variant-numeric:tabular-nums">Last batch lost</text>
+<text x="885" y="162" font-weight="700" font-size="19" fill="#9e2730" text-anchor="start" style="font-variant-numeric:tabular-nums">→   Reads stale data</text>
+<text x="36" y="227" font-weight="700" font-size="19" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">Revised log</text>
+<text x="36" y="253" font-weight="550" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">ALOG/02</text>
+<rect x="214" y="205" width="200.00" height="56" fill="#e8eaf2" rx="6"/>
+<text x="314" y="238" font-weight="650" font-size="17" fill="#5833bd" text-anchor="middle" style="font-variant-numeric:tabular-nums">Header + seal</text>
+<rect x="426" y="205" width="210.00" height="56" fill="#e0f2eb" rx="6"/>
+<text x="531" y="238" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">First batch</text>
+<rect x="648" y="205" width="210.00" height="56" fill="#f9e5e7" rx="6"/>
+<text x="753" y="238" font-weight="650" font-size="17" fill="#9e2730" text-anchor="middle" style="font-variant-numeric:tabular-nums">Last batch lost</text>
+<text x="885" y="238" font-weight="700" font-size="19" fill="#126655" text-anchor="start" style="font-variant-numeric:tabular-nums">→   Refuses to open</text>
+<path d="M36 291H1116" stroke="#d6d9e3"/>
+<text x="36" y="337" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">New process after damage</text>
+<text x="531" y="337" font-weight="700" font-size="19" fill="#536882" text-anchor="middle" style="font-variant-numeric:tabular-nums">ALOG/01   ·   26d60c3</text>
+<text x="441" y="377" font-weight="650" font-size="16" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Reader</text>
+<text x="621" y="377" font-weight="650" font-size="16" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Writer</text>
+<text x="916" y="337" font-weight="700" font-size="19" fill="#5833bd" text-anchor="middle" style="font-variant-numeric:tabular-nums">ALOG/02   ·   cd561f3</text>
+<text x="826" y="377" font-weight="650" font-size="16" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Reader</text>
+<text x="1006" y="377" font-weight="650" font-size="16" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">Writer</text>
+<text x="36" y="429" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Intact</text>
+<rect x="358" y="402" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="441" y="427" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Both edits</text>
+<rect x="538" y="402" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="621" y="427" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Both edits</text>
+<rect x="743" y="402" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="826" y="427" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Both edits</text>
+<rect x="923" y="402" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="1006" y="427" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Both edits</text>
+<text x="36" y="489" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Whole last batch removed</text>
+<rect x="358" y="462" width="166.00" height="38" fill="#f9e5e7" rx="6"/>
+<text x="441" y="487" font-weight="650" font-size="17" fill="#9e2730" text-anchor="middle" style="font-variant-numeric:tabular-nums">Stale data</text>
+<rect x="538" y="462" width="166.00" height="38" fill="#f9e5e7" rx="6"/>
+<text x="621" y="487" font-weight="650" font-size="17" fill="#9e2730" text-anchor="middle" style="font-variant-numeric:tabular-nums">Stale data</text>
+<rect x="743" y="462" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="826" y="487" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="923" y="462" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="1006" y="487" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<text x="36" y="549" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Final byte removed</text>
+<rect x="358" y="522" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="441" y="547" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="538" y="522" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="621" y="547" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="743" y="522" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="826" y="547" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="923" y="522" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="1006" y="547" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<text x="36" y="609" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Same bytes in a new base file</text>
+<rect x="358" y="582" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="441" y="607" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="538" y="582" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="621" y="607" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="743" y="582" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="826" y="607" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<rect x="923" y="582" width="166.00" height="38" fill="#e0f2eb" rx="6"/>
+<text x="1006" y="607" font-weight="650" font-size="17" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">Refused</text>
+<path d="M36 693H1116" stroke="#d6d9e3"/>
+<text x="36" y="722" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">The log keeps the latest seal in its header. Truncating just the tail makes the recorded and computed seals disagree.</text>
+<text x="36" y="749" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">A missing log or an older complete copy with its matching seal can still hide lost edits. The seal has no independent witness.</text>
+<text x="36" y="776" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">This exercise damages local files after clean shutdown. It cannot establish power-loss safety or recovery from a lost machine.</text>
+</g></svg>

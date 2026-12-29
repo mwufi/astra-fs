@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">Recovery after killing the mount</title>
+<desc id="caption">Full-image checks after SIGKILL and Linux resident memory peaks for the persistent processes.</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="32" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Recovery after killing the mount</text>
+<text x="1115" y="47" font-weight="650" font-size="17" fill="#9e2730" text-anchor="end" style="font-variant-numeric:tabular-nums">First prototype  ·  known log rollback fault</text>
+<text x="36" y="82" font-weight="500" font-size="18" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra 26d60c3  /  LSVD a73bbe5  /  64 MiB image  /  one Boat VM  /  local storage  /  direct FUSE  /  queue depth 1</text>
+<path d="M36 105H1116" stroke="#d6d9e3"/>
+<text x="36" y="140" font-weight="700" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Writer stopped after</text>
+<text x="350" y="140" font-weight="650" font-size="16" fill="#536882" text-anchor="middle" style="font-variant-numeric:tabular-nums">v1 journal</text>
+<text x="519" y="140" font-weight="650" font-size="16" fill="#5833bd" text-anchor="middle" style="font-variant-numeric:tabular-nums">v2 WAL</text>
+<text x="688" y="140" font-weight="650" font-size="16" fill="#00746a" text-anchor="middle" style="font-variant-numeric:tabular-nums">LSVD objects</text>
+<text x="857" y="140" font-weight="650" font-size="16" fill="#00746a" text-anchor="middle" style="font-variant-numeric:tabular-nums">LSVD + cache</text>
+<text x="1026" y="140" font-weight="650" font-size="16" fill="#965616" text-anchor="middle" style="font-variant-numeric:tabular-nums">v1 branch</text>
+<text x="36" y="180" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Write return</text>
+<rect x="281" y="159" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="350" y="179" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<rect x="450" y="159" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="519" y="179" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<rect x="619" y="159" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="688" y="179" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<rect x="788" y="159" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="857" y="179" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<text x="1026" y="180" font-weight="550" font-size="17" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">—</text>
+<text x="36" y="220" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Guest syncfs only</text>
+<rect x="281" y="199" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="350" y="219" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<rect x="450" y="199" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="519" y="219" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<rect x="619" y="199" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="688" y="219" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<rect x="788" y="199" width="138.00" height="28" fill="#f5e6d4" rx="6"/>
+<text x="857" y="219" font-weight="650" font-size="16" fill="#895011" text-anchor="middle" style="font-variant-numeric:tabular-nums">Prior image</text>
+<text x="1026" y="220" font-weight="550" font-size="17" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">—</text>
+<text x="36" y="260" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">fsync</text>
+<rect x="281" y="239" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="350" y="259" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="450" y="239" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="519" y="259" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="619" y="239" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="688" y="259" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="788" y="239" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="857" y="259" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="957" y="239" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="1026" y="259" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<text x="36" y="300" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">fdatasync</text>
+<rect x="281" y="279" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="350" y="299" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="450" y="279" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="519" y="299" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="619" y="279" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="688" y="299" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="788" y="279" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="857" y="299" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<text x="1026" y="300" font-weight="550" font-size="17" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">—</text>
+<text x="36" y="340" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">O_DSYNC write</text>
+<rect x="281" y="319" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="350" y="339" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="450" y="319" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="519" y="339" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="619" y="319" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="688" y="339" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="788" y="319" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="857" y="339" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<text x="1026" y="340" font-weight="550" font-size="17" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">—</text>
+<text x="36" y="380" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">O_SYNC write</text>
+<rect x="281" y="359" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="350" y="379" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="450" y="359" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="519" y="379" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="619" y="359" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="688" y="379" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="788" y="359" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="857" y="379" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<text x="1026" y="380" font-weight="550" font-size="17" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">—</text>
+<text x="36" y="420" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Close</text>
+<rect x="281" y="399" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="350" y="419" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="450" y="399" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="519" y="419" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="619" y="399" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="688" y="419" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="788" y="399" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="857" y="419" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<text x="1026" y="420" font-weight="550" font-size="17" fill="#535c70" text-anchor="middle" style="font-variant-numeric:tabular-nums">—</text>
+<text x="36" y="460" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">fsync + syncfs</text>
+<rect x="281" y="439" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="350" y="459" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="450" y="439" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="519" y="459" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="619" y="439" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="688" y="459" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="788" y="439" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="857" y="459" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<rect x="957" y="439" width="138.00" height="28" fill="#e0f2eb" rx="6"/>
+<text x="1026" y="459" font-weight="650" font-size="16" fill="#126655" text-anchor="middle" style="font-variant-numeric:tabular-nums">New image</text>
+<path d="M36 486H1116" stroke="#d6d9e3"/>
+<text x="36" y="522" font-weight="700" font-size="20" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Highest resident memory per process  ·  MiB</text>
+<text x="350" y="565" font-weight="650" font-size="16" fill="#536882" text-anchor="middle" style="font-variant-numeric:tabular-nums">v1 journal</text>
+<text x="350" y="607" font-weight="700" font-size="22" fill="#536882" text-anchor="middle" style="font-variant-numeric:tabular-nums">64.32</text>
+<text x="519" y="565" font-weight="650" font-size="16" fill="#5833bd" text-anchor="middle" style="font-variant-numeric:tabular-nums">v2 WAL</text>
+<text x="519" y="607" font-weight="700" font-size="22" fill="#5833bd" text-anchor="middle" style="font-variant-numeric:tabular-nums">21.61</text>
+<text x="519" y="648" font-weight="700" font-size="22" fill="#5833bd" text-anchor="middle" style="font-variant-numeric:tabular-nums">7.02</text>
+<text x="688" y="565" font-weight="650" font-size="16" fill="#00746a" text-anchor="middle" style="font-variant-numeric:tabular-nums">LSVD objects</text>
+<text x="688" y="607" font-weight="700" font-size="22" fill="#00746a" text-anchor="middle" style="font-variant-numeric:tabular-nums">45.79</text>
+<text x="1026" y="565" font-weight="650" font-size="16" fill="#965616" text-anchor="middle" style="font-variant-numeric:tabular-nums">v1 branch</text>
+<text x="1026" y="607" font-weight="700" font-size="22" fill="#965616" text-anchor="middle" style="font-variant-numeric:tabular-nums">80.19</text>
+<text x="36" y="607" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Mount process</text>
+<text x="36" y="648" font-weight="550" font-size="17" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Blood helper</text>
+<path d="M36 693H1116" stroke="#d6d9e3"/>
+<text x="36" y="722" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">A fresh reader checked each 64 MiB image. LSVD was reopened with and without the original cache. Dashes mark untested cases.</text>
+<text x="36" y="749" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">A process crash leaves the kernel running. Only the last row combines both barriers. A bare write can remain in memory.</text>
+<text x="36" y="776" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Peak RSS covers persistent processes in the timing runs. Peaks can occur at different times. Short-lived CLI children are excluded.</text>
+</g></svg>

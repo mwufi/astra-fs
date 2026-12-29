@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">128 calls per mounted batch</title>
+<desc id="caption">Median elapsed milliseconds across eight rounds, including both barriers for writes.</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="32" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">128 calls per mounted batch</text>
+<text x="1115" y="47" font-weight="650" font-size="17" fill="#9e2730" text-anchor="end" style="font-variant-numeric:tabular-nums">First prototype  ·  known log rollback fault</text>
+<text x="36" y="82" font-weight="500" font-size="18" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra 26d60c3  /  LSVD a73bbe5  /  64 MiB image  /  one Boat VM  /  local storage  /  direct FUSE  /  queue depth 1</text>
+<path d="M36 105H1116" stroke="#d6d9e3"/>
+<text x="36" y="141" font-weight="700" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Median ms</text>
+<text x="434" y="141" font-weight="650" font-size="16" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">v1 journal</text>
+<text x="590" y="141" font-weight="650" font-size="16" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">v2 WAL</text>
+<text x="739" y="141" font-weight="650" font-size="16" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">LSVD objects</text>
+<text x="921" y="141" font-weight="650" font-size="16" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">v1 branch</text>
+<text x="1115" y="141" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">v2 time &lt; LSVD</text>
+<text x="36" y="184" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">First read  ·  4 KiB</text>
+<text x="434" y="184" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">359.316</text>
+<text x="590" y="184" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">47.577</text>
+<text x="739" y="184" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">18.951</text>
+<text x="921" y="184" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">454.715</text>
+<rect x="954" y="172" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="172" width="32.62" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="184" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">3/8</text>
+<text x="36" y="223" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Repeat read  ·  4 KiB</text>
+<text x="434" y="223" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">28.904</text>
+<text x="590" y="223" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">20.869</text>
+<text x="739" y="223" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">12.372</text>
+<text x="921" y="223" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">35.849</text>
+<rect x="954" y="211" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="211" width="43.50" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="223" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">4/8</text>
+<text x="36" y="262" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">First read  ·  16 KiB</text>
+<text x="434" y="262" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">366.751</text>
+<text x="590" y="262" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">53.243</text>
+<text x="739" y="262" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">24.667</text>
+<text x="921" y="262" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">409.313</text>
+<rect x="954" y="250" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="250" width="54.38" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="262" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5/8</text>
+<text x="36" y="301" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Repeat read  ·  16 KiB</text>
+<text x="434" y="301" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">12.327</text>
+<text x="590" y="301" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">47.521</text>
+<text x="739" y="301" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">19.743</text>
+<text x="921" y="301" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">19.502</text>
+<rect x="954" y="289" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="289" width="32.62" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="301" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">3/8</text>
+<text x="36" y="382" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Scattered  ·  4 KiB</text>
+<text x="434" y="382" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">17.293</text>
+<text x="590" y="382" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">58.477</text>
+<text x="739" y="382" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">28.631</text>
+<text x="921" y="382" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">122.665</text>
+<rect x="954" y="370" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="370" width="32.62" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="382" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">3/8</text>
+<text x="36" y="421" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Scattered  ·  16 KiB</text>
+<text x="434" y="421" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">56.482</text>
+<text x="590" y="421" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">34.786</text>
+<text x="739" y="421" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">43.915</text>
+<text x="921" y="421" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">169.618</text>
+<rect x="954" y="409" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="409" width="54.38" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="421" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5/8</text>
+<text x="36" y="460" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Overwrites  ·  4 KiB</text>
+<text x="434" y="460" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">27.405</text>
+<text x="590" y="460" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">27.962</text>
+<text x="739" y="460" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">34.720</text>
+<text x="921" y="460" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">63.746</text>
+<rect x="954" y="448" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="448" width="54.38" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="460" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5/8</text>
+<text x="36" y="499" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Overwrites  ·  16 KiB</text>
+<text x="434" y="499" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">34.032</text>
+<text x="590" y="499" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">47.477</text>
+<text x="739" y="499" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">48.968</text>
+<text x="921" y="499" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">87.421</text>
+<rect x="954" y="487" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="487" width="54.38" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="499" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5/8</text>
+<text x="36" y="580" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Edited read  ·  4 KiB</text>
+<text x="434" y="580" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">24.952</text>
+<text x="590" y="580" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">45.225</text>
+<text x="739" y="580" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">14.029</text>
+<text x="921" y="580" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">272.600</text>
+<rect x="954" y="568" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="568" width="21.75" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="580" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">2/8</text>
+<text x="36" y="619" font-weight="550" font-size="18" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">Edited read  ·  16 KiB</text>
+<text x="434" y="619" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">27.601</text>
+<text x="590" y="619" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">18.431</text>
+<text x="739" y="619" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">19.816</text>
+<text x="921" y="619" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">288.680</text>
+<rect x="954" y="607" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="607" width="54.38" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="619" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">5/8</text>
+<rect x="29" y="323" width="1094.00" height="31" fill="#e9edf5" rx="6"/>
+<text x="36" y="346" font-weight="650" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">128 writes  →  file fsync  →  guest syncfs</text>
+<rect x="29" y="521" width="1094.00" height="31" fill="#e9edf5" rx="6"/>
+<text x="36" y="544" font-weight="650" font-size="17" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">After 512 edits  ·  read back the scattered addresses</text>
+<text x="36" y="666" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Each engine served eight fresh mounts. Each group of four rounds balanced every engine position and predecessor.</text>
+<path d="M36 693H1116" stroke="#d6d9e3"/>
+<text x="36" y="722" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">First reads start with empty application caches. The Linux page cache can be warm. Repeat reads use the same addresses.</text>
+<text x="36" y="749" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Overwrites revisit 16 of the scattered addresses eight times each. Fresh readers verified all 128 full write checkpoints.</text>
+<text x="36" y="776" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">The WAL needs the original local file. LSVD drains to local objects. A published v1 branch is a separate completion contract.</text>
+</g></svg>

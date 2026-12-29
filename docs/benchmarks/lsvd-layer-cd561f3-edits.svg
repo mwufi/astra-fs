@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="800" viewBox="0 0 1152 800" role="img" aria-labelledby="title caption">
+<title id="title">One edit through both barriers</title>
+<desc id="caption">Median durations in milliseconds by engine and edit size. Each edit ends with a guest filesystem barrier.</desc>
+<rect width="1152" height="800" fill="#fbfbfd" rx="20"/>
+<g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif">
+<text x="36" y="51" font-weight="700" font-size="32" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">One edit through both barriers</text>
+<text x="1115" y="47" font-weight="550" font-size="17" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Local layer prototype</text>
+<text x="36" y="82" font-weight="500" font-size="18" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra cd561f3  /  LSVD a73bbe5  /  64 MiB image  /  one Boat VM  /  local storage  /  direct FUSE  /  queue depth 1</text>
+<path d="M36 105H1116" stroke="#d6d9e3"/>
+<text x="36" y="139" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">4 KiB  ·  median ms</text>
+<text x="328" y="139" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Write</text>
+<text x="461" y="139" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">File fsync</text>
+<text x="612" y="139" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Disk syncfs</text>
+<text x="750" y="139" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Total</text>
+<text x="881" y="139" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">p95 total</text>
+<text x="1115" y="139" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">v2 faster</text>
+<text x="36" y="177" font-weight="600" font-size="18" fill="#536882" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v1 journal</text>
+<text x="328" y="177" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">0.189</text>
+<text x="461" y="177" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">1.298</text>
+<text x="612" y="177" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">0.901</text>
+<text x="750" y="177" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">2.430</text>
+<text x="881" y="177" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">20.197</text>
+<rect x="954" y="165" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="165" width="65.25" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="177" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">24/32</text>
+<text x="36" y="213" font-weight="600" font-size="18" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v2 WAL</text>
+<text x="328" y="213" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0.231</text>
+<text x="461" y="213" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">1.134</text>
+<text x="612" y="213" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0.579</text>
+<text x="750" y="213" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">2.093</text>
+<text x="881" y="213" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">8.058</text>
+<text x="36" y="249" font-weight="600" font-size="18" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD objects</text>
+<text x="328" y="249" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.235</text>
+<text x="461" y="249" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.296</text>
+<text x="612" y="249" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">2.628</text>
+<text x="750" y="249" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">3.068</text>
+<text x="881" y="249" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">13.146</text>
+<rect x="954" y="237" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="237" width="70.69" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="249" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">26/32</text>
+<text x="36" y="285" font-weight="600" font-size="18" fill="#965616" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v1 branch</text>
+<text x="328" y="285" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.234</text>
+<text x="461" y="285" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">21.247</text>
+<text x="612" y="285" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">2.213</text>
+<text x="750" y="285" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">24.334</text>
+<text x="881" y="285" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">82.232</text>
+<path d="M36 310H1116" stroke="#d6d9e3"/>
+<text x="36" y="346" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">16 KiB  ·  median ms</text>
+<text x="328" y="346" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Write</text>
+<text x="461" y="346" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">File fsync</text>
+<text x="612" y="346" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Disk syncfs</text>
+<text x="750" y="346" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">Total</text>
+<text x="881" y="346" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">p95 total</text>
+<text x="1115" y="346" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">v2 faster</text>
+<text x="36" y="384" font-weight="600" font-size="18" fill="#536882" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v1 journal</text>
+<text x="328" y="384" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">0.165</text>
+<text x="461" y="384" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">1.117</text>
+<text x="612" y="384" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">0.780</text>
+<text x="750" y="384" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">2.373</text>
+<text x="881" y="384" font-weight="500" font-size="18" fill="#536882" text-anchor="end" style="font-variant-numeric:tabular-nums">23.716</text>
+<rect x="954" y="372" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="372" width="67.97" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="384" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">25/32</text>
+<text x="36" y="420" font-weight="600" font-size="18" fill="#5833bd" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v2 WAL</text>
+<text x="328" y="420" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0.200</text>
+<text x="461" y="420" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">1.138</text>
+<text x="612" y="420" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">0.439</text>
+<text x="750" y="420" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">1.791</text>
+<text x="881" y="420" font-weight="650" font-size="18" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">8.130</text>
+<text x="36" y="456" font-weight="600" font-size="18" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD objects</text>
+<text x="328" y="456" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.181</text>
+<text x="461" y="456" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">0.246</text>
+<text x="612" y="456" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">3.206</text>
+<text x="750" y="456" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">3.727</text>
+<text x="881" y="456" font-weight="500" font-size="18" fill="#00746a" text-anchor="end" style="font-variant-numeric:tabular-nums">32.376</text>
+<rect x="954" y="444" width="87.00" height="10" fill="#e0e5ee" rx="6"/>
+<rect x="954" y="444" width="76.12" height="10" fill="#5833bd" rx="6"/>
+<text x="1115" y="456" font-weight="600" font-size="17" fill="#5833bd" text-anchor="end" style="font-variant-numeric:tabular-nums">28/32</text>
+<text x="36" y="492" font-weight="600" font-size="18" fill="#965616" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v1 branch</text>
+<text x="328" y="492" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">0.180</text>
+<text x="461" y="492" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">20.277</text>
+<text x="612" y="492" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">1.406</text>
+<text x="750" y="492" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">22.278</text>
+<text x="881" y="492" font-weight="500" font-size="18" fill="#965616" text-anchor="end" style="font-variant-numeric:tabular-nums">90.775</text>
+<path d="M36 517H1116" stroke="#d6d9e3"/>
+<text x="36" y="553" font-weight="700" font-size="19" fill="#171c2b" text-anchor="start" style="font-variant-numeric:tabular-nums">v2 minus reference  ·  paired differences</text>
+<text x="716" y="553" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">4 KiB  ·  ms</text>
+<text x="1114" y="553" font-weight="650" font-size="16" fill="#535c70" text-anchor="end" style="font-variant-numeric:tabular-nums">16 KiB  ·  ms</text>
+<text x="36" y="601" font-weight="650" font-size="18" fill="#536882" text-anchor="start" style="font-variant-numeric:tabular-nums">Astra v1 journal</text>
+<text x="716" y="601" font-weight="650" font-size="18" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.466     [−0.975, −0.166]</text>
+<text x="1114" y="601" font-weight="650" font-size="18" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.655     [−2.022, −0.313]</text>
+<text x="36" y="650" font-weight="650" font-size="18" fill="#00746a" text-anchor="start" style="font-variant-numeric:tabular-nums">LSVD objects</text>
+<text x="716" y="650" font-weight="650" font-size="18" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.742     [−2.714, −0.367]</text>
+<text x="1114" y="650" font-weight="650" font-size="18" fill="#126655" text-anchor="end" style="font-variant-numeric:tabular-nums">−1.294     [−2.551, −0.744]</text>
+<path d="M36 693H1116" stroke="#d6d9e3"/>
+<text x="36" y="722" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">The v2 log needs the original base file. LSVD flushes to local objects. Astra v1 branch adds loopback publication.</text>
+<text x="36" y="749" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">32 edits per size. Columns are summarized separately. Negative paired changes favor v2. Each size has eight balanced blocks.</text>
+<text x="36" y="776" font-weight="500" font-size="16" fill="#535c70" text-anchor="start" style="font-variant-numeric:tabular-nums">95% intervals resample whole blocks 20,000 times on this guest. A separate reader checked every full image after each size.</text>
+</g></svg>
