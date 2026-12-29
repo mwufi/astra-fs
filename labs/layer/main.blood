@@ -45,7 +45,11 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
             let left = n
             while write && left > 0 {
                 let chunk = std.num.min(left,65_536)
-                if !receive(mut data,chunk)? { fail std.sys.io(.UnexpectedEof,"write data") }
+                let more = receive(mut data,chunk) catch {
+                    std.sys.IoError {kind:.UnexpectedEof,..} => return,
+                    _ => ?
+                }
+                if !more { return }
                 left -= chunk
             }
             continue
@@ -66,6 +70,7 @@ priv fn serve(mut l: Layer, fd: std.os.Fd, path: str, observer: bool)
                 _ => { reply(5)?; continue }
             }
         }
+        if stat && l.files.lookup(id) is .Some(old) && st != old { reply(5)?; continue }
         if write { reply(l.stage(id,st,start,data))?; continue }
         data.clear()
         data.push_bytes([0u8; 12])
@@ -110,6 +115,7 @@ priv fn run(args: [str]) needs {std.sys.Host} fails {std.sys.IoError} {
     } else {
         if std.sys.Fs.read_at(fd,0,st.len,mut l.bytes)? != st.len { fail corrupt() }
         l.replay()?
+        l.stamp = .Some(st)
     }
     if !observer {
         std.sys.Fs.sync(fd,.Stable)?
