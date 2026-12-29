@@ -14,6 +14,7 @@ import secrets
 import signal
 import socketserver
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -140,10 +141,55 @@ def _signature(info):
     )
 
 
+def _mac_metadata():
+    """Read ACL presence and fork length in one no-follow lookup per entry."""
+    unavailable = "Cannot check Mac permissions and resource forks. Check access and retry."
+    try:
+        lookup = ctypes.CDLL(None).getattrlistat
+    except (AttributeError, OSError):
+        raise FolderError(unavailable) from None
+    lookup.argtypes = (
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_size_t, ctypes.c_ulong,
+    )
+    # Darwin sys/attr.h. Fixed-size attrlist requests never fetch the fork data.
+    common = 0x00400000 | 0x02000000  # ATTR_CMN_EXTENDED_SECURITY | ATTR_CMN_FILEID
+    masks = (0, 0x1000)  # ATTR_FILE_RSRCLENGTH only for regular files
+    requests = [struct.pack("=HH5I", 5, 0, common, 0, 0, mask, 0) for mask in masks]
+    buffer = ctypes.create_string_buffer(8192)  # ATTR_MAX_BUFFER
+    header = struct.Struct("=IiIQ")  # byte count, ACL attrreference_t, file ID
+    fork = struct.Struct("=q")
+
+    def check(parent, name, info):
+        regular = stat.S_ISREG(info.st_mode)
+        options = 1  # FSOPT_NOFOLLOW
+        if lookup(parent, os.fsencode(name or "."), requests[regular], buffer, len(buffer), options):
+            raise FolderError(unavailable)
+        size, _, acl_size, inode = header.unpack_from(buffer)
+        minimum = header.size + (fork.size if regular else 0)
+        if not minimum <= size <= len(buffer):
+            raise FolderError(unavailable)
+        if inode != info.st_ino:
+            raise FolderError(_CHANGED)
+        if acl_size:
+            raise FolderError(
+                "This folder contains an access control list (ACL). "
+                "Use a backup that preserves Mac permissions."
+            )
+        if regular and fork.unpack_from(buffer, header.size)[0]:
+            raise FolderError(
+                "This folder contains a resource fork. "
+                "Keep your original and use a backup that preserves Mac resource forks."
+            )
+
+    return check
+
+
 def _scan(local, path, report=None, *, reviewed=None, packer=None):
     """Inventory every name before reading file data, then pin each pass to that inventory."""
     if report is not None and reviewed is None:
         reviewed = _scan(local, path)
+    check_metadata = _mac_metadata() if report is None and sys.platform == "darwin" else None
     hard_links = Counter()
     rows = {}
     signatures = {}
@@ -162,6 +208,8 @@ def _scan(local, path, report=None, *, reviewed=None, packer=None):
             raise FolderError(_CHANGED)
         if info.st_mode & 0o7000:
             raise FolderError("Special permission bits are unsupported. Choose a different folder.")
+        if check_metadata is not None:
+            check_metadata(fd, name, info)
         # Private roots are path-based. A regular file can have names on both sides.
         if not stat.S_ISDIR(info.st_mode) and info.st_nlink != 1:
             if not info.st_ino:

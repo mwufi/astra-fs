@@ -1,38 +1,43 @@
 # What a verified folder copy preserves on macOS
 
-**Keep the original and an independent backup if Mac metadata or hard links matter.** A v1 receipt covers file data, names, kinds, regular file and directory permission bits, and exact symbolic link targets. A successful restore can still lose data held entirely in a resource fork or change who can execute a file.
+**Keep the original until you have tested a restore.** The v1 receipt covers names, file data, entry kinds, regular file and directory modes, and exact symbolic link targets. Keep an independent backup if you rely on Mac metadata or shared hard links.
 
-These observations apply to the [desktop folder helper](../scripts/astra_folder.py) with either the reference importer or the Blood importer and a local store. Planning and exclusive restore use the same Python code in both runs. See the [folder workflow](NODE-MODULES.md) and [verification contract](VERIFY-FOLDER.md).
+The [desktop folder helper](../scripts/astra_folder.py) applies the checks below with either the Python or Blood importer. See the [folder workflow](NODE-MODULES.md) and [verification contract](VERIFY-FOLDER.md).
 
 ## Before uploading
 
-- Pause writers and review hidden files as well as visible ones. A second hard link inside the selected folder counts as another regular file. Two names for one four-byte file counted as eight bytes and restored as two independent copies. Editing one restored copy left the other and the source unchanged.
-- **Keep every hard-linked name inside the selected tree.** Before reading regular file data, the helper counts the selected names for each multiply linked inode and compares the count with its filesystem link count. A name outside the selection stops the operation, including a link into a private root. Some pnpm trees share files with an external package store. Use a reviewed, independent copy. Avoid pulling an entire package store into the selection.
-- Keep the source idle through verification. The helper rechecks link counts and file identities before publication. Blood opens the tree independently. An edit after preflight can cause an aborted import to leave unreferenced objects. The manifest binds reviewed bytes and names but omits inode numbers and link counts. Standalone Blood commands do not run this desktop policy.
-- A relative executable link such as `.bin/run → ../pkg/cli.js` works. An absolute target is rejected even if it points inside the selected folder. Selecting a larger parent cannot fix an absolute target. Regenerate a portable relative link in a trusted working copy. Contained dangling links and cycles survive as links. Verification checks the raw target and cannot tell you whether the program works.
-- A FIFO, Unix socket or file with special permission bits stopped both review and a subsequent import using an earlier valid plan. The error described the category without disclosing the local pathname. The local store gained no objects and the branch stayed at the original revision. Devices were outside the fixture.
+Pause writers and review hidden files. The helper inventories the entire selection before reading regular file data. It checks again when importing a previously reviewed folder and before publishing. Errors identify the category without disclosing local paths.
+
+| Source | Desktop behavior |
+| --- | --- |
+| All names for a hard-linked file are inside the selection | Counts each name. Two names for a four-byte file count as eight bytes and restore as independent files. |
+| Another hard link exists outside the selection | Refuses the folder, including an alias into a private root. Some pnpm trees share files with an external package store. Use a reviewed independent copy and leave the package store out. |
+| Nonempty Mac resource fork, even with an empty data fork | Refuses the folder. Use a backup that preserves both forks. |
+| Mac access control list (ACL) | Refuses ACLs on files, directories and symlinks. Dropping a deny-execute rule can make a restored file executable even when its mode matches. Preserve the permissions in a suitable backup. |
+| Finder tags, quarantine attributes, ordinary extended attributes or hidden flags | These alone do not block copying. The receipt gives no assurance that they will survive restore. Treat restored executables as untrusted until independently checked. |
+| Relative executable link such as `.bin/run → ../pkg/cli.js` | Preserves the target. Contained dangling links and cycles also remain links. |
+| Absolute link, even to a file inside the selection | Refuses the folder. Selecting a larger parent cannot fix an absolute target. Regenerate a portable relative link in a trusted working copy. |
+| FIFO, Unix socket or special permission bits | Refuses the folder before uploading. |
+
+The helper accepts ordinary macOS temporary paths under `/tmp` and `/var` by mapping them to `/private`. Use physical paths for direct Blood commands. Keep other symlinks out of the local directory path. The helper rejects paths overlapping the store, its active disk cache or a supplied private root.
+
+## Limits of the checks
+
+The helper compares the number of names it found for each multiply linked inode with the filesystem link count. On macOS it reads ACL presence and regular file resource fork lengths without following links. A failed metadata lookup stops the operation. Verification applies the same policy to the supplied local tree.
+
+Keep the source idle through verification. Blood opens the tree independently after the desktop check. A concurrent replacement can reach Blood before the helper detects it. In a synthetic test, replacing a reviewed file with a hard link of identical contents at that boundary left one unreferenced pack. Different bytes left no new pack. Neither advanced the branch. Standalone Blood commands bypass this desktop preflight.
 
 ## Before freeing space
 
-Restore the pinned revision to a fresh local name. Open representative files with their usual applications, inspect access controls and check for missing metadata before making any cleanup decision. The v1 receipt does not report the following losses.
+Restore the pinned revision to a fresh local name. Open representative files with their usual applications and inspect permissions and metadata. Older revisions can already lack Mac metadata, and restore cannot reconstruct it. Modification times round-tripped at nanosecond precision on the test Mac but fall outside the receipt. Ownership, sparse allocation and APFS clone sharing also fall outside it.
 
-| Synthetic source on the test Mac | Verified restore |
-| --- | --- |
-| Empty data fork, nonempty `com.apple.ResourceFork` | Zero-byte regular file with no resource fork. The plan had the same manifest as the plain empty file. |
-| Custom extended attribute and `UF_HIDDEN` flag | Both absent. Finder tags also fall outside v1. |
-| Mode `0755` with an ACL denying execution to everyone | Same mode, but the restoring account gained execute access. The test checked access without running the file. |
-
-Regular file and directory modification times round-tripped at nanosecond precision in this fixture. The manifest excludes timestamps. Ownership, sparse allocation and APFS clone sharing are outside the check. Keep a metadata-preserving backup when these properties matter.
-
-The helper accepts ordinary macOS temporary path spellings under `/tmp` and `/var` by mapping them to `/private`. Direct Blood commands require physical paths. Other symlinked ancestors were refused. During restore a competing dangling symlink kept its name, and a staged file given a second hard link received no payload. Both failed restores cleaned up their temporary wrappers.
+The restore tests introduce a competing dangling symlink and a staged file with a second hard link. The first keeps its name, the second receives no payload, and neither failed restore leaves a temporary wrapper.
 
 ## Reproduce offline
 
-Run from the repository root. The [fixture](../tests/test_folder_fidelity.py) uses generated files and a temporary local store. The Mac checks use an ACL-capable volume supporting resource forks and extended attributes. No package or restored executable runs.
+Run from the repository root. The [fixture](../tests/test_folder_fidelity.py) uses generated files and a temporary local store. Mac checks require a volume supporting ACLs, resource forks and extended attributes. The fixture never executes restored content.
 
 ```sh
-env -u DRIFT_BIN python3 -IB tests/test_folder_fidelity.py -v
-DRIFT_BIN="$PWD/drift" python3 -IB tests/test_folder_fidelity.py -v
+env -u DRIFT_BIN python3 -IB -W error tests/test_folder_fidelity.py -v
+DRIFT_BIN="$PWD/drift" python3 -IB -W error tests/test_folder_fidelity.py -v
 ```
-
-At `ff9e879` an alias inside the source could publish the bytes of a file under a private root. The regression checks that review and import both refuse an incomplete set of hard links before opening a file for data or launching the native importer.
